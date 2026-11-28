@@ -522,7 +522,7 @@ void J2Plasticity :: plastic_integrator( )
      gamma = 0.0 ;
      resid = 1.0 ;
      iteration_counter = 0 ;
-     while ( fabs(resid) > tolerance ) {
+     do {
 
         resid = norm_tau 
 	  - (2.0*shear) * gamma 
@@ -545,7 +545,7 @@ void J2Plasticity :: plastic_integrator( )
 	    break ;
 	} //end if 
 	
-     } //end while resid
+     } while ( fabs(resid) > tolerance ) ; //end while resid
 
      gamma *= (1.0 - 1e-08) ;
 
