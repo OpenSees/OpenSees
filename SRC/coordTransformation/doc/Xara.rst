@@ -297,4 +297,4 @@ References
 #. Bathe, K.-J. and Bolourchi, S. (1979). "Large displacement analysis of three-dimensional beam structures." *International Journal for Numerical Methods in Engineering*, 14(7), 961-986.
 
 
-| Code Developed by: |fmk| working with Claude (Opus 5.5); xara transformations by Claudio M. Perez and Filip C. Filippou
+| Code Developed by: Xara transformations by Claudio M. Perez and Filip C. Filippou, wrapper for OpenSees developed by |fmk| working with Claude (Opus 5.5); 
