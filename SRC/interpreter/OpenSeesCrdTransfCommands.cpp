@@ -21,6 +21,7 @@ void* OPS_CorotCrdTransf3d();
 void* OPS_CorotCrdTransfWarping2d();
 void* OPS_CorotCrdTransfWarping3d();  
 void* OPS_Corot3DBattini();
+void* OPS_XaraWrapperCrdTransf();
 
 namespace {
     static void* OPS_LinearCrdTransf()
@@ -90,6 +91,11 @@ int OPS_CrdTransf()
     } else if(strcmp(type, "CorotationalBattini") == 0) {
 	if (OPS_GetNDM() == 3 && OPS_GetNDF() == 6)
 	    transf = (CrdTransf*)OPS_Corot3DBattini();
+	else
+	    opserr << "WARNING geomTransf " << type << " requires ndm 3, ndf 6\n";
+    } else if(strcmp(type, "Xara") == 0) {
+	if (OPS_GetNDM() == 3 && OPS_GetNDF() == 6)
+	    transf = (CrdTransf*)OPS_XaraWrapperCrdTransf();
 	else
 	    opserr << "WARNING geomTransf " << type << " requires ndm 3, ndf 6\n";
     } else {

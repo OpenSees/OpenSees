@@ -969,6 +969,7 @@
 #define CRDTR_TAG_ModerateDispCrdTransf2d 8
 #define CRDTR_TAG_ModerateDispCrdTransf3d 9
 #define CRDTR_TAG_Corot3DBattini 10
+#define CRDTR_TAG_XaraWrapperCrdTransf 11
 #define CRDTR_TAG_CorotCrdTransfWarping2d 31
 #define CRDTR_TAG_CorotCrdTransfWarping3d  61
 

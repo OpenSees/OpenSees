@@ -48,6 +48,12 @@ public:
     Utility::dLogConst(angle, eta, mu);
   }
 
+  // rotation matrix, exp(vector)
+  inline Matrix3D
+  matrix() const noexcept {
+    return ExpSO3(vector);
+  }
+
   inline Matrix3D
   dLog() const
   {

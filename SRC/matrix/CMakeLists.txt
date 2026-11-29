@@ -11,6 +11,12 @@ target_sources(OPS_Matrix
       Matrix.cpp
       Vector.cpp
       ID.cpp
+      # small-matrix inverses used by MatrixND::invert (xara routines)
+      routines/invGL2.c
+      routines/invGL3.c
+      routines/invGL4.c
+      routines/invGL5.c
+      routines/invGL6.c
     PUBLIC
       Matrix.h
       Vector.h

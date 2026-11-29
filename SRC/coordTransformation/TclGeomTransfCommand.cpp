@@ -32,6 +32,7 @@
 #include <CorotCrdTransf2d.h>
 #include <CorotCrdTransf3d.h>
 #include <Corot3DBattini.h>
+#include <XaraWrapperCrdTransf.h>
 #include <CorotCrdTransfWarping2d.h>
 
 static Domain *theTclModelBuilderDomain = 0;
@@ -188,9 +189,22 @@ TclCommand_addGeomTransf(ClientData clientData, Tcl_Interp *interp,
     int i;
     bool symmetric = false;   // -symmetric (CorotationalBattini only)
     bool consistent = false;  // -consistent (PDelta only)
+    int xaraMethod = XaraWrapperCrdTransf::Rankin;  // -method (Xara only)
+    bool xaraMethodGiven = false;
     
     while (argi != argc) {
-      if (strcmp(argv[argi],"-symmetric") == 0) {
+      if (strcmp(argv[argi],"-method") == 0) {
+	argi++;
+	if (argi == argc || XaraWrapperCrdTransf::getMethod(argv[argi], xaraMethod) != 0) {
+	  opserr << "WARNING geomTransf " << argv[1] << " - invalid -method";
+	  if (argi != argc) opserr << " " << argv[argi];
+	  opserr << " - want Linear, LinearIsometric, PDelta, Souza, Rankin, Battini, Crisfield, CrisfieldNonOrth, Spherical or Identity\n";
+	  return TCL_ERROR;
+	}
+	xaraMethodGiven = true;
+	argi++;
+      }
+      else if (strcmp(argv[argi],"-symmetric") == 0) {
 	symmetric = true;
 	argi++;
       }
@@ -236,6 +250,9 @@ TclCommand_addGeomTransf(ClientData clientData, Tcl_Interp *interp,
 
     else if (strcmp(argv[1],"CorotationalBattini") == 0)
       crdTransf3d = new Corot3DBattini(crdTransfTag, vecxzPlane, jntOffsetI, jntOffsetJ, symmetric);
+
+    else if (strcmp(argv[1],"Xara") == 0)
+      crdTransf3d = new XaraWrapperCrdTransf(crdTransfTag, vecxzPlane, jntOffsetI, jntOffsetJ, xaraMethod);
     
     else {
       opserr << "WARNING TclElmtBuilder - addGeomTransf - invalid Type\n";
@@ -249,6 +266,9 @@ TclCommand_addGeomTransf(ClientData clientData, Tcl_Interp *interp,
 
     if (symmetric && strcmp(argv[1],"CorotationalBattini") != 0 && strcmp(argv[1],"Corotational03") != 0)
       opserr << "WARNING geomTransf " << argv[1] << " - option -symmetric is only used by CorotationalBattini; ignored\n";
+
+    if (xaraMethodGiven && strcmp(argv[1],"Xara") != 0)
+      opserr << "WARNING geomTransf " << argv[1] << " - option -method is only used by Xara; ignored\n";
 
     if (consistent && strcmp(argv[1],"PDelta") != 0 && strcmp(argv[1],"LinearWithPDelta") != 0)
       opserr << "WARNING geomTransf " << argv[1] << " - option -consistent is only used by PDelta; ignored\n";

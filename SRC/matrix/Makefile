@@ -4,7 +4,9 @@
 
 include ../../Makefile.def
 
-OBJS       = ID.o Vector.o Matrix.o
+OBJS       = ID.o Vector.o Matrix.o \
+	routines/invGL2.o routines/invGL3.o routines/invGL4.o \
+	routines/invGL5.o routines/invGL6.o
 
 ################### TARGETS ########################
 all: $(OBJS) 

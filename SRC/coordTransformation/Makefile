@@ -12,7 +12,11 @@ OBJS       = CrdTransf.o \
 	CorotCrdTransf3d.o \
 	CorotCrdTransfWarping2d.o \
 	CorotCrdTransfWarping3d.o \
+	XaraWrapperCrdTransf.o \
 	TclGeomTransfCommand.o
+
+# xara frame transformations (./Frame) used by XaraWrapperCrdTransf
+XaraWrapperCrdTransf.o: INCLUDES := -I./compat -I./Frame $(INCLUDES)
 
 # Compilation control
 

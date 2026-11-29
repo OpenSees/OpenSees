@@ -18,6 +18,7 @@ target_sources(coordTransformation
     CorotCrdTransfWarping2d.cpp
     CorotCrdTransfWarping3d.cpp    
     Corot3DBattini.cpp
+    XaraWrapperCrdTransf.cpp
     PUBLIC
     CrdTransf.h
     LinearCrdTransf2d.h
@@ -29,6 +30,15 @@ target_sources(coordTransformation
     CorotCrdTransfWarping2d.h
     CorotCrdTransfWarping3d.h        
     Corot3DBattini.h
+    XaraWrapperCrdTransf.h
 )
 
 target_include_directories(coordTransformation PUBLIC ${CMAKE_CURRENT_LIST_DIR})
+
+# xara frame transformations (./Frame) used by XaraWrapperCrdTransf include
+# <Logging.h>; use the stub in ./compat, ahead of the global include path
+# (which contains SRC/runtime/logging/Logging.h, see compat/Logging.h)
+target_include_directories(coordTransformation BEFORE PRIVATE
+    ${CMAKE_CURRENT_LIST_DIR}/compat
+    ${CMAKE_CURRENT_LIST_DIR}/Frame
+)

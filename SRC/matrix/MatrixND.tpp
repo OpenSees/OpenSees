@@ -67,6 +67,88 @@ MatrixND<nr, nc, T>::map(F func, MatrixND<nr,nc,T>& destination)
 }
 
 //
+// extract: copy a block into a new matrix
+//
+template <index_t NR, index_t NC, typename T>
+template <int row0, int row1, int col0, int col1>
+inline MatrixND<row1-row0,col1-col0>
+MatrixND<NR,NC,T>::extract() const noexcept
+{
+  static_assert((row0 >= 0) && (row1 <= NR) && (col0 >= 0) && (col1 <= NC),
+                "MatrixND::extract: block out of bounds");
+  MatrixND<row1-row0,col1-col0> m;
+  for (int i=0; i<row1-row0; i++)
+    for (int j=0; j<col1-col0; j++)
+      m(i,j) = (*this)(row0+i, col0+j);
+  return m;
+}
+
+template <index_t NR, index_t NC, typename T>
+template <int er, int ec>
+inline MatrixND<er,ec>
+MatrixND<NR,NC,T>::extract(int row0, int col0) const noexcept
+{
+  assert((row0 >= 0) && (row0 + er <= NR) && (col0 >= 0) && (col0 + ec <= NC));
+  MatrixND<er,ec> m;
+  for (int i=0; i<er; i++)
+    for (int j=0; j<ec; j++)
+      m(i,j) = (*this)(row0+i, col0+j);
+  return m;
+}
+
+//
+// assemble: add fact*M into the block starting at (init_row, init_col)
+//
+template <index_t NR, index_t NC, typename T>
+template <int nr, int nc> 
+constexpr inline void
+MatrixND<NR,NC,T>::assemble(const MatrixND<nr, nc, double> &M, int init_row, int init_col, double fact) noexcept
+{
+  assert((init_row >= 0) && (init_row + nr <= NR) && (init_col >= 0) && (init_col + nc <= NC));
+  for (int i=0; i<nc; i++)
+    for (int j=0; j<nr; j++)
+      (*this)(init_row+j, init_col+i) += M(j,i)*fact;
+}
+
+//
+// insert: copy (and scale) M into the block starting at (init_row, init_col)
+//
+template <index_t NR, index_t NC, typename T>
+template <int init_row, int init_col, int nr, int nc> 
+inline constexpr void
+MatrixND<NR,NC,T>::insert(const MatrixND<nr, nc, double> &M) noexcept
+{
+  static_assert((init_row >= 0) && (init_row + nr <= NR) && (init_col >= 0) && (init_col + nc <= NC), 
+                "MatrixND::insert: init_row, init_col, nr, nc out of bounds");
+  for (int i=0; i<nc; i++)
+    for (int j=0; j<nr; j++)
+      (*this)(init_row+j, init_col+i) = M(j,i);
+}
+
+template <index_t NR, index_t NC, typename T>
+template <int init_row, int init_col, int nr, int nc> 
+inline constexpr void
+MatrixND<NR,NC,T>::insert(const MatrixND<nr, nc, double> &M, double fact) noexcept
+{
+  static_assert((init_row >= 0) && (init_row + nr <= NR) && (init_col >= 0) && (init_col + nc <= NC), 
+                "MatrixND::insert: init_row, init_col, nr, nc out of bounds");
+  for (int i=0; i<nc; i++)
+    for (int j=0; j<nr; j++)
+      (*this)(init_row+j, init_col+i) = M(j,i)*fact;
+}
+
+template <index_t NR, index_t NC, typename T>
+template <int nr, int nc> 
+inline constexpr void
+MatrixND<NR,NC,T>::insert(const MatrixND<nr, nc, double> &M, int init_row, int init_col, double fact) noexcept
+{
+  assert((init_row >= 0) && (init_row + nr <= NR) && (init_col >= 0) && (init_col + nc <= NC));
+  for (int i=0; i<nc; i++)
+    for (int j=0; j<nr; j++)
+      (*this)(init_row+j, init_col+i) = M(j,i)*fact;
+}
+
+//
 //
 //
 template <index_t NR, index_t NC, typename T>

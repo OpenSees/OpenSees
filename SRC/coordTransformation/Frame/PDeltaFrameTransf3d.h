@@ -5,24 +5,13 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// Copyright (c) 2025, Claudio M. Perez
+// Copyright (c) 2025, OpenSees/Xara Developers
 // All rights reserved.  No warranty, explicit or implicit, is provided.
 //
 // This source code is licensed under the BSD 2-Clause License.
 // See LICENSE file or https://opensource.org/licenses/BSD-2-Clause
 //
-// Please cite the following resource in any derivative works:
-//
-// Perez, C.M., and Filippou F.C.. "On Nonlinear Geometric Transformations
-//     of Finite Elements" Int. J. Numer. Meth. Engrg. 2024; 
-//     https://doi.org/10.1002/nme.7506
-//
 //===----------------------------------------------------------------------===//
-//
-//        OpenSees - Open System for Earthquake Engineering Simulation
-//
-//===----------------------------------------------------------------------===//
-
 //
 // Description:  PDeltaFrameTransf generalizes the original PDeltaCrdTransf3d
 // class to a more general FrameTransform interface.
@@ -51,18 +40,20 @@ public:
 
   PDeltaFrameTransf(int tag, 
                     const Vector3D &vecxz,
-                    const std::array<Vector3D, nn> *offset=nullptr,
-                    int offset_flags = 0);
+                    const std::array<Vector3D, nn> *offset,
+                    int offset_flags,
+                    bool consistent_tangent
+                  );
 
   ~PDeltaFrameTransf();
   
-  const char *getClassType() const {return "PDeltaFrameTransf";}
+  const char *getClassType() const override {return "PDeltaFrameTransf";}
   
   double getInitialLength()  final;
   double getDeformedLength() final;
 
-  int initialize(std::array<Node*, nn>& new_nodes) final;
-  int update() final;
+  int initialize(std::array<Node*, nn>&) final;
+  int update() noexcept final;
   int commit() final;
   int revertToLastCommit() final;
   int revertToStart() final;
@@ -72,9 +63,12 @@ public:
   Vector3D getNodeRotationLogarithm(int tag) final;
   const std::array<Vector3D,nn> *getRigidOffsets() const final { return linear.getRigidOffsets();}
 
-  using Operation = typename FrameTransform<nn,ndf>::Operation;
-  int push(VectorND<nn*ndf>&pl, Operation) final;
-  int push(MatrixND<nn*ndf,nn*ndf>& kl, const VectorND<nn*ndf>& pl, Operation) final;
+  Matrix3D getRotation() const noexcept final {
+    return this->getInitialRotation();
+  }
+
+  int push(VectorND<nn*ndf>&pl, int) final;
+  int push(MatrixND<nn*ndf,nn*ndf>& kl, const VectorND<nn*ndf>& pl, int) final;
 
 
   FrameTransform<nn,ndf> *getCopy() const final;
@@ -90,7 +84,8 @@ public:
 private:
   int offset_flags;
   LinearFrameTransf<nn,ndf> linear;
-
+  Vector3D vz; // vector in local xz plane
+  bool consistent_tangent;
 };
 
 } // namespace OpenSees

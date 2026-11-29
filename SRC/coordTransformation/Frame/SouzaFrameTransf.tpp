@@ -3,60 +3,17 @@
 //                                   xara
 //                              https://xara.so
 //
+//----------------------------------------------------------------------------//
+//
+//        OpenSees - Open System for Earthquake Engineering Simulation
+//
 //===----------------------------------------------------------------------===//
-//
-// Copyright (c) 2025, Claudio M. Perez
-// All rights reserved.  No warranty, explicit or implicit, is provided.
-//
-// This source code is licensed under the BSD 2-Clause License.
-// See LICENSE file or https://opensource.org/licenses/BSD-2-Clause
 //
 // Please cite the following resource in any derivative works:
 //
-// Perez, C.M., and Filippou F.C.. "On Nonlinear Geometric Transformations
-//     of Finite Elements" Int. J. Numer. Meth. Engrg. 2024;
+// [1] Perez, C.M., and Filippou F.C.. "On Nonlinear Geometric Transformations
+//     of Finite Elements" Int. J. Numer. Meth. Engrg. 2024; 
 //     https://doi.org/10.1002/nme.7506
-//
-//===----------------------------------------------------------------------===//
-//
-// Copyright @ 1999-2020 The Regents of the University of California (The Regents). 
-// All Rights Reserved.
-//
-// The Regents grants permission, without fee and without a written license
-// agreement, for (a) use, reproduction, modification, and distribution of this
-// software and its documentation by educational, research, and non-profit
-// entities for noncommercial purposes only; and (b) use, reproduction and
-// modification of this software by other entities for internal purposes only.
-// The above copyright notice, this paragraph and the following three
-// paragraphs must appear in all copies and modifications of the software
-// and/or documentation.
-//
-// Permission to incorporate this software into products for commercial 
-// distribution may be obtained by contacting the University of California 
-// Office of Technology Licensing 
-// 2150 Shattuck Avenue #510, 
-// Berkeley, CA 94720-1620, 
-// (510) 643-7201.
-//
-// This software program and documentation are copyrighted by The Regents of
-// the University of California. The Regents does not warrant that the
-// operation of the program will be uninterrupted or error-free. The end-user
-// understands that the program was developed for research purposes and is
-// advised not to rely exclusively on the program for any reason.
-//
-// IN NO EVENT SHALL REGENTS BE LIABLE TO ANY PARTY FOR DIRECT, INDIRECT,
-// SPECIAL, INCIDENTAL, OR CONSEQUENTIAL DAMAGES, INCLUDING LOST PROFITS,
-// ARISING OUT OF THE USE OF THIS SOFTWARE AND ITS DOCUMENTATION, EVEN IF
-// REGENTS HAS BEEN ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.  REGENTS GRANTS
-// NO EXPRESS OR IMPLIED LICENSE IN ANY PATENT RIGHTS OF REGENTS BUT HAS
-// IMPLEMENTED AN INDIVIDUAL CONTRIBUTOR LICENSE AGREEMENT FOR THE OPENSEES
-// PROJECT AT THE UNIVERISTY OF CALIFORNIA, BERKELEY TO BENEFIT THE END USER.
-//
-// REGENTS SPECIFICALLY DISCLAIMS ANY WARRANTIES, INCLUDING, BUT NOT LIMITED
-// TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
-// PURPOSE. THE SOFTWARE AND ACCOMPANYING DOCUMENTATION, IF ANY, PROVIDED
-// HEREUNDER IS PROVIDED "AS IS". REGENTS HAS NO OBLIGATION TO PROVIDE
-// MAINTENANCE, SUPPORT, UPDATES, ENHANCEMENTS, OR MODIFICATIONS.
 //
 //===----------------------------------------------------------------------===//
 
@@ -81,7 +38,7 @@
 //
 #include <math.h>
 #include <Node.h>
-#include <OPS_Globals.h>
+#include <Logging.h>
 #include "SouzaFrameTransf.h"
 
 #include <Vector.h>
@@ -150,8 +107,7 @@ SouzaFrameTransf<nn,ndf>::getCopy() const
   SouzaFrameTransf *theCopy =
     new SouzaFrameTransf<nn,ndf>(this->getTag(), vz, offsets);
 
-  theCopy->nodes[0]  = nodes[0];
-  theCopy->nodes[1]  = nodes[1];
+  theCopy->nodes     = nodes;
   theCopy->xAxis     = xAxis;
   theCopy->L         = L;
   theCopy->Ln        = Ln;
@@ -200,7 +156,7 @@ SouzaFrameTransf<nn,ndf>::revertToLastCommit()
 {
   // determine global displacement increments from last iteration
   const Vector &dispI = nodes[0]->getTrialDisp();
-  const Vector &dispJ = nodes[1]->getTrialDisp();
+  const Vector &dispJ = nodes[nn-1]->getTrialDisp();
 
   for (int k = 0; k < 3; k++) {
     alphaI(k) =  dispI(k+3);
@@ -237,7 +193,7 @@ SouzaFrameTransf<nn,ndf>::initialize(std::array<Node*, nn>& new_nodes)
   // Add initial displacements at nodes
   if (initialDispChecked == false) {
     const Vector &nodeIDisp = nodes[0]->getDisp();
-    const Vector &nodeJDisp = nodes[1]->getDisp();
+    const Vector &nodeJDisp = nodes[nn-1]->getDisp();
     for (int i = 0; i<6; i++)
       if (nodeIDisp[i] != 0.0) {
         nodeIInitialDisp = new double [6];
@@ -324,7 +280,7 @@ SouzaFrameTransf<nn,ndf>::getNodeRotationLogarithm(int tag)
 //
 template <int nn, int ndf>
 int
-SouzaFrameTransf<nn,ndf>::update()
+SouzaFrameTransf<nn,ndf>::update() noexcept
 {
   // determine global displacement increments from last iteration
 
@@ -410,23 +366,33 @@ SouzaFrameTransf<nn,ndf>::update()
 
 template <int nn, int ndf>
 int
-SouzaFrameTransf<nn,ndf>::push(VectorND<nn*ndf>&pl, Operation)
+SouzaFrameTransf<nn,ndf>::push(VectorND<nn*ndf>&pl, int op)
 {
-  // return T^pl;
-  VectorND<nn*ndf> pg{};
-  for (int a = 0; a<nn; a++) {
-    VectorND<6> pa {pl(a*ndf+0), pl(a*ndf+1), pl(a*ndf+2), 
-                    pl(a*ndf+3), pl(a*ndf+4), pl(a*ndf+5)};
+  if (op & Transform::Adjoint) {
+    // return T^pl;
+    VectorND<nn*ndf> pg{};
+    for (int a = 0; a<nn; a++) {
+      VectorND<6> pa {pl(a*ndf+0), pl(a*ndf+1), pl(a*ndf+2), 
+                      pl(a*ndf+3), pl(a*ndf+4), pl(a*ndf+5)};
 
-    for (int b = 0; b<2; b++) {
-      VectorND<6> pab{};
-      for (int i = 0; i < 6; i++)
-        for (int j = 0; j < 6; j++)
-          pab[j] += T(a*6 + i, b*6+j) * pa[i];
-      pg.assemble(b*6, pab, 1.0);
+      for (int b = 0; b<2; b++) {
+        VectorND<6> pab{};
+        for (int i = 0; i < 6; i++)
+          for (int j = 0; j < 6; j++)
+            pab[j] += T(a*6 + i, b*6+j) * pa[i];
+        pg.assemble(b*6, pab, 1.0);
+      }
+    }
+    pl = pg; // TODO: optimize
+  }
+  else if (op & Transform::Rotation) {
+    const Matrix3D& R = crs.getRotation();
+    for (int i=0; i<nn; i++) {
+      const int base = i * ndf;
+      pl.insert(base,   R*Vector3D{pl[base  ], pl[base+1], pl[base+2]}, 1.0);
+      pl.insert(base+3, R*Vector3D{pl[base+3], pl[base+4], pl[base+5]}, 1.0);
     }
   }
-  pl = pg; // TODO: optimize
   return 0;
 }
 
@@ -438,9 +404,9 @@ template <int nn, int ndf>
 int
 SouzaFrameTransf<nn,ndf>::push(MatrixND<nn*ndf,nn*ndf>& kl, 
                                const VectorND<nn*ndf>& pl,
-                               Operation op)
+                               int op)
 {
-  MatrixND<12,12> KT = kl*T;
+  MatrixND<6*nn,6*nn> KT = kl*T;
   kl.addMatrixTransposeProduct(0.0, T, KT, 1.0);
 
   // Add geometric part
@@ -506,8 +472,8 @@ template <int nn, int ndf>
 double
 SouzaFrameTransf<nn,ndf>::getLengthGrad()
 {
-  const int di = nodes[0]->getCrdsSensitivity();
-  const int dj = nodes[1]->getCrdsSensitivity();
+  const int di = nodes[   0]->getCrdsSensitivity();
+  const int dj = nodes[nn-1]->getCrdsSensitivity();
 
   Vector3D dxi{0.0};
   Vector3D dxj{0.0};
@@ -571,6 +537,20 @@ SouzaFrameTransf<nn,ndf>::Print(OPS_Stream &s, int flag)
     s << "\"name\": " << this->getTag() << ", ";
     s << "\"type\": \"SouzaFrameTransf\"" << ", ";
     s << "\"vecxz\": [" << vz(0) << ", " << vz(1) << ", " << vz(2) << "]";
+    s << ", \"orientation\": [";
+    const Matrix3D R0 = this->getInitialRotation();
+    for (int i=0; i<3; i++) {
+      s << "[";
+      for (int j=0; j<3; j++) {
+        s << R0(i,j);
+        if (j < 2)
+          s << ", ";
+      }
+      s << "]";
+      if (i < 2)
+        s << ", ";
+    }
+    s << "]";
 
     if (offsets != nullptr) {
       s << ", \"offsets\": [";

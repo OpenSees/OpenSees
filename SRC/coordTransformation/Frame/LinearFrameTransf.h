@@ -3,17 +3,11 @@
 //                                   xara
 //                              https://xara.so
 //
-//===----------------------------------------------------------------------===//
+//----------------------------------------------------------------------------//
 //
-// Copyright (c) 2025, Claudio M. Perez
-// All rights reserved.  No warranty, explicit or implicit, is provided.
+// Please cite the following resource in any derivative works:
 //
-// This source code is licensed under the BSD 2-Clause License.
-// See LICENSE file or https://opensource.org/licenses/BSD-2-Clause
-//
-// Please cite the following resources in any derivative works:
-//
-// Perez, C.M., and Filippou F.C.. "On Nonlinear Geometric Transformations
+// [1] Perez, C.M., and Filippou F.C.. "On Nonlinear Geometric Transformations
 //     of Finite Elements" Int. J. Numer. Meth. Engrg. 2024; 
 //     https://doi.org/10.1002/nme.7506
 //
@@ -21,25 +15,10 @@
 
 //
 // Description: LinearFrameTransf implements a linearized euclidean transformation
-// for a spatial frame
+// for a spatial frame under the newer FrameTransform<> interface.
+//
 //
 // Written: Claudio Perez
-//
-// References:
-//
-// Perez, C.M., and Filippou F.C.. "On Nonlinear Geometric Transformations
-//   of Finite Elements" Int. J. Numer. Meth. Engrg. 2024; 
-//   https://doi.org/10.1002/nme.7506
-//
-// Haukaas, Terje, and Michael H. Scott. 
-//   “Shape Sensitivities in the Reliability Analysis of Nonlinear Frame Structures.” 
-//   Computers & Structures 84, nos. 15–16 (2006): 964–77. 
-//   https://doi.org/10.1016/j.compstruc.2006.02.014.
-//
-// Scott, Michael H., Paolo Franchin, Gregory L. Fenves, and Filip C. Filippou. 
-//   “Response Sensitivity for Nonlinear Beam–Column Elements.” 
-//   Journal of Structural Engineering 130, no. 9 (2004): 1281–88. 
-//   https://doi.org/10.1061/(asce)0733-9445(2004)130:9(1281).
 //
 #ifndef LinearFrameTransf_hpp
 #define LinearFrameTransf_hpp
@@ -65,18 +44,17 @@ public:
   ~LinearFrameTransf();
 
   
-  const char *getClassType() const {return "LinearFrameTransf";}
+  const char *getClassType() const override {return "LinearFrameTransf";}
   
-  virtual int getLocalAxes(Vector3D &x, Vector3D &y, Vector3D &z) const;
-  
-  virtual FrameTransform<nn,ndf> *getCopy() const;
+  FrameTransform<nn,ndf> *getCopy() const override;
 
+  const std::array<Vector3D,nn> *getRigidOffsets() const final {return offsets;}
   double getInitialLength() final;
   double getDeformedLength() final;
-  const std::array<Vector3D,nn> *getRigidOffsets() const final {return offsets;}
-  
-  int initialize(std::array<Node*, nn>& new_nodes) final;
-  int update() final;
+  int getLocalAxes(Vector3D &x, Vector3D &y, Vector3D &z) const override;
+
+  int initialize(std::array<Node*, nn>& ) final;
+  int update() noexcept final;
   int commit() final;
   int revertToLastCommit() final;
   int revertToStart() final;
@@ -85,10 +63,13 @@ public:
   Vector3D getNodeRotationLogarithm(int tag) final;
   VectorND<nn*ndf> getStateVariation() final;
 
-  using Operation = typename FrameTransform<nn,ndf>::Operation;
+  Matrix3D getRotation() const noexcept final {
+    return R;
+  }
 
-  int push(VectorND<nn*ndf>&pl, Operation) final;
-  int push(MatrixND<nn*ndf,nn*ndf>& kl, const VectorND<nn*ndf>& pl, Operation) final;
+
+  int push(VectorND<nn*ndf>&pl, int) final;
+  int push(MatrixND<nn*ndf,nn*ndf>& kl, const VectorND<nn*ndf>& pl, int) final;
 
 
   // Sensitivity
@@ -143,7 +124,8 @@ private:
   std::array<Vector3D, nn> *offsets;
   int offset_flags;
 
-  Vector3D xi, xj, vz;
+  Vector3D xi, xj;
+  const Vector3D vz;
   Matrix3D R;         // rotation matrix
   double L;           // undeformed element length
 

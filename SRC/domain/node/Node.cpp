@@ -743,6 +743,15 @@ Node::setTrialDisp(double value, int dof)
     disp[dof+3*numberDOF] = tDisp - disp[dof];	
     disp[dof] = tDisp;
 
+    // update the trial nodal rotation with this rotation increment
+    // (spatial spin, composed on the left; see incrTrialDisp)
+    if (rotation != nullptr && numberDOF >= 6 && dof >= 3 && dof <= 5) {
+      double dTheta[3] = {0.0, 0.0, 0.0};
+      dTheta[dof-3] = disp[dof+3*numberDOF];
+      rotation[1] = Versor::from_vector(dTheta) * rotation[1];
+      rotation[1].normalize();
+    }
+
     return 0;
 }
 
@@ -773,6 +782,14 @@ Node::setTrialDisp(const Vector &newTrialDisp)
 	disp[i+2*numberDOF] = tDisp - disp[i+numberDOF];
 	disp[i+3*numberDOF] = tDisp - disp[i];	
 	disp[i] = tDisp;
+    }
+
+    // update the trial nodal rotation with the rotation increment from the
+    // previous trial state (spatial spin, composed on the left; see
+    // incrTrialDisp). Transient integrators set the response this way.
+    if (rotation != nullptr && numberDOF >= 6) {
+      rotation[1] = Versor::from_vector(&disp[3*numberDOF+3]) * rotation[1];
+      rotation[1].normalize();
     }
 
     return 0;
@@ -837,10 +854,6 @@ Node::incrTrialDisp(const Vector &incrDispl)
 	return -2;
     }    
 
-    if (rotation != nullptr && this->getNumberDOF() >= 6)
-      rotation[1] = rotation[1]*Versor::from_vector(&disp[3*numberDOF+3]);
-
-
     // create a copy if no trial exists and add committed
     if (trialDisp == 0) {
 	if (this->createDisp() < 0) {
@@ -853,15 +866,25 @@ Node::incrTrialDisp(const Vector &incrDispl)
 	  disp[i+2*numberDOF] = incrDispI;
 	  disp[i+3*numberDOF] = incrDispI;
 	}
-	return 0;
     }
 
     // otherwise set trial = incr + trial
-    for (int i = 0; i<numberDOF; i++) {
+    else {
+      for (int i = 0; i<numberDOF; i++) {
 	  double incrDispI = incrDispl(i);
 	  disp[i] += incrDispI;
 	  disp[i+2*numberDOF] += incrDispI;
 	  disp[i+3*numberDOF] = incrDispI;
+      }
+    }
+
+    // update the trial nodal rotation (only allocated once requested through
+    // getTrialRotation, e.g. by the xara frame transformations). The rotation
+    // increment (just stored in disp[3*numberDOF+3..5]) is a spatial spin, so
+    // it is composed on the left: R_trial <- exp(dtheta) R_trial
+    if (rotation != nullptr && this->getNumberDOF() >= 6) {
+      rotation[1] = Versor::from_vector(&disp[3*numberDOF+3]) * rotation[1];
+      rotation[1].normalize();
     }
 
     return 0;

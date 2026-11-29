@@ -3,17 +3,10 @@
 //                                   xara
 //                              https://xara.so
 //
-//===----------------------------------------------------------------------===//
+//----------------------------------------------------------------------------//
 //
-// Copyright (c) 2025, Claudio M. Perez
-// All rights reserved.  No warranty, explicit or implicit, is provided.
 //
-// This source code is licensed under the BSD 2-Clause License.
-// See LICENSE file or https://opensource.org/licenses/BSD-2-Clause
-//
-// Please cite the following resource in any derivative works:
-//
-// Perez, C.M., and Filippou F.C.. "On Nonlinear Geometric Transformations
+// [1] Perez, C.M., and Filippou F.C. "On Nonlinear Geometric Transformations
 //     of Finite Elements" Int. J. Numer. Meth. Engrg. 2024; 
 //     https://doi.org/10.1002/nme.7506
 //
@@ -22,7 +15,7 @@
 #include <Vector.h>
 #include <Matrix.h>
 #include <Node.h>
-#include <OPS_Globals.h>
+#include <Logging.h>
 #include <BasicFrameTransf.h>
 #include "FrameTransform.h"
 #include <utility/Unroll.h>
@@ -44,7 +37,7 @@ namespace {
     ub[5] = ul[1*ndf+3] - ul[0*ndf+3];
     return wrapper;
   }
-}
+} // namespace
 
 
 template<int ndf>
@@ -133,11 +126,11 @@ template<int ndf>
 const Vector &
 BasicFrameTransf3d<ndf>::getBasicTrialDisp()
 {
-  static VectorND<6> ub;
+  static VectorND<6> ub{};
   static Vector wrapper(ub);
   Vector3D wi = t.getNodeRotationLogarithm(0),
            wj = t.getNodeRotationLogarithm(1);
-  ub[0] = t.getDeformedLength() - t.getInitialLength(); // t.getNodePosition(1)[0]; //
+  ub[0] = t.getDeformedLength() - t.getInitialLength();
   ub[1] = wi[2];
   ub[2] = wj[2];
   ub[3] = wi[1];
@@ -158,7 +151,7 @@ template<int ndf>
 const Vector &
 BasicFrameTransf3d<ndf>::getBasicIncrDisp()
 {
-  static VectorND<6> ub;
+  static VectorND<6> ub{};
   static Vector wrapper(ub);
   opserr << "Unimplemented method\n";
   return wrapper;
@@ -168,7 +161,7 @@ template<int ndf>
 const Vector &
 BasicFrameTransf3d<ndf>::getBasicTrialVel()
 {
-  static VectorND<6> ub;
+  static VectorND<6> ub{};
   static Vector wrapper(ub);
   opserr << "Unimplemented method\n";
   return wrapper;
@@ -183,21 +176,16 @@ BasicFrameTransf3d<ndf>::getGlobalResistingForce(const Vector &q_pres, const Vec
   
   static constexpr int nwm = ndf - 6; // Number of warping DOFs
 
-  static constexpr double c = 1.0;
 
   static VectorND<NDF*2> pl{};
   static Vector wrapper(pl); // to return reference
   pl.zero();
-  pl[0*NDF+0]  = -q_pres[jnx] + p0[0]*c; // Ni
-  pl[0*NDF+1]  =  p0[1]*c;               //
-  pl[0*NDF+2]  =  p0[3]*c;               //
-  pl[0*NDF+3]  = -q_pres[jmx];           // Ti
+  pl[0*NDF+0]  = -q_pres[jnx]; // Ni
+  pl[0*NDF+3]  = -q_pres[jmx]; // Ti
   pl[0*NDF+4]  =  q_pres[imy];
   pl[0*NDF+5]  =  q_pres[imz];
-  pl[1*NDF+0]  =  q_pres[jnx];           // Nj
-  pl[1*NDF+1]  =  p0[2]*c;
-  pl[1*NDF+2]  =  p0[4]*c;
-  pl[1*NDF+3]  =  q_pres[jmx];           // Tj
+  pl[1*NDF+0]  =  q_pres[jnx]; // Nj
+  pl[1*NDF+3]  =  q_pres[jmx]; // Tj
   pl[1*NDF+4]  =  q_pres[jmy];
   pl[1*NDF+5]  =  q_pres[jmz];
 
@@ -209,7 +197,20 @@ BasicFrameTransf3d<ndf>::getGlobalResistingForce(const Vector &q_pres, const Vec
     }
   //
 
-  t.push(pl, Operation::Total);
+  t.push(pl, Transform::Total);
+
+  if (p0.Norm() > 0.0) [[unlikely]] {
+    // Add the external nodal loads
+
+    VectorND<NDF*2> pf{};
+    pf[0*NDF + 0] = p0[0]; // N
+    pf[0*NDF + 1] = p0[1]; // Vy(I)
+    pf[0*NDF + 2] = p0[3]; // Vz(I)
+    pf[1*NDF + 1] = p0[2]; // Vy(J)
+    pf[1*NDF + 2] = p0[4]; // Vz(J)
+    t.push(pf, Transform::Total&~(Transform::Adjoint|Transform::Logarithm));
+    pl += pf;
+  }
 
   return wrapper;
 }
@@ -246,7 +247,10 @@ BasicFrameTransf3d<ndf>::getGlobalStiffMatrix(const Matrix &kb, const Vector &q_
 
   Repeat<NDF*2> ([&](auto j_) {
   constexpr static int j = j_.value;
+  // for (int j=0; j<NDF*2; j++) {
     constexpr int jj = iq[j] >= 0 ? iq[j] : -iq[j];
+    // if constexpr (jj >= NBV)
+    //   return;
 
     Repeat<NDF*2> ([&](auto i_) {
       constexpr static int i = i_.value;
@@ -266,7 +270,7 @@ BasicFrameTransf3d<ndf>::getGlobalStiffMatrix(const Matrix &kb, const Vector &q_
     kl(0*NDF+3, i) = kl(i, 0*NDF+3) =  i==0? kl(NDF+3, NDF+0): (i==3? kl(NDF+3, NDF+3) : -kl( NDF+3, i));
   });
 
-  t.push(kl, pl, Operation::Total);
+  t.push(kl, pl, Transform::Total);
 
   return Wrapper;
 }
@@ -300,12 +304,13 @@ BasicFrameTransf3d<ndf>::getInitialGlobalStiffMatrix(const Matrix &KB)
   }
 
   kl.zero();
+  // TODO:
   // Now compute T'_{bl}*(kb*T_{bl})
   for (int i = 0; i < 12; i++) {
     kl( 0, i) = -tmp[0][i];
     kl( 3, i) = -tmp[5][i];
-    kl( 4, i) = tmp[3][i];
-    kl( 5, i) = tmp[1][i];
+    kl( 4, i) =  tmp[3][i];
+    kl( 5, i) =  tmp[1][i];
 
     kl( 6, i) = tmp[0][i];
     kl( 9, i) = tmp[5][i];
@@ -386,7 +391,7 @@ BasicFrameTransf3d<ndf>::isShapeSensitivity()
 
 template<int ndf>
 double
-BasicFrameTransf3d<ndf>::getdLdh()
+BasicFrameTransf3d<ndf>::getLengthGrad()
 {
   return t.getLengthGrad();
 }
@@ -446,7 +451,7 @@ BasicFrameTransf3d<ndf>::getGlobalResistingForceShapeSensitivity(const Vector &q
 
 template<int ndf>
 const Vector &
-BasicFrameTransf3d<ndf>::getBasicTrialDispShapeSensitivity()
+BasicFrameTransf3d<ndf>::getBasicDisplFixedGrad()
 {
   static VectorND<2*ndf> du;
   t.pullFixedGrad(du);
@@ -455,7 +460,7 @@ BasicFrameTransf3d<ndf>::getBasicTrialDispShapeSensitivity()
 
 template<int ndf>
 const Vector &
-BasicFrameTransf3d<ndf>::getBasicDisplSensitivity(int gradNumber)
+BasicFrameTransf3d<ndf>::getBasicDisplTotalGrad(int gradNumber)
 {
   static VectorND<2*ndf> du;
   t.pullTotalGrad(du, gradNumber);
@@ -468,23 +473,6 @@ void
 BasicFrameTransf3d<ndf>::Print(OPS_Stream &s, int flag)
 {
   t.Print(s, flag);
-}
-
-
-template<int ndf>
-int
-BasicFrameTransf3d<ndf>::sendSelf(int cTag, Channel &theChannel)
-{
-  return -1;
-}
-
-
-template<int ndf>
-int
-BasicFrameTransf3d<ndf>::recvSelf(int cTag, Channel &,
-                            FEM_ObjectBroker &theBroker)
-{
-  return -1;
 }
 
 }

@@ -5,16 +5,15 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// Copyright (c) 2025, Claudio M. Perez
+// Copyright (c) 2025, OpenSees/Xara Developers
 // All rights reserved.  No warranty, explicit or implicit, is provided.
 //
-// This source code is licensed under the BSD 2-Clause License.
-// See LICENSE file or https://opensource.org/licenses/BSD-2-Clause
+//===----------------------------------------------------------------------===//
 //
 // Please cite the following resource in any derivative works:
 //
-// Perez, C.M., and Filippou F.C.. "On Nonlinear Geometric Transformations
-//     of Finite Elements" Int. J. Numer. Meth. Engrg. 2024; 
+// [1] Perez, C.M., and Filippou F.C. "On Nonlinear Geometric Transformations
+//     of Finite Elements" Int. J. Numer. Meth. Engrg. 2024;
 //     https://doi.org/10.1002/nme.7506
 //
 //===----------------------------------------------------------------------===//
@@ -26,27 +25,19 @@
 
 namespace OpenSees {
 
-template <int nn, int ndf>
-VectorND<nn*ndf> 
-FrameTransform<nn,ndf>::pushConstant(const VectorND<nn*ndf>& pl) 
-{
-  Matrix3D R;
-  Vector3D x, y, z;
-  getLocalAxes(x, y, z);
-  for (int i=0; i<3; i++) {
-    R(i,0) = x[i];
-    R(i,1) = y[i];
-    R(i,2) = z[i];
-  }
 
+template <int nn, int ndf>
+void
+FrameTransform<nn,ndf>::pushRotationOffset(VectorND<nn*ndf>& pl, const Matrix3D& R) 
+{
   constexpr int N = nn * ndf;
 
   //
   // Initialize
   //
-  VectorND<N> pg = pl;
+  VectorND<N>& pg = pl;
 
-  // (A) First pass: just do the direct transformations
+  // (A) First pass: just do the rotation
   for (int i=0; i<nn; i++) {
     const int base = i * ndf;
     pg.insert(base,   R*Vector3D{pg[base  ], pg[base+1], pg[base+2]}, 1.0);
@@ -54,9 +45,9 @@ FrameTransform<nn,ndf>::pushConstant(const VectorND<nn*ndf>& pl)
   }
 
   // (B) Second pass: add offset cross product ( r x F ) into the
-  //     rotational DOFs [3..5]
+  //     rotational DOFs
   const std::array<Vector3D,nn> *offset = this->getRigidOffsets();
-  if (offset) {
+  if (offset) [[unlikely]] {
     const std::array<Vector3D, nn>& offsets = *offset;
     for (int i=0; i<nn; i++) {
 
@@ -71,45 +62,16 @@ FrameTransform<nn,ndf>::pushConstant(const VectorND<nn*ndf>& pl)
       pg.assemble(base+3, offsets[i].cross(ni), 1.0);
     }
   }
-
-  return pg;
 }
 
-
-template<int nn, int ndf>
-MatrixND<nn*ndf,nn*ndf>
-FrameTransform<nn,ndf>::pushConstant(const MatrixND<nn*ndf,nn*ndf>& kl)
-{
-  //
-  // Do diag(R)*M*diag(R)'
-  //
-  static MatrixND<nn*ndf,nn*ndf> Kg;
-  Kg = kl;
-
-  Matrix3D R;
-  Vector3D x, y, z;
-  getLocalAxes(x, y, z);
-  for (int i=0; i<3; i++) {
-    R(i,0) = x[i];
-    R(i,1) = y[i];
-    R(i,2) = z[i];
-  }
-  
-  this->pushRotation(Kg, R);
-
-  const std::array<Vector3D,nn> *offset = this->getRigidOffsets();
-  if (offset) [[unlikely]] {
-    this->pushOffsets(Kg, *offset);
-  }
-  return Kg;
-}
 
 template<int nn, int ndf>
 constexpr void
 FrameTransform<nn,ndf>::pushRotation(MatrixND<nn*ndf,nn*ndf>& Kg, const Matrix3D& R)
 {
   //
-  // Do diag(R)*M*diag(R)'
+  // Do:
+  //  Kg <- diag(R)*Kg*diag(R)'
   //
   const Matrix3D RT = R.transpose();
   for (int i=0; i<nn; i++) {
@@ -139,10 +101,11 @@ FrameTransform<nn,ndf>::pushRotation(MatrixND<nn*ndf,nn*ndf>& Kg, const Matrix3D
   }
 }
 
+
 template<int nn, int ndf>
 constexpr void
 FrameTransform<nn,ndf>::pushOffsets(MatrixND<nn*ndf,nn*ndf>& Kg, 
-                                     const std::array<Vector3D,nn>& offsets)
+                                    const std::array<Vector3D,nn>& offsets)
 {
   for (int i=0; i<nn; i++) {
     for (int j=0; j<nn; j++) {

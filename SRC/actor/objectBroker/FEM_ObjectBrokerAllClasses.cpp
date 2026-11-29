@@ -515,6 +515,7 @@
 #include "PDeltaCrdTransf3d.h"
 #include "CorotCrdTransf2d.h"
 #include "CorotCrdTransf3d.h"
+#include "XaraWrapperCrdTransf.h"
 
 #include "UniformDamping.h"
 #include "SecStifDamping.h"
@@ -1439,6 +1440,8 @@ FEM_ObjectBrokerAllClasses::getNewCrdTransf(int classTag)
 		return new PDeltaCrdTransf3d();
 	case CRDTR_TAG_CorotCrdTransf3d:
 		return new CorotCrdTransf3d();
+	case CRDTR_TAG_XaraWrapperCrdTransf:
+		return new XaraWrapperCrdTransf();
 	default:
 	  opserr << "FEM_ObjectBrokerAllClasses::getCrdTransf - ";
 	  opserr << " - no CrdTransf type exists for class tag ";

@@ -65,6 +65,11 @@ struct VectorND {
     return *this;
   }
 
+  // xara name for addCross
+  VectorND<N> &addCrossProduct(const VectorND<N>& a, const VectorND<N> &b, double fact = 1.0) noexcept {
+    return addCross(a, b, fact);
+  }
+
 #ifdef XARA_VECTOR_FRIENDS
   template <int NC>
   inline int

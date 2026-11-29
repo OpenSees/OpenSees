@@ -107,6 +107,10 @@ struct alignas(64) MatrixND {
 
   template <int init_row, int init_col, int nr, int nc> 
   inline constexpr void
+  insert(const MatrixND<nr, nc, double> &M) noexcept;
+
+  template <int init_row, int init_col, int nr, int nc> 
+  inline constexpr void
   insert(const MatrixND<nr, nc, double> &M, double fact) noexcept;
 
   template <int nr, int nc> 

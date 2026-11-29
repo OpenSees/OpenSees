@@ -3,19 +3,14 @@
 //                                   xara
 //                              https://xara.so
 //
-//===----------------------------------------------------------------------===//
+//----------------------------------------------------------------------------//
 //
-// Copyright (c) 2025, Claudio M. Perez
-// All rights reserved.  No warranty, explicit or implicit, is provided.
+// The following resource should be cited in derivative works:
 //
-// This source code is licensed under the BSD 2-Clause License.
-// See LICENSE file or https://opensource.org/licenses/BSD-2-Clause
-//
-// Please cite the following resource in any derivative works:
-//
-// Perez, C.M., and Filippou F.C.. "On Nonlinear Geometric Transformations
-//     of Finite Elements" Int. J. Numer. Meth. Engrg. 2024; 
-//     https://doi.org/10.1002/nme.7506
+// [1] Perez, C.M., and Filippou F.C. (2024)
+//     "On Nonlinear Geometric Transformations of Finite Elements" 
+//     Int. J. Numer. Meth. Engrg.; 
+//     Available at: https://doi.org/10.1002/nme.7506
 //
 //===----------------------------------------------------------------------===//
 
@@ -27,6 +22,11 @@
 // Developed with FEDEASLab [2].
 //
 // References:
+//
+// [1] Perez, C.M., and Filippou F.C. (2024)
+//     "On Nonlinear Geometric Transformations of Finite Elements" 
+//     Int. J. Numer. Meth. Engrg.; 
+//     Available at: https://doi.org/10.1002/nme.7506
 //
 // [2] Filippou, F.C. (1998)
 //     "FEDEASLab: Finite Elements for Design Evaluation and Analysis of Structures"
@@ -44,7 +44,6 @@
 #include <GroupSO3.h>
 #include "EuclidIsometry.h"
 
-class Node;
 
 namespace OpenSees {
 
@@ -79,7 +78,8 @@ public:
   }
 
   Matrix3D
-  update_basis(const Matrix3D& RI, const Matrix3D& RJ, const Vector3D& dx)
+  update_basis(const Matrix3D& RI, const Matrix3D& RJ, const Vector3D& dx) 
+  noexcept final
   {
     // Ln = dx.norm();
     this->AlignedIsometry<nn>::Ln = dx.norm();
@@ -187,7 +187,6 @@ public:
           E(i,j) = e[j][i];
     }
 
-
     //
     //
     //
@@ -198,14 +197,12 @@ public:
     return E;
   }
 
-  MatrixND<12,12>
-  getRotationJacobian(const VectorND<12>&pl) final {
-    MatrixND<12,12> dG{};
-
-    return dG;
-  }
-
-  // MatrixND<3,6> getRotationGradient(int node) final;
+  // MatrixND<nn*6,nn*6>
+  // getRotationJacobian(const VectorND<nn*6>&pl) final {
+  //   MatrixND<nn*6,nn*6> dG{};
+  //   // TODO
+  //   return dG;
+  // }
 
   MatrixND<3,6> 
   getRotationGradient(int node) final {
@@ -213,6 +210,7 @@ public:
 
     double Ln = this->getLength();
 
+#if 1
     static constexpr
     MatrixND<1,3> E3 {{0.0, 0.0, 1.0}},
                   E2 {{0.0, 1.0, 0.0}};
@@ -249,6 +247,20 @@ public:
     else
       return MatrixND<3,6>{};
 
+#else
+    MatrixND<3,6> Gb{};
+    constexpr Matrix3D ix = Hat(e1);
+
+    if (node == 0) {
+      Gb.template insert<0,0>( ix, -1.0/Ln);
+      Gb(0,3) =   0.5;
+    }
+    else if (node == nn-1) {
+      Gb.template insert<0,0>( ix,   1.0/Ln);
+      Gb(0,3) =  0.5;
+    }
+    return Gb;
+#endif
   }
 
   //
@@ -405,8 +417,8 @@ public:
     // Axial
     // T(:,7) = [-e1' O' e1' O']';
     for (int i = 0; i < 3; i++) {
-        T(jnx,i  ) = -e1[i];
-        T(jnx,i+6) =  e1[i];
+      T(jnx,i  ) = -e1[i];
+      T(jnx,i+6) =  e1[i];
     }
 
     return T;
@@ -423,8 +435,8 @@ public:
   //      +  ks3 + ks3' + ks4 + ks5;
   //
   int addTangent(MatrixND<12,12>& kg,
-                                      const VectorND<12>& pl,
-                                      const VectorND<12>& ul)
+                const VectorND<12>& pl,
+                const VectorND<12>& ul)
   {
     const Vector3D 
       &e1  =  e[0],
