@@ -27,6 +27,7 @@
 #include <FrameTransform.h>
 #include <Vector3D.h>
 #include <MatrixND.h>
+#include <Unroll.h>
 
 namespace OpenSees {
 
