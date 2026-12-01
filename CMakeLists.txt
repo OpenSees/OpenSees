@@ -435,7 +435,19 @@ endif()
 if(MPI_FOUND)
   message(STATUS "MPI was found.")
   message(STATUS "MPI was found .. path added ${MPI_C_INCLUDE_DIRS} ${MPI_FOUND}")
-  include_directories(SYSTEM ${MPI_C_INCLUDE_DIRS})
+  if(WIN32)
+    set(_mpi_incdirs "")
+    foreach(_d ${MPI_C_INCLUDE_DIRS})
+      string(REPLACE "Program Files (x86)" "PROGRA~2" _d "${_d}")
+      string(REPLACE "Program Files" "PROGRA~1" _d "${_d}")
+      list(APPEND _mpi_incdirs "${_d}")
+    endforeach()
+    include_directories(SYSTEM ${_mpi_incdirs})
+    unset(_mpi_incdirs)
+    unset(_d)
+  else()
+    include_directories(SYSTEM ${MPI_C_INCLUDE_DIRS})
+  endif()
   #add_subdirectory("${PROJECT_SOURCE_DIR}/OTHER/MUMPS_5.4.1")
   #if(NOT CMAKE_SYSTEM_NAME STREQUAL "Windows")
   if (NOT DEFINED MUMPS_DIR)
@@ -454,7 +466,7 @@ if(MPI_FOUND)
   else()
      set (MUMPS_FLAG -D_MUMPS)
      if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
-       set (MUMPS_LIBRARIES "${MUMPS_DIR}/dmumps;${MUMPS_DIR}/mumps_common;${MUMPS_DIR}/pord")
+       set (MUMPS_LIBRARIES "${MUMPS_DIR}/dmumps.lib;${MUMPS_DIR}/mumps_common.lib;${MUMPS_DIR}/pord.lib")
      else()
        set (MUMPS_LIBRARIES "${MUMPS_DIR}/libdmumps.a;${MUMPS_DIR}/libmumps_common.a;${MUMPS_DIR}/libpord.a")
      endif()
@@ -465,6 +477,14 @@ if(MPI_FOUND)
   add_subdirectory("${PROJECT_SOURCE_DIR}/OTHER/METIS")
 else()
   message(STATUS "MPI was NOT found.")
+endif()
+
+# OpenSeesSP & OpenSeesMP need MPI and a MUMPS install (-DMUMPS_DIR=)
+if(MPI_FOUND AND DEFINED MUMPS_DIR)
+  set(OPS_BUILD_PARALLEL TRUE)
+else()
+  set(OPS_BUILD_PARALLEL FALSE)
+  message(STATUS "MPI or MUMPS_DIR missing .. OpenSeesSP and OpenSeesMP will not be built")
 endif()
 
 
@@ -482,7 +502,9 @@ if(MKL_FOUND)
       message(FATAL_ERROR "MKL libraries not found in expected locations")
     endif()
 
-    set (SCALAPACK_LIBRARIES "${MKL_LPATH}/mkl_scalapack_ilp64.lib;${MKL_LPATH}/mkl_intel_ilp64.lib;${MKL_LPATH}/mkl_sequential.lib;${MKL_LPATH}/mkl_core.lib;${MKL_LPATH}/mkl_blacs_intelmpi_ilp64.lib")
+    # lp64 (32-bit ints) to match MKL_INTERFACE_FULL=intel_lp64 and a default MUMPS build;
+    # ilp64 here makes MUMPS's BLAS/ScaLAPACK calls read garbage arguments and crash
+    set (SCALAPACK_LIBRARIES "${MKL_LPATH}/mkl_scalapack_lp64.lib;${MKL_LPATH}/mkl_intel_lp64.lib;${MKL_LPATH}/mkl_sequential.lib;${MKL_LPATH}/mkl_core.lib;${MKL_LPATH}/mkl_blacs_intelmpi_lp64.lib")
   endif()
 
 else()
@@ -725,7 +747,7 @@ endif()
 #
 
 
-if(MPI_FOUND)
+if(OPS_BUILD_PARALLEL)
 
     add_executable(OpenSeesSP EXCLUDE_FROM_ALL
       ${OPS_SRC_DIR}/tcl/mpiMain.cpp
@@ -789,7 +811,7 @@ endif()
 # OpenSeesMP Tcl MPI Interpreter
 #
 
-if(MPI_FOUND)
+if(OPS_BUILD_PARALLEL)
 
     add_executable(OpenSeesMP EXCLUDE_FROM_ALL
       ${OPS_SRC_DIR}/tcl/mpiParameterMain.cpp
@@ -814,9 +836,6 @@ if(MPI_FOUND)
 
     target_compile_options(OpenSeesMP PRIVATE ${MPI_CXX_COMPILE_FLAGS})
 
-    if (NOT DEFINED MUMPS_DIR)
-        add_dependencies(OpenSeesMP mumps)
-    endif()
 
     if (DEFINED OPENMPI)
         target_compile_definitions(OpenSeesMP
@@ -881,25 +900,23 @@ target_link_libraries(OpenSeesPy
 #
 
 install (TARGETS OpenSees DESTINATION bin)
-
-#if (TCL_INIT_FILE)
-#   install(FILES "${TCL_INIT_FILE}"
-#       DESTINATION lib/tcl8.6 
-#   )
-#endif()
-
-install (TARGETS OpenSees DESTINATION bin)
 if (TCL_INIT_FILE)
    install(FILES "${TCL_INIT_FILE}"
-       DESTINATION library 
+       DESTINATION library
    )
 endif()
 
+# python module must be named opensees.pyd on Windows, opensees.so elsewhere
+if (WIN32)
+  set(OPS_PYTHON_MODULE_NAME opensees.pyd)
+else()
+  set(OPS_PYTHON_MODULE_NAME opensees.so)
+endif()
 install(PROGRAMS $<TARGET_FILE:OpenSeesPy>
         DESTINATION bin
-        RENAME opensees.so)
+        RENAME ${OPS_PYTHON_MODULE_NAME})
 
-if (MPI_FOUND)
+if (OPS_BUILD_PARALLEL)
     install(TARGETS OpenSeesSP DESTINATION bin OPTIONAL)
     install(TARGETS OpenSeesMP DESTINATION bin OPTIONAL)
 endif()
