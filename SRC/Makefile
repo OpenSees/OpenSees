@@ -254,7 +254,8 @@ REMO_LIBS = $(FE)/element/nonlinearBeamColumn/matrixutil/MatrixUtil.o \
 	$(FE)/coordTransformation/LinearCrdTransf3d.o \
 	$(FE)/coordTransformation/PDeltaCrdTransf3d.o \
 	$(FE)/coordTransformation/CorotCrdTransf3d.o \
-	$(FE)/coordTransformation/CorotCrdTransfWarping3d.o
+	$(FE)/coordTransformation/CorotCrdTransfWarping3d.o \
+	$(FE)/coordTransformation/XaraWrapperCrdTransf.o
 
 LAW_LIBS = $(FE)/system_of_eqn/linearSOE/sparseSYM/SymSparseLinSOE.o \
 	$(FE)/system_of_eqn/linearSOE/sparseSYM/SymSparseLinSolver.o \
@@ -441,7 +442,12 @@ DATABASE_LIBS = $(FE)/database/FileDatastore.o \
 
 MATRIX_LIBS   = $(FE)/matrix/Matrix.o \
 	$(FE)/matrix/Vector.o \
-	$(FE)/matrix/ID.o
+	$(FE)/matrix/ID.o \
+	$(FE)/matrix/routines/invGL2.o \
+	$(FE)/matrix/routines/invGL3.o \
+	$(FE)/matrix/routines/invGL4.o \
+    $(FE)/matrix/routines/invGL5.o \
+	$(FE)/matrix/routines/invGL6.o
 
 TAGGED_LIBS =   $(FE)/tagged/TaggedObject.o \
 	$(FE)/tagged/storage/ArrayOfTaggedObjects.o \
