@@ -12,6 +12,7 @@ OBJS       = CrdTransf.o \
 	CorotCrdTransf3d.o \
 	CorotCrdTransfWarping2d.o \
 	CorotCrdTransfWarping3d.o \
+	Corot3DBattini.o \
 	XaraWrapperCrdTransf.o \
 	TclGeomTransfCommand.o
 
