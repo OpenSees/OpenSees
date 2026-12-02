@@ -52,6 +52,7 @@
 
 #include <Information.h>
 #include <Parameter.h>
+#include <MaterialResponse.h>
 
 #include <string.h>
 #include <Channel.h>
@@ -779,6 +780,31 @@ J2Plasticity::revertToStart( ) {
   }
 
   return 0;
+}
+
+Response*
+J2Plasticity::setResponse(const char **argv, int argc,
+			  OPS_Stream &s)
+{
+  Response *theResponse = 0;
+
+  if (strncmp(argv[0],"plasticStrain",80) == 0) {
+    theResponse = new MaterialResponse(this, 20, 0.0);
+  }
+
+  if (theResponse != 0)
+    return theResponse;
+  else
+    return NDMaterial::setResponse(argv, argc, s);
+}
+
+int
+J2Plasticity::getResponse(int responseID, Information &matInfo)
+{
+  if (responseID == 20)
+    return matInfo.setDouble(xi_n);
+
+  return NDMaterial::getResponse(responseID, matInfo);
 }
 
 int
