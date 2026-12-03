@@ -1027,6 +1027,8 @@ ElasticBeam2d::addLoad(ElementalLoad *theLoad, double loadFactor)
   }
   
   else if (type == LOAD_TAG_Beam2dTempLoad) {
+    if (alpha == 0.0) return 0;
+    
     double Ttop1 = data(0)* loadFactor;
     double Tbot1 = data(1)* loadFactor;
     double Ttop2 = data(2)* loadFactor;
@@ -1039,20 +1041,47 @@ ElasticBeam2d::addLoad(ElementalLoad *theLoad, double loadFactor)
     if (d > 0.0) {
       double a = alpha/d;  // constant based on temp difference at top and bottom, 
       // coefficient of thermal expansion and beam depth
-      M1 = a*E*I*(-dT1+(4.0/3.0)*dT); //Fixed End Moment end 1
-      M2 = a*E*I*(dT1+(5.0/3.0)*dT); //Fixed End Moment end 2
-      mT[0] += a*(-dT1+(4.0/3.0)*dT);  // for the DDM sensitivity of q0, p0
-      mT[1] += a*(dT1+(5.0/3.0)*dT);
-      double M1M2divL =(M1+M2)/L; // Fixed End Shear
-      
-      // Reactions in basic system
-      //p0[0] += 0;
-      p0[1] += M1M2divL;
-      p0[2] -= M1M2divL;
 
-      // Fixed end forces in basic system
-      q0[1] += M1;
-      q0[2] += M2;      
+      if (release == 0) {
+	M1 = a*E*I*(-dT1+(4.0/3.0)*dT); //Fixed End Moment end 1
+	M2 = a*E*I*(dT1+(5.0/3.0)*dT); //Fixed End Moment end 2
+	mT[0] += a*(-dT1+(4.0/3.0)*dT);  // for the DDM sensitivity of q0, p0
+	mT[1] += a*(dT1+(5.0/3.0)*dT);
+	double M1M2divL =(M1+M2)/L; // Fixed End Shear
+
+	// Reactions in basic system
+	//p0[0] += 0;
+	p0[1] += M1M2divL;
+	p0[2] -= M1M2divL;
+	
+	// Fixed end forces in basic system
+	q0[1] += M1;
+	q0[2] += M2;
+      }
+      if (release == 1) {
+	double K1 = a*(Tbot1-Ttop1);
+	double K2 = a*(Tbot2-Ttop2);	
+
+	double M2 = -E*I*(K1/2+K2);
+	q0[2] += M2;
+	mT[1] += -(K1/2+K2); // DDM sensitivity
+
+	double V = M2/L;
+	p0[1] += V;
+	p0[2] -= V;
+      }
+      if (release == 2) {
+	double K1 = a*(Tbot1-Ttop1);
+	double K2 = a*(Tbot2-Ttop2);	
+
+	double M1 = E*I*(K1+K2/2);
+	q0[1] += M1;
+	mT[0] += K1+K2/2; // DDM sensitivity
+
+	double V = M1/L;
+	p0[1] += V;
+	p0[2] -= V;
+      }      
     }
 
     double F = alpha*(((Ttop2+Ttop1)/2+(Tbot2+Tbot1)/2)/2)*E*A; // Fixed End Axial Force
