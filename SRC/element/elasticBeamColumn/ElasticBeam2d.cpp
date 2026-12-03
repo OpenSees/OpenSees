@@ -1083,7 +1083,7 @@ ElasticBeam2d::addLoad(ElementalLoad *theLoad, double loadFactor)
 		p0[2] -= V;
       }      
 	}
-
+  }
   else {
     opserr << "ElasticBeam2d::addLoad()  -- load type unknown for element with tag: " << this->getTag() << endln;
     return -1;
