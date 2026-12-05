@@ -118,7 +118,7 @@ void *OPS_ElasticTimoshenkoBeam3d()
 
     
     if (numArgs != 12 && numArgs != 5)  {
-        opserr << "ERROR not enough args provided, want: element ElasticTimoshenkoBeam3d $tag $iNode $jNode <$E $G $A $J $Iz $Iy $Avy $Avz>or<$sectionTag> $transTag <-mass $m> <-cMass> \n";
+        opserr << "ERROR not enough args provided, want: element ElasticTimoshenkoBeam3d $tag $iNode $jNode <$E $G $A $J $Iy $Iz $Avy $Avz>or<$sectionTag> $transTag <-mass $m> <-cMass> \n";
         return 0;
     }
 
@@ -133,7 +133,7 @@ void *OPS_ElasticTimoshenkoBeam3d()
     if (numArgs == 12) {
       numData = 8;
       if (OPS_GetDoubleInput(&numData, dData) != 0) {
-        opserr << "WARNING error reading element data (E, G, A, J, Iz, Iy, Avy, Avz) element ElasticTimoshenkoBeam3d " << iData[0] << endln;
+        opserr << "WARNING error reading element data (E, G, A, J, Iy, Iz, Avy, Avz) element ElasticTimoshenkoBeam3d " << iData[0] << endln;
         return 0;
       }
     }
