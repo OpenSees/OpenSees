@@ -1083,6 +1083,12 @@ ElasticBeam2d::addLoad(ElementalLoad *theLoad, double loadFactor)
 		p0[2] -= V;
       }      
 	}
+	  
+	double F = alpha*(((Ttop2+Ttop1)/2+(Tbot2+Tbot1)/2)/2)*E*A; // Fixed End Axial Force
+    nT -= alpha*(((Ttop2+Ttop1)/2+(Tbot2+Tbot1)/2)/2);  // for the DDM sensitivity of q0
+
+    // Fixed end axial force in basic system
+    q0[0] -= F;
   }
   else {
     opserr << "ElasticBeam2d::addLoad()  -- load type unknown for element with tag: " << this->getTag() << endln;
