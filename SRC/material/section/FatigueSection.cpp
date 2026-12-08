@@ -82,11 +82,12 @@ sign(double a)
 void *
 OPS_FatigueSection(void)
 {
-  if (OPS_GetNumRemainingInputArgs() < 3) {
+  if (OPS_GetNumRemainingInputArgs() < 2) {
     opserr << "WARNING insufficient arguments\n";
-    opserr << "Want: section Fatigue tag? secTag? code1? <code2? ...>"
+    opserr << "Want: section Fatigue tag? secTag? <code1? code2? ...>"
            << " <-E0 E0?> <-m m?> <-Dmax Dmax?> <-min min?> <-max max?>\n"
-           << "  or: section Fatigue tag? secTag? code1? <code2? ...> -manual"
+           << "  or: section Fatigue tag? secTag? <code1? code2? ...> -manual\n"
+           << "  (no codes: all responses of secTag fail)"
            << endln;
     return 0;
   }
@@ -164,10 +165,12 @@ OPS_FatigueSection(void)
     codes[codes.Size()] = code;
   }
 
+  // no codes given: every response of the wrapped section fails
   if (codes.Size() == 0) {
-    opserr << "WARNING no response code given (want P, Mz, Vy, My, Vz, or T)\n";
-    opserr << "section Fatigue: " << tag << endln;
-    return 0;
+    const ID &type = theSec->getType();
+    int order = theSec->getOrder();
+    for (int i = 0; i < order; i++)
+      codes[i] = type(i);
   }
 
   if (manual && damageOption) {
@@ -670,10 +673,11 @@ FatigueSection::getStressResultant(void)
 const Matrix &
 FatigueSection::getSectionTangent(void)
 {
-  const Matrix &kWrapped = theSection->getSectionTangent();
   if (!failed)
-    return kWrapped;
-  return this->scaleRows(kWrapped);
+    return theSection->getSectionTangent();
+  // as FatigueMaterial: once failed, the residual is a fraction of the
+  // initial tangent, so it does not depend on the state at failure
+  return this->scaleRows(theSection->getInitialTangent());
 }
 
 const Matrix &

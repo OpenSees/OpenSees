@@ -22,9 +22,11 @@
 // Created: Dec 2026
 //
 // Description: FatigueSection wraps another section and, once failed,
-// reduces the force and stiffness of the selected response codes
-// (P, Mz, Vy, My, Vz, T) to a small residual fraction (1e-8). There are
-// two ways to fail it, both driven from the analysis script:
+// reduces the selected response codes (P, Mz, Vy, My, Vz, T) to a small
+// residual fraction (1e-8) of the current force and of the initial
+// stiffness, as FatigueMaterial does. If no codes are given, every
+// response of the wrapped section fails. There are two ways to fail it,
+// both driven from the analysis script:
 //
 // 1. Default: the section accumulates fatigue damage with the
 //    Coffin-Manson relationship and Miner's rule (modified rainflow
@@ -33,7 +35,7 @@
 //    the normalized chord deformation dbar = (L - L0)/(k*L0) of
 //    Seki and Simpson (2025), J. Struct. Eng., 151(8): 04025108:
 //
-//      section Fatigue 2 1 P <-E0 E0> <-m m> <-Dmax Dmax> <-min min> <-max max>
+//      section Fatigue 2 1 <P Mz ...> <-E0 E0> <-m m> <-Dmax Dmax> <-min min> <-max max>
 //      parameter 2 element 1 section 2 deformation
 //      updateParameter 2 $dbar
 //
@@ -42,7 +44,7 @@
 // 2. With -manual, the script fails it directly through the parameter
 //    "fail":
 //
-//      section Fatigue 2 1 P -manual
+//      section Fatigue 2 1 <P Mz ...> -manual
 //      parameter 1 element 1 section 2 fail
 //      updateParameter 1 1
 //
@@ -106,7 +108,7 @@ class FatigueSection : public SectionForceDeformation
     const Matrix &scaleRows(const Matrix &k);
     int axialRow(void);
 
-    // Coffin-Manson + Miner damage (not used with -manual)
+    // Coffin-Manson + Miner's rule to calculate fatigue damage (not used with -manual)
     void countDamage(double deformation, bool tension);
     double cycleDamage(double cycles, double range) const;
     void resetDamage(void);
