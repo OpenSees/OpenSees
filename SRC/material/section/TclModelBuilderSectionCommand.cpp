@@ -98,6 +98,7 @@ extern void *OPS_RCSection2d(void);
 extern void *OPS_RCTBeamSection2d(void);
 extern void *OPS_RCTunnelSection(void);
 extern void *OPS_SectionAggregator(void);
+extern void *OPS_FatigueSection(void);
 extern void *OPS_UniaxialSection(void);
 extern void *OPS_TubeSection(void);
 extern void *OPS_HSSSection(void);
@@ -355,6 +356,14 @@ TclModelBuilderSectionCommand (ClientData clientData, Tcl_Interp *interp, int ar
       else 
 	return TCL_ERROR;  
     }		
+
+    else if (strcmp(argv[1],"Fatigue") == 0) {
+      void *theMat = OPS_FatigueSection();
+      if (theMat != 0)
+	theSection = (SectionForceDeformation *)theMat;
+      else
+	return TCL_ERROR;
+    }
     
     else if (strcmp(argv[1],"Fiber") == 0 || 
 	     strcmp(argv[1],"fiberSec") == 0 ||

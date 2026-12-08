@@ -817,6 +817,9 @@
     <ClCompile Include="..\..\..\SRC\material\section\SectionAggregator.cpp">
       <Filter>section</Filter>
     </ClCompile>
+    <ClCompile Include="..\..\..\SRC\material\section\FatigueSection.cpp">
+      <Filter>section</Filter>
+    </ClCompile>
     <ClCompile Include="..\..\..\SRC\material\section\SectionForceDeformation.cpp">
       <Filter>section</Filter>
     </ClCompile>
@@ -2237,6 +2240,9 @@
       <Filter>section</Filter>
     </ClInclude>
     <ClInclude Include="..\..\..\SRC\material\section\SectionAggregator.h">
+      <Filter>section</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\..\SRC\material\section\FatigueSection.h">
       <Filter>section</Filter>
     </ClInclude>
     <ClInclude Include="..\..\..\SRC\material\section\SectionForceDeformation.h">

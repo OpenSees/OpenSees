@@ -89,6 +89,7 @@ void* OPS_ElasticTubeSection3d();
 void* OPS_ParallelSection();
 void* OPS_ASDCoupledHinge3D();
 void* OPS_SectionAggregator();
+void* OPS_FatigueSection();
 void* OPS_ElasticPlateSection();
 void* OPS_LayeredShellFiberSection();
 void* OPS_LayeredShellFiberSectionThermal();
@@ -299,6 +300,7 @@ namespace {
 	functionMap.insert(std::make_pair("ASDCoupledHinge3D", &OPS_ASDCoupledHinge3D));
 	functionMap.insert(std::make_pair("Aggregator", &OPS_SectionAggregator));
 	functionMap.insert(std::make_pair("AddDeformation", &OPS_SectionAggregator));
+	functionMap.insert(std::make_pair("Fatigue", &OPS_FatigueSection));
 	functionMap.insert(std::make_pair("ElasticPlateSection", &OPS_ElasticPlateSection));
 	functionMap.insert(std::make_pair("LayeredShell", &OPS_LayeredShellFiberSection));
 	functionMap.insert(std::make_pair("LayeredShellThermal", &OPS_LayeredShellFiberSectionThermal));	
