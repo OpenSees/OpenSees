@@ -39,35 +39,6 @@
 #include <classTags.h>
 #include <elementAPI.h>
 
-// Fraction of the original force and stiffness kept by a failed response
-const double FatigueSection::residual = 1.0e-8;
-
-static int
-parseSectionCode(const char *type)
-{
-  if (strcmp(type, "Mz") == 0) return SECTION_RESPONSE_MZ;
-  if (strcmp(type, "P")  == 0) return SECTION_RESPONSE_P;
-  if (strcmp(type, "Vy") == 0) return SECTION_RESPONSE_VY;
-  if (strcmp(type, "My") == 0) return SECTION_RESPONSE_MY;
-  if (strcmp(type, "Vz") == 0) return SECTION_RESPONSE_VZ;
-  if (strcmp(type, "T")  == 0) return SECTION_RESPONSE_T;
-  return SECTION_RESPONSE_NONE;
-}
-
-static const char *
-sectionCodeName(int code)
-{
-  switch (code) {
-  case SECTION_RESPONSE_MZ: return "Mz";
-  case SECTION_RESPONSE_P:  return "P";
-  case SECTION_RESPONSE_VY: return "Vy";
-  case SECTION_RESPONSE_MY: return "My";
-  case SECTION_RESPONSE_VZ: return "Vz";
-  case SECTION_RESPONSE_T:  return "T";
-  default:                  return "?";
-  }
-}
-
 static int
 sign(double a)
 {
@@ -155,8 +126,20 @@ OPS_FatigueSection(void)
       continue;
     }
 
-    int code = parseSectionCode(type);
-    if (code == SECTION_RESPONSE_NONE) {
+    int code;
+    if (strcmp(type, "Mz") == 0)
+      code = SECTION_RESPONSE_MZ;
+    else if (strcmp(type, "P") == 0)
+      code = SECTION_RESPONSE_P;
+    else if (strcmp(type, "Vy") == 0)
+      code = SECTION_RESPONSE_VY;
+    else if (strcmp(type, "My") == 0)
+      code = SECTION_RESPONSE_MY;
+    else if (strcmp(type, "Vz") == 0)
+      code = SECTION_RESPONSE_VZ;
+    else if (strcmp(type, "T") == 0)
+      code = SECTION_RESPONSE_T;
+    else {
       opserr << "WARNING invalid code " << type
              << " (want P, Mz, Vy, My, Vz, or T)\n";
       opserr << "section Fatigue: " << tag << endln;
@@ -273,8 +256,9 @@ FatigueSection::setFailedRows(void)
     }
     if (!found) {
       opserr << "FatigueSection::FatigueSection -- section "
-             << theSection->getTag() << " has no " << sectionCodeName(failCodes(j))
-             << " response; section Fatigue: " << this->getTag() << endln;
+             << theSection->getTag() << " has no response with code " << failCodes(j)
+             << " (1 Mz, 2 P, 3 Vy, 4 My, 5 Vz, 6 T); section Fatigue: "
+             << this->getTag() << endln;
       return -1;
     }
   }
@@ -301,7 +285,7 @@ FatigueSection::axialRow(void)
   return -1;
 }
 
-// Scale the failed rows of a wrapped-section matrix by the residual
+// Scale the failed rows of a wrapped-section matrix by 1e-8
 const Matrix &
 FatigueSection::scaleRows(const Matrix &k)
 {
@@ -310,7 +294,7 @@ FatigueSection::scaleRows(const Matrix &k)
   for (int i = 0; i < order; i++)
     if (failedRow(i) == 1)
       for (int j = 0; j < order; j++)
-        (*ks)(i, j) *= residual;
+        (*ks)(i, j) *= 1.0e-8;
   return *ks;
 }
 
@@ -666,7 +650,7 @@ FatigueSection::getStressResultant(void)
   int order = s->Size();
   for (int i = 0; i < order; i++)
     if (failedRow(i) == 1)
-      (*s)(i) *= residual;
+      (*s)(i) *= 1.0e-8;
   return *s;
 }
 
@@ -987,7 +971,20 @@ FatigueSection::Print(OPS_Stream &s, int flag)
     s << "\"section\": \"" << theSection->getTag() << "\", ";
     s << "\"dof\": [";
     for (int i = 0; i < failCodes.Size(); i++) {
-      s << "\"" << sectionCodeName(failCodes(i)) << "\"";
+      if (failCodes(i) == 2)
+        s << "\"P\"";
+      else if (failCodes(i) == 3)
+        s << "\"Vy\"";
+      else if (failCodes(i) == 5)
+        s << "\"Vz\"";
+      else if (failCodes(i) == 6)
+        s << "\"T\"";
+      else if (failCodes(i) == 4)
+        s << "\"My\"";
+      else if (failCodes(i) == 1)
+        s << "\"Mz\"";
+      else
+        s << "\"" << failCodes(i) << "\"";
       if (i < failCodes.Size() - 1)
         s << ", ";
     }
@@ -1011,10 +1008,7 @@ FatigueSection::Print(OPS_Stream &s, int flag)
 
   s << "\nFatigueSection, tag: " << this->getTag() << endln;
   s << "\tSection, tag: " << theSection->getTag() << endln;
-  s << "\tFail codes:";
-  for (int i = 0; i < failCodes.Size(); i++)
-    s << " " << sectionCodeName(failCodes(i));
-  s << endln;
+  s << "\tFail codes (1 Mz, 2 P, 3 Vy, 4 My, 5 Vz, 6 T): " << failCodes;
   if (manual) {
     s << "\tFailure: manual (fail parameter)" << endln;
   } else {

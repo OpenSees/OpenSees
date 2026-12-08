@@ -21,34 +21,22 @@
 // Written: Akiri Seki
 // Created: Dec 2026
 //
-// Description: FatigueSection wraps another section and, once failed,
-// reduces the selected response codes (P, Mz, Vy, My, Vz, T) to a small
-// residual fraction (1e-8) of the current force and of the initial
-// stiffness, as FatigueMaterial does. If no codes are given, every
-// response of the wrapped section fails. There are two ways to fail it,
-// both driven from the analysis script:
+// Description: FatigueSection wraps another section and fails selected
+// response dofs (P, Mz, Vy, My, Vz, T; all responses of the wrapped
+// section if none are given). Once failed, each failed dof keeps 1e-8 of
+// the current force and of the initial stiffness, as FatigueMaterial
+// does. There are two fatigue modes, both driven from the analysis
+// script:
 //
-// 1. Default: the section accumulates fatigue damage with the
-//    Coffin-Manson relationship and Miner's rule (modified rainflow
-//    counting of FatigueMaterial) from a deformation the script passes
-//    once per converged step through the parameter "deformation", e.g.
-//    the normalized chord deformation dbar = (L - L0)/(k*L0) of
-//    Seki and Simpson (2025), J. Struct. Eng., 151(8): 04025108:
+// 1. Default: Coffin-Manson relationship and Miner's rule (modified
+//    rainflow counting of FatigueMaterial) applied to a deformation the
+//    script passes after each converged step through the parameter
+//    "deformation", e.g. the normalized chord deformation of Seki and
+//    Simpson (2025), J. Struct. Eng., 151(8): 04025108.
+// 2. -manual: no damage counting; the script fails the section through
+//    the parameter "fail".
 //
-//      section Fatigue 2 1 <P Mz ...> <-E0 E0> <-m m> <-Dmax Dmax> <-min min> <-max max>
-//      parameter 2 element 1 section 2 deformation
-//      updateParameter 2 $dbar
-//
-//    The section fails when the damage reaches Dmax.
-//
-// 2. With -manual, the script fails it directly through the parameter
-//    "fail":
-//
-//      section Fatigue 2 1 <P Mz ...> -manual
-//      parameter 1 element 1 section 2 fail
-//      updateParameter 1 1
-//
-// Failure is one-way: it is only undone by revertToStart.
+// See OpenSees documentation for examples.
 
 #ifndef FatigueSection_h
 #define FatigueSection_h
@@ -152,8 +140,6 @@ class FatigueSection : public SectionForceDeformation
     Matrix *ks;       // scaled tangent
 
     int otherDbTag;
-
-    static const double residual;
 };
 
 #endif
