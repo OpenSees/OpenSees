@@ -27,6 +27,10 @@
 #include <ManzariDafalias3D.h>
 #include <ManzariDafaliasPlaneStrain.h>
 #include <MaterialResponse.h>
+#include <ID.h>
+
+#include <map>
+#include <vector>
 
 #include <string.h>
 
@@ -66,6 +70,24 @@ Matrix              ManzariDafalias::mIIdevCon(6,6);
 Matrix              ManzariDafalias::mIIdevMix(6,6);
 Matrix              ManzariDafalias::mIIdevCo(6,6);
 ManzariDafalias::initTensors ManzariDafalias::initTensorOps;
+
+namespace {
+enum MaterialStage {
+    Elastic = 0,
+    Elastoplastic = 1,
+    PressureDependentElastic = 2
+};
+
+struct StageState {
+    int stage = Elastoplastic;
+    int revision = 0;
+};
+
+// Element copies share the slot assigned to their material definition.
+std::vector<StageState> materialStages;
+constexpr double stageRecord = -2.0;
+constexpr double stageRecordWithElasticOption = -3.0;
+}
 
 static int numManzariDafaliasMaterials = 0;
 
@@ -282,8 +304,6 @@ ManzariDafalias ::ManzariDafalias(int classTag)
     mUseElasticTan= false;
     mStressCorrectionInUse = true;
     
-    mElastFlag = 0;
-
     this->initialize();
 }
 
@@ -352,12 +372,16 @@ ManzariDafalias::getCopy(const char *type)
         clone = new ManzariDafaliasPlaneStrain(this->getTag(), m_G0,  m_nu,  m_e_init,  m_Mc,  
                        m_c, m_lambda_c,  m_e0,  m_ksi,  m_P_atm, m_m, m_h0, m_ch, m_nb, m_A0, 
                        m_nd, m_z_max, m_cz, massDen, mScheme, mTangType, mJacoType, mTolF, mTolR);
+        clone->mStageIndex = getOrCreateStageIndex();
+        clone->mPressureDependentElastic = mPressureDependentElastic;
         return clone;
     } else if (strcmp(type,"ThreeDimensional")==0 || strcmp(type,"3D") ==0) {
         ManzariDafalias3D *clone;
              clone = new ManzariDafalias3D(this->getTag(), m_G0,  m_nu,  m_e_init,  m_Mc,  m_c, m_lambda_c,
                          m_e0,  m_ksi,  m_P_atm, m_m, m_h0, m_ch, m_nb, m_A0, m_nd, m_z_max, m_cz, massDen, 
                          mScheme, mTangType, mJacoType, mTolF, mTolR);
+         clone->mStageIndex = getOrCreateStageIndex();
+         clone->mPressureDependentElastic = mPressureDependentElastic;
          return clone;
       } else {
           opserr << "ManzariDafalias::getCopy failed to get copy: " << type << endln;
@@ -385,6 +409,9 @@ ManzariDafalias::commitState(void)
     GetStateDependent(mSigma, mAlpha, mFabric, mVoidRatio, mAlpha_in, 
               n, d, b, cos3Theta, h, psi, aB, aD, b0, A, D, B, C, R);
     this->GetElasticModuli(mSigma, mVoidRatio, mK, mG, D);
+    const int stage = getMaterialStage();
+    if (stage == PressureDependentElastic || (stage == Elastic && mPressureDependentElastic))
+        mCep_Consistent = mCep = mCe = GetStiffness(mK, mG);
 
 //      double q = sqrt(1.5 * DoubleDot2_2_Contr(GetDevPart(mSigma), GetDevPart(mSigma)));
 //      double p = one3*GetTrace(mSigma);
@@ -560,8 +587,11 @@ ManzariDafalias::sendSelf(int commitTag, Channel &theChannel)
     data(21) = mJacoType;
     data(22) = mScheme;
     data(23) = mTangType;
-    data(24) = 0; // used to be filled with mOrgTanType
-    data(25) = mElastFlag;
+    // The marker keeps the 97-value record readable alongside older saves.
+    const int stageIndex = getOrCreateStageIndex();
+    const StageState &stage = materialStages[stageIndex];
+    data(24) = mPressureDependentElastic ? stageRecordWithElasticOption : stageRecord;
+    data(25) = stage.stage;
 
     data(26) = mEpsilon(0);        data(32) = mEpsilon_n(0);    data(38) = mSigma(0);    data(44) = mSigma_n(0);
     data(27) = mEpsilon(1);        data(33) = mEpsilon_n(1);    data(39) = mSigma(1);    data(45) = mSigma_n(1);
@@ -598,7 +628,11 @@ ManzariDafalias::sendSelf(int commitTag, Channel &theChannel)
         return -1;
     }
     
-    return 0;
+    ID stageData(3);
+    stageData(0) = stageIndex;
+    stageData(1) = stage.revision;
+    stageData(2) = mAppliedStageRevision;
+    return theChannel.sendID(this->getDbTag(), commitTag, stageData);
 }
 
 int 
@@ -642,8 +676,32 @@ ManzariDafalias::recvSelf(int commitTag, Channel &theChannel,
     mJacoType    = (int)data(21); 
     mScheme      = (int)data(22); 
     mTangType    = (int)data(23); 
-    // mOrgTangType = (int)data(24); 
-    mElastFlag   = (int)data(25); 
+    mPressureDependentElastic = (data(24) == -1.0 || data(24) == stageRecordWithElasticOption);
+    const int stage = static_cast<int>(data(25));
+    if (data(24) == stageRecord || data(24) == stageRecordWithElasticOption) {
+        ID stageData(3);
+        res = theChannel.recvID(this->getDbTag(), commitTag, stageData);
+        if (res < 0 || stageData(0) < 0)
+            return -1;
+
+        mStageIndex = stageData(0);
+        if (static_cast<size_t>(mStageIndex) >= materialStages.size())
+            materialStages.resize(static_cast<size_t>(mStageIndex) + 1);
+        materialStages[mStageIndex] = {stage, stageData(1)};
+        mAppliedStageRevision = stageData(2);
+    } else {
+        // Older records have no definition index. Copies restored from the same
+        // channel share a slot using the material tag.
+        static std::map<std::pair<int, int>, int> restoredStages;
+        const auto key = std::make_pair(theChannel.getTag(), this->getTag());
+        const auto existing = restoredStages.find(key);
+        if (existing == restoredStages.end())
+            restoredStages.emplace(key, getOrCreateStageIndex());
+        else
+            mStageIndex = existing->second;
+        materialStages[mStageIndex] = {stage == Elastic ? Elastic : Elastoplastic, 0};
+        mAppliedStageRevision = 0;
+    }
 
     mEpsilon(0)  = data(26);    mEpsilon_n(0)  = data(32);     mSigma(0) = data(38);      mSigma_n(0) = data(44); 
     mEpsilon(1)  = data(27);    mEpsilon_n(1)  = data(33);     mSigma(1) = data(39);      mSigma_n(1) = data(45); 
@@ -670,7 +728,8 @@ ManzariDafalias::recvSelf(int commitTag, Channel &theChannel,
     mDGamma   = data(93); 
     mK        = data(94); 
     mG        = data(95); 
-    m_Pmin    = data(96); 
+    m_Pmin    = data(96);
+    m_Presidual = 1.0e-2 * m_P_atm;
 
     mVoidRatio  = m_e_init - (1 + m_e_init) * GetTrace(mEpsilon);
 
@@ -724,6 +783,12 @@ ManzariDafalias::setParameter(const char **argv, int argc, Parameter &param)
         else if (strcmp(argv[0],"stressCorrection") == 0) {        // change stress correction state
             return param.addObject(9, this);
         }
+        else if (strcmp(argv[0], "pressureDependentElastic") == 0) {
+            if (usesSharedStage()) {
+                param.setValue(mPressureDependentElastic ? 1.0 : 0.0);
+                return param.addObject(10, this);
+            }
+        }
     }
     return -1;
 }
@@ -731,17 +796,26 @@ ManzariDafalias::setParameter(const char **argv, int argc, Parameter &param)
 int
 ManzariDafalias::updateParameter(int responseID, Information &info)
 {
-    // called updateMaterialStage in tcl file
-    if (responseID == 1) {
-        mElastFlag = info.theInt;
-        if (mElastFlag == 1)
-            Elastic2Plastic();
-    }
-    // called materialState in tcl file
-    else if (responseID == 5) {
-        mElastFlag = (int)info.theDouble;
-        if (mElastFlag == 1)
-            Elastic2Plastic();
+    // updateMaterialStage uses an integer and materialState uses a double.
+    if (responseID == 1 || responseID == 5) {
+        const double value = responseID == 1 ? info.theInt : info.theDouble;
+        if (!usesSharedStage()) {
+            mElastFlag = static_cast<unsigned char>(static_cast<int>(value));
+            if (mElastFlag == Elastoplastic)
+                Elastic2Plastic();
+            return 0;
+        }
+        if (value != Elastic && value != Elastoplastic && value != PressureDependentElastic) {
+            opserr << "ManzariDafalias: material stage must be 0, 1, or 2" << endln;
+            return -1;
+        }
+
+        StageState &stage = materialStages[getOrCreateStageIndex()];
+        if (stage.revision == 0 || stage.stage != value) {
+            stage.stage = static_cast<int>(value);
+            ++stage.revision;
+        }
+        applyMaterialStage();
     }
     // called update IntegrationScheme
     else if (responseID == 2) {
@@ -768,6 +842,17 @@ ManzariDafalias::updateParameter(int responseID, Information &info)
     else if (responseID == 9) {
         mStressCorrectionInUse = (info.theInt == 0) ? false : true;
     }
+    else if (responseID == 10) {
+        const double value = (info.theType == IntType) ? info.theInt : info.theDouble;
+        if (value != 0.0 && value != 1.0)
+            return -1;
+
+        mPressureDependentElastic = (value == 1.0);
+        if (getMaterialStage() == Elastic) {
+            GetElasticModuli(mSigma_n, mVoidRatio, mK, mG);
+            mCep_Consistent = mCep = mCe = GetStiffness(mK, mG);
+        }
+    }
     else {
             return -1;
     }
@@ -775,6 +860,54 @@ ManzariDafalias::updateParameter(int responseID, Information &info)
     return 0;
 }
 
+
+bool
+ManzariDafalias::usesSharedStage() const
+{
+    const int classTag = this->getClassTag();
+    return classTag == ND_TAG_ManzariDafalias || classTag == ND_TAG_ManzariDafalias3D ||
+           classTag == ND_TAG_ManzariDafaliasPlaneStrain;
+}
+
+int
+ManzariDafalias::getOrCreateStageIndex()
+{
+    if (mStageIndex < 0) {
+        mStageIndex = static_cast<int>(materialStages.size());
+        materialStages.emplace_back();
+    }
+    return mStageIndex;
+}
+
+int
+ManzariDafalias::getMaterialStage() const
+{
+    if (!usesSharedStage())
+        return mElastFlag;
+    return mStageIndex >= 0 ? materialStages[mStageIndex].stage : Elastoplastic;
+}
+
+void
+ManzariDafalias::applyMaterialStage()
+{
+    if (mStageIndex < 0)
+        return;
+
+    const StageState &stage = materialStages[mStageIndex];
+    if (mAppliedStageRevision == stage.revision)
+        return;
+
+    // Stage updates reach one matching element per domain. Each copy prepares
+    // its own stress state and tangent the first time it uses the new stage.
+    if (stage.stage == Elastoplastic)
+        Elastic2Plastic();
+    else
+        mDGamma = 0.0;
+
+    GetElasticModuli(mSigma_n, mVoidRatio, mK, mG);
+    mCep_Consistent = mCep = mCe = GetStiffness(mK, mG);
+    mAppliedStageRevision = stage.revision;
+}
 
 // Initialize Manzari Dafalias Material
 void 
@@ -802,6 +935,8 @@ ManzariDafalias::initialize()
     mAlpha_in.Zero();
     mAlpha_in_n.Zero();
     mDGamma = 0.0;
+    mDGamma_n = 0.0;
+    mAppliedStageRevision = 0;
     mFabric.Zero();
     mFabric_n.Zero();
     mVoidRatio = m_e_init;
@@ -874,8 +1009,9 @@ void ManzariDafalias::integrate()
     else
         mAlpha_in = mAlpha_in_n;
 
-    // Force elastic response
-    if (mElastFlag == 0) {
+    // Force elastic response in stages 0 and 2.
+    const int stage = getMaterialStage();
+    if (stage == Elastic || stage == PressureDependentElastic) {
         elastic_integrator(mSigma_n, mEpsilon_n, mEpsilonE_n, mEpsilon, mEpsilonE, mSigma, mAlpha, 
                 mVoidRatio, mG, mK, mCe, mCep, mCep_Consistent);
     } 
@@ -4515,10 +4651,9 @@ ManzariDafalias::GetElasticModuli(const Vector& sigma, const double& en, const d
         G = 1.5 * (1 - 2 * m_nu) / (1 + m_nu) * K;
     }
     */
-    if (mElastFlag == 0) 
-        G = m_G0 * m_P_atm * pow((2.97 - m_e_init),2) / (1 + m_e_init);
-    else
-        G = m_G0 * m_P_atm * pow((2.97 - m_e_init),2) / (1 + m_e_init) * sqrt(pn / m_P_atm);
+    G = m_G0 * m_P_atm * pow((2.97 - m_e_init),2) / (1 + m_e_init);
+    if (getMaterialStage() != Elastic || mPressureDependentElastic)
+        G *= sqrt(pn / m_P_atm);
     K = two3 * (1 + m_nu) / (1 - 2 * m_nu) * G;
 }
 
@@ -4530,10 +4665,9 @@ ManzariDafalias::GetElasticModuli(const Vector& sigma, const double& en, double 
     double pn = one3 * GetTrace(sigma);
     pn = (pn <= m_Pmin) ? m_Pmin : pn;
 
-    if (mElastFlag == 0) 
-        G = m_G0 * m_P_atm * pow((2.97 - m_e_init),2) / (1 + m_e_init);
-    else
-        G = m_G0 * m_P_atm * pow((2.97 - m_e_init),2) / (1 + m_e_init) * sqrt(pn / m_P_atm);
+    G = m_G0 * m_P_atm * pow((2.97 - m_e_init),2) / (1 + m_e_init);
+    if (getMaterialStage() != Elastic || mPressureDependentElastic)
+        G *= sqrt(pn / m_P_atm);
     K = two3 * (1 + m_nu) / (1 - 2 * m_nu) * G;
 }
 
@@ -4545,10 +4679,9 @@ ManzariDafalias::GetElasticModuli(const Vector& sigma, const double& en, double 
     double pn = one3 * GetTrace(sigma);
     pn = (pn <= m_Pmin) ? m_Pmin : pn;
 
-    if (mElastFlag == 0) 
-        G = m_G0 * m_P_atm * pow((2.97 - m_e_init),2) / (1 + m_e_init);
-    else
-        G = m_G0 * m_P_atm * pow((2.97 - m_e_init),2) / (1 + m_e_init) * sqrt(pn / m_P_atm);
+    G = m_G0 * m_P_atm * pow((2.97 - m_e_init),2) / (1 + m_e_init);
+    if (getMaterialStage() != Elastic || mPressureDependentElastic)
+        G *= sqrt(pn / m_P_atm);
     K = two3 * (1 + m_nu) / (1 - 2 * m_nu) * G;
 }
 
