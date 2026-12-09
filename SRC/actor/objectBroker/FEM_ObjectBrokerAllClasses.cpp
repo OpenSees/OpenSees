@@ -468,6 +468,7 @@
 #include "twoNodeLink/LinearElasticSpring.h"
 #include "twoNodeLink/Inerter.h"
 #include "tetrahedron/FourNodeTetrahedron.h"
+#include "tetrahedron/TenNodeTetrahedron.h"
 #include "tetrahedron/SSPtetUP.h"
 #include "tetrahedron/TenNodeTetrahedronUP.h"
 
@@ -1060,6 +1061,10 @@ FEM_ObjectBrokerAllClasses::getNewElement(int classTag)
 
     case ELE_TAG_FourNodeTetrahedron:
       return new FourNodeTetrahedron();
+
+    case ELE_TAG_TenNodeTetrahedron:
+      return new TenNodeTetrahedron();
+
     case ELE_TAG_SSPtetUP:
       return new SSPtetUP();
     case ELE_TAG_Tri31UP:

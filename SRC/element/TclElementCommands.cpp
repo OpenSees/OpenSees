@@ -181,6 +181,7 @@ extern void *OPS_FourNodeTetrahedron(void);
 extern void *OPS_SSPtetUP(void);
 extern void *OPS_Tri31UP(void);
 extern void *OPS_TenNodeTetrahedron(void);
+extern void *OPS_TenNodeTetrahedronStd(void);
 extern void *OPS_TenNodeTetrahedronUP(void);
 extern void *OPS_LysmerTriangle(void);
 extern void *OPS_ASDAbsorbingBoundary2D(void); // Massimo Petracca (ASDEA)
@@ -1533,21 +1534,18 @@ TclModelBuilderElementCommand(ClientData clientData, Tcl_Interp *interp,
       }
 
   }
-  else if (strcmp(argv[1], "TenNodeTetrahedronUP") == 0) {
-      void *theEle = OPS_TenNodeTetrahedronUP();
-      if (theEle != 0)
-      {
-        theElement = (Element*)theEle;
+  else if (strcmp(argv[1], "TenNodeTetrahedronUP") == 0 ||
+           strcmp(argv[1], "TenNodeTetrahedronStd") == 0) {
+      void *theEle = strcmp(argv[1], "TenNodeTetrahedronUP") == 0
+          ? OPS_TenNodeTetrahedronUP() : OPS_TenNodeTetrahedronStd();
+      if (theEle == nullptr) {
+          opserr << "tclelementcommand -- unable to create element of type : "
+                 << argv[1] << endln;
+          return TCL_ERROR;
       }
-      else
-      {
-        opserr<<"tclelementcommand -- unable to create element of type : "
-            <<argv[1]<<endln;
-        return TCL_ERROR;
-      }
-
+      theElement = (Element *)theEle;
   }
-  
+
   else if (strcmp(argv[1],"ZeroLengthVG_HG") == 0) {
       Element *theEle = (Element*) OPS_ZeroLengthVG_HG();
     if (theEle != 0) 

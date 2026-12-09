@@ -242,6 +242,7 @@ void* OPS_FourNodeTetrahedron();
 void* OPS_SSPtetUP();
 void* OPS_Tri31UP();
 void* OPS_TenNodeTetrahedron();
+void* OPS_TenNodeTetrahedronStd();
 void* OPS_TenNodeTetrahedronUP();
 void* OPS_CatenaryCableElement();
 void *OPS_ASDEmbeddedNodeElement(void);
@@ -824,6 +825,7 @@ namespace {
 	functionMap.insert(std::make_pair("SSPtet", &OPS_FourNodeTetrahedron));
 	functionMap.insert(std::make_pair("SSPtetUP", &OPS_SSPtetUP));
 	functionMap.insert(std::make_pair("TenNodeTetrahedron", &OPS_TenNodeTetrahedron));
+	functionMap.insert(std::make_pair("TenNodeTetrahedronStd", &OPS_TenNodeTetrahedronStd));
 	functionMap.insert(std::make_pair("TenNodeTetrahedronUP", &OPS_TenNodeTetrahedronUP));
 	functionMap.insert(std::make_pair("CatenaryCable", &OPS_CatenaryCableElement));
 	functionMap.insert(std::make_pair("ASDEmbeddedNodeElement", &OPS_ASDEmbeddedNodeElement));
@@ -1086,6 +1088,11 @@ int OPS_doBlock2D()
 	    opserr<<"WARNING failed to get node tag\n";
 	    return -1;
 	}
+	// fmk - check the block point tag, as in block3D; haveNode(tag-1) was written out of bounds
+	if (tag < 1 || tag > 9) {
+	    opserr << "WARNING block2D - invalid block point tag " << tag << ", must be 1 through 9\n";
+	    return -1;
+	}
 	haveNode(tag-1) = tag;
 
 	Vector crds(ndm);
@@ -1136,7 +1143,9 @@ int OPS_doBlock2D()
     // create the elements: numX*numY elements to be created if 4 node elements
     //                      numX/2 * numY /2 nodes to be created if 9 node elements
     int eleID = idata[3];
-    if (numnodes == 9) {
+    // fmk - was (numnodes == 9), the number of block coordinate points given, which halved
+    //   numX and numY whenever all 9 block points were given for a curved block
+    if (numEleNodes == 9) {
 	idata[0] /= 2;
 	idata[1] /= 2;
     }
