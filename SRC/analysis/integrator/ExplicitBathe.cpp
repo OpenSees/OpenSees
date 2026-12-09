@@ -84,7 +84,7 @@ void *OPS_ExplicitBathe(void) {
     double alpha_lnvd = 0.0;
     while (OPS_GetNumRemainingInputArgs() > 0) {
         const char* opt = OPS_GetString();
-        if (opt == 0) {
+        if (opt == 0 || strcmp(opt, "Invalid String Input!") == 0) {
             // numeric argument from Python: the critical-timestep flag
             OPS_ResetCurrentInputArg(-1);
             int flag = 0;
@@ -588,10 +588,6 @@ int ExplicitBathe::update(const Vector &U) {
     theLinSOE->solve();
     *A_tdt = theLinSOE->getX();
     this->applyLocalDamping(*A_tdt, *V_fake);    // V_fake: predicted velocity of sub-step 2
-
-    // Report maximum acceleration for monitoring
-    double A_max = A_tdt->pNorm(0);
-    opserr << "ExplicitBathe::update() - max acceleration = " << A_max << endln;
 
     // Final velocity update at t + dt using all three accelerations
     // v_{t+dt} = v_{t+p*dt} + q0*a_t*(1-p)*dt + (0.5+q1)*a_{t+p*dt}*(1-p)*dt + q2*a_{t+dt}*(1-p)*dt
