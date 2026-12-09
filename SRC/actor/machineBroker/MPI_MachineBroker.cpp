@@ -63,7 +63,11 @@ MPI_MachineBroker::~MPI_MachineBroker()
   delete [] theChannels;
   delete usedChannels;
 
-  MPI_Finalize();
+  int finalized = 0;
+  MPI_Finalized(&finalized);
+  if (!finalized) {
+    MPI_Finalize();
+  }
 }
 
 
