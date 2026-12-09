@@ -117,10 +117,12 @@ while opensees is writing data. Warning: this is a new feature in hdf5 version 1
 #include <stdint.h>
 
 // for parallel
-#ifdef _PARALLEL_PROCESSING
+#if defined(_PARALLEL_PROCESSING)
 extern bool OPS_PARTITIONED;
 #include <mpi.h>
-#endif // _PARALLEL_PROCESSING
+#elif defined(_PARALLEL_INTERPRETERS)
+#include <mpi.h>
+#endif // _PARALLEL_PROCESSING / _PARALLEL_INTERPRETERS
 
 /*************************************************************************************
 
@@ -4430,6 +4432,8 @@ public:
 		, elem_ngauss_nfiber_info()
 		, send_self_count(0)
 		, p_id(0)
+		, sync_domain_change(false)
+		, local_domain_stamp(0)
 	{}
 public:
 	// misc
@@ -4473,6 +4477,8 @@ public:
 	// parallel stuff
 	int send_self_count;
 	int p_id;
+	bool sync_domain_change;
+	int local_domain_stamp;
 };
 
 /*************************************************************************************
@@ -4596,7 +4602,45 @@ int MPCORecorder::record(int commitTag, double timeStamp)
 			return new_stamp;
 		}
 		new_stamp = new_stamp_max;
-#endif // defined(_PARALLEL_PROCESSING)
+#elif defined(_PARALLEL_INTERPRETERS)
+		// Opt-in via -sync: in OpenSeesMP / parallel OpenSeesPy, ranks may run
+		// independent parametric models or subset-rank -R regions where an
+		// unconditional MPI_Allreduce would deadlock.
+		if (!m_data->sync_domain_change) {
+			return new_stamp;
+		}
+		int mpi_init = 0;
+		MPI_Initialized(&mpi_init);
+		if (!mpi_init) {
+			return new_stamp;
+		}
+		int np = 1;
+		MPI_Comm_size(MPI_COMM_WORLD, &np);
+		if (np <= 1) {
+			return new_stamp;
+		}
+		if (!m_data->first_domain_changed_done) {
+			// Align initial MODEL_STAGE index across all ranks
+			m_data->local_domain_stamp = new_stamp;
+			int new_stamp_max = 0;
+			if (MPI_Allreduce(&new_stamp, &new_stamp_max, 1, MPI_INT, MPI_MAX, MPI_COMM_WORLD) != MPI_SUCCESS) {
+				opserr << "MPCORecorder::lambdaHasDomainChanged() Warning: MPI_Allreduce failed to get initial domain changed stamp\n";
+				return new_stamp;
+			}
+			return new_stamp_max;
+		}
+		// Reduce a per-step change flag rather than raw MPI_MAX(new_stamp):
+		// if rank 0 changes first (1->2, global stage 2) and rank 1 later
+		// changes (1->2), raw MPI_MAX would stay 2 and miss rank 1's change.
+		int local_changed = (new_stamp != m_data->local_domain_stamp) ? 1 : 0;
+		m_data->local_domain_stamp = new_stamp;
+		int any_changed = 0;
+		if (MPI_Allreduce(&local_changed, &any_changed, 1, MPI_INT, MPI_MAX, MPI_COMM_WORLD) != MPI_SUCCESS) {
+			opserr << "MPCORecorder::lambdaHasDomainChanged() Warning: MPI_Allreduce failed to sync domain change\n";
+			return new_stamp;
+		}
+		return any_changed ? (m_data->info.current_model_stage_id + 1) : m_data->info.current_model_stage_id;
+#endif // defined(_PARALLEL_PROCESSING) / defined(_PARALLEL_INTERPRETERS)
 		return new_stamp;
 	};
 	bool rebuild_model = false;
@@ -6701,6 +6745,7 @@ void* OPS_MPCORecorder()
 	std::vector<std::string> tokens;
 	mpco::OutputFrequency output_freq;
 	bool has_region = false;
+	bool sync_domain_change = false;
 	std::set<int> node_set;
 	std::set<int> elem_set;
 	int one_item = 1;
@@ -6720,6 +6765,10 @@ void* OPS_MPCORecorder()
 		else if (strcmp(data, "-T") == 0) {
 			curr_opt = utils::parsing::opt_time;
 			output_freq.reset();
+		}
+		else if (strcmp(data, "-sync") == 0) {
+			curr_opt = utils::parsing::opt_none;
+			sync_domain_change = true;
 		}
 		else if (strcmp(data, "-R") == 0) {
 			curr_opt = utils::parsing::opt_region;
@@ -6892,6 +6941,7 @@ void* OPS_MPCORecorder()
 	new_recorder->m_data->sens_grad_indices.swap(sens_grad_indices);
 	new_recorder->m_data->elemental_results_requests.swap(elemental_results_requests);
 	new_recorder->m_data->has_region = has_region;
+	new_recorder->m_data->sync_domain_change = sync_domain_change;
 	for (std::set<int>::const_iterator it = node_set.begin(); it != node_set.end(); ++it)
 		new_recorder->m_data->node_set.push_back(*it);
 	for (std::set<int>::const_iterator it = elem_set.begin(); it != elem_set.end(); ++it)
