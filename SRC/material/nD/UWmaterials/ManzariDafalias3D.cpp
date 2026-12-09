@@ -55,6 +55,7 @@ ManzariDafalias3D::getCopy()
 { 
     ManzariDafalias3D  *clone;
     clone = new ManzariDafalias3D();
+    getOrCreateStageIndex();
     *clone = *this;
     return clone;
 }
@@ -77,6 +78,7 @@ ManzariDafalias3D::getOrder() const
 int 
 ManzariDafalias3D::setTrialStrain(const Vector &strain_from_element) 
 {
+    applyMaterialStage();
 	mEpsilon = -1.0 * strain_from_element; // -1.0 is for geotechnical sign convention
 	this->integrate();
 
@@ -118,6 +120,7 @@ ManzariDafalias3D::getPStrain()
 const Vector& 
 ManzariDafalias3D::getStress() 
 {
+    applyMaterialStage();
 	// this->integrate();
 	mSigma_M = -1.0 * mSigma;
  	return mSigma_M; // -1.0 is for geotechnical sign convention
@@ -133,6 +136,7 @@ ManzariDafalias3D::getStressToRecord()
 const Matrix& 
 ManzariDafalias3D::getTangent() 
 {
+    applyMaterialStage();
     if (mTangType == 0)
 		return mCe;
 	else if (mTangType == 1)
@@ -145,6 +149,7 @@ ManzariDafalias3D::getTangent()
 const Matrix& 
 ManzariDafalias3D::getInitialTangent() 
 {
+    applyMaterialStage();
     return mCe;
 }
 
