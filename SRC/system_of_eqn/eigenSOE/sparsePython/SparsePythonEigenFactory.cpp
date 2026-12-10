@@ -108,7 +108,7 @@ OPS_SparsePythonEigenSolver()
             PyGILState_Release(gilState);
             return nullptr;
         }
-        const char *schemeStr = PyUnicode_AsUTF8(schemeObj);
+        const char *schemeStr = PyUnicode_AsUTF8AndSize(schemeObj, NULL);
         if (schemeStr == nullptr || !ParseSchemeToken(schemeStr, scheme)) {
             opserr << "WARNING: eigen PythonSparse - unknown storage scheme '"
                    << (schemeStr != nullptr ? schemeStr : "null") << "' (expected CSR, CSC, or COO)" << endln;
