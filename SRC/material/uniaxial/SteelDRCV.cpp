@@ -1,55 +1,77 @@
-/* ****************************************************************** **
-**    OpenSees - Open System for Earthquake Engineering Simulation    **
-**          Pacific Earthquake Engineering Research Center            **
-**                                                                    **
-**                                                                    **
-** (C) Copyright 1999, The Regents of the University of California    **
-** All Rights Reserved.                                               **
-**                                                                    **
-** Commercial use of this program without express permission of the   **
-** University of California, Berkeley, is strictly prohibited.  See   **
-** file 'COPYRIGHT'  in main directory for information on usage and   **
-** redistribution,  and for a DISCLAIMER OF ALL WARRANTIES.           **
-**                                                                    **
-** Developed by:                                                      **
-**   Frank McKenna (fmckenna@ce.berkeley.edu)                         **
-**   Gregory L. Fenves (fenves@ce.berkeley.edu)                       **
-**   Filip C. Filippou (filippou@ce.berkeley.edu)                     **
-**                                                                    **
-** ****************************************************************** */
+/********************************************************************************
+(C) Copyright 1999-2026, The Regents of the University of California
+(C) Copyright 2026, Juan Fernando Velásquez Bedoya
+All Rights Reserved.
+
+Redistribution and use in source and binary forms, with or without modification,
+are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this list
+of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice, this
+list of conditions and the following disclaimer in the documentation and/or other
+materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.
+IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT,
+INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
+BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE
+OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED
+OF THE POSSIBILITY OF SUCH DAMAGE.
+******************************************************************************* */
 /* ********************************************************************
 ** Code developed at UC San Diego
+**
+** Programmed by: Rodrigo Carreno (rpcarren@ucsd.edu)
 ** Supervisor: Jose Restrepo (jrestrepo@ucsd.edu)
 **
 ** ********************************************************************/
-// Written by: Rodrigo Carreño (rpcarren@ucsd.edu)
+// Written by: Rodrigo Carreño
 // Created	 : February 2017
 
 // Description: Definition of Dodd-Restrepo Steel model including post
 // necking behavior and alternative computations of the Bauschinger curve
 
-** ********************************************************************
 /* Modification by: Juan Fernando Velásquez Bedoya (jfvelasq@unal.edu.co)
-** Universidad Nacional de Colombia - Facultad de Minas
-** Date       : May 2026
-** Description: Rate-Dependent Steel Model with Pinching for Cyclic Loading
-*
-* Extension of the SteelDRC model that incorporates:
-*   1. Strain-rate effects via additive Voigt-type viscous overstress
-*   2. Quadrant-dependent pinching formulation for stiffness degradation
-*      due to bond-slip at steel-concrete interface
-*
-* The rate-dependent term captures dynamic strain aging and Portevin-Le
-*   Châtelier (PLC) band activity observed in Grade 60 reinforcing steel
-*   under fully reversed cyclic loading. The overstress scales with
-*   strain-rate excursions, with calibrated parameters krate = 125 and np_visc = 0.75.
-*
-* The pinching formulation is governed by two dimensionless parameters:
-*   lambda  (curvature factor, default = 1.5, range: 0.5-2.5)
-*   np      (sharpness exponent, default = 1.0, range: 0.5-3.5)
-*
+** Date       : April 2026
+** Description: Extension of Dodd-Restrepo-Carreño Steel model (SteelDRC)
+**              to include strain-rate effects (SteelDRCV) using
+**              Voigt-type formulation with parameters kf and np_visc,
+**              and quadrant-dependent pinching for bond-slip stiffness
+**              degradation governed by lambda and np.
+**
+** FIXES (May 2026):
+**   - Hermite C1 smoothing at yield point (elastic->plateau)
+**   - Hermite C1 smoothing at hardening onset (plateau->hardening)
+**   - Complete tangent for pinching (product rule)
+**   - NaN/Inf protection in all critical functions
+**   - Division by zero protection in bausch1, nurbs, bauschBezierCubic
+**   - Global NaN/Inf clamping in setTrialStrain
+**
+** FIXES (July 2026):
+**   - setTrialStrain: el pinching se evalua SOLO con estado comprometido
+**     (fQ, ventana e0/e1, factores congelados bf[]); se elimino la
+**     reclasificacion de cuadrante y el recalculo de la ventana con la
+**     secante de prueba, que hacian sigma(eps) discontinua entre
+**     iteraciones del elemento (fallo de compatibilidad en
+**     forceBeamColumn con lambda != 0)
+**   - Se elimino el indexado bf[M] por direccion instantanea del
+**     incremento (inconsistente con el indexado por lado de ciclo de
+**     commitState y biestable durante las iteraciones de Newton)
+**   - betaF1: piso suave bf1 = 0.10 + 0.90*sin^np(q) con derivada
+**     continua (antes piso duro con derivada discontinua)
+**   - Nuevo estado trialStressMech/commitStressMech: la maquina de
+**     pinching clasifica cuadrantes e interpola el cruce por cero con
+**     el esfuerzo mecanico en ambos extremos (antes mezclaba esfuerzo
+**     con y sin pinching, dando ventanas distintas en trial y commit)
+**   - commitState: se actualiza Ca (antes quedaba fijo en el valor
+**     inicial y el desempate direccional de Cuadrante() era erroneo)
 ** ********************************************************************/
-//xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 
 #include <elementAPI.h>
 #include "SteelDRCV.h"
@@ -59,32 +81,67 @@
 #include <Channel.h>
 #include <cmath>
 #include <float.h>
+#include <limits>
 
-/*
-#ifdef _USRDLL
-#define OPS_Export extern "C" _declspec(dllexport)
-#elif _MACOSX
-#define OPS_Export extern "C" __attribute__((visibility("default")))
-#else
-#define OPS_Export extern "C"
-#endif
-*/
-//xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+// Paso de tiempo del integrador (OPS_Globals / G3Globals). Lo fija el comando
+// "analyze N dt" en analisis TRANSIENT (ops_Dt = dt) y queda en 0.0 en analisis
+// ESTATICO (el comando "analyze N" no lo toca). Se usa para reconstruir la
+// velocidad de deformacion del amortiguador viscoso (kf*|deps/dt|^np_visc):
+// activo solo en dinamico, nulo en cuasi-estatico.
+extern double ops_Dt;
 
-//OPS_Export void *
+// ===================================================================================
+// Warnings for when a safeguard cap or fallback changes the computed response.
+// Each one is reported only the first time it is hit (these functions are called
+// for every fiber at every iteration), so the output is not flooded.
+// ===================================================================================
+enum SteelDRCV_Cap {
+	SteelDRCV_CapBetaDeriv = 0,  // pinching derivative dbeta/deps clamped
+	SteelDRCV_CapBetaMin,        // pinching factor beta raised to its floor
+	SteelDRCV_CapStressNaN,      // NaN/Inf stress replaced by committed stress
+	SteelDRCV_CapTangentNaN,     // NaN/Inf/huge tangent replaced
+	SteelDRCV_CapTangentMax,     // tangent clamped to +/-(20E + |tangVisc|)
+	SteelDRCV_NumCaps
+};
+
+static bool SteelDRCV_capWarned[SteelDRCV_NumCaps] = { false, false, false, false, false };
+
+static void SteelDRCV_capWarning(int cap, int tag, double strain,
+                                 const char *what, double before, double after)
+{
+	if (SteelDRCV_capWarned[cap])
+		return;
+	SteelDRCV_capWarned[cap] = true;
+	opserr << "WARNING SteelDRCV";
+	if (tag >= 0)
+		opserr << " (tag " << tag << ", strain " << strain << ")";
+	opserr << ": " << what << " " << before << " limited to " << after
+	       << " - further occurrences will not be reported\n";
+}
+
+// ===================================================================================
+// DECLARACIONES DE FUNCIONES
+// ===================================================================================
+
+void Cuadrante(double d, double f, double d2, double f2,
+               std::string &Q, std::string &C, const std::string &Cprev);
+
+void betaF1(double es2, double e0, double e1, double np,
+            double &bf1, double &bfc);
+
+// ===================================================================================
+
 void *
 OPS_SteelDRCV()
 {
-	// Pointer to a uniaxial material that will be returned
 	UniaxialMaterial *theMaterial = 0;
 
-	// Extract number of input parameters
 	int numdata = OPS_GetNumRemainingInputArgs();
 	if (numdata < 6) {
 		opserr << "WARNING insufficient arguments\n";
 		opserr << "uniaxialMaterial SteelDRCV ";
 		opserr << "tag? Es? fy? eu? fu? esh?";
-		opserr << "<-P?><-shPoint?><-omegaFac?><-bausch?><-stiffness?>\n";
+		opserr << "<-P?><-shPoint?><-omegaFac?><-bausch?><-stiffness?><-EuAsy?>\n";
 		return 0;
 	}
 	int tag;
@@ -99,17 +156,17 @@ OPS_SteelDRCV()
 		opserr << "WARNING invalid double data\n";
 		return 0;
 	}
-	// Initialize default value for optional variables
-	double Psh = 3.0;							// Default exponent for the strain hardening branch of the backbone curve
-	double efract = -1;							// fracture strain post uniform strain in tension (efract = -1 means no drop in stress capacity post uniform strain)
-	double omegaFac = 1.0;						// Factor to control the area under the curve in the bauschinger effect
-	int bauschType = 1;							// Function to use to generate the bauschinger effect (bauschType = 1  for cubic Bezier curve)
-	int stiffopt = 0;							// Type of stiffness to be returned by the material.
-	double temp[2] = { 0.0,0.0 };				// Temporary array to store the (esh1,fsh1) point if given as input
-	double temp1[2] = { 0.0,1.0 };				// Temporary array to store properties of viscous damper if given as input
-	double Dfu = 1.0;							// Length of unloading branch in terms of the yield strength fy
-	double lambdaP = 1.5;						// Pinching curvature factor (default = 1.5, range: 0.5-2.5)
-	double npP = 1.0;							// Pinching sharpness exponent (default = 1.0, range: 0.5-3.5)
+	double Psh = 3.0;
+	double efract = -1;
+	double omegaFac = 1.0;
+	int bauschType = 1;
+	int stiffopt = 0;
+	double temp[2] = { 0.0,0.0 };
+	double temp1[2] = { 125.0,0.75 };
+	double Dfu = 1.0;
+	double lambda = 1.5;
+	double np = 2.0;
+	double EuAsy = 0.80;
 
 	while (OPS_GetNumRemainingInputArgs() > 0) {
 		const char * type = OPS_GetString();
@@ -171,87 +228,99 @@ OPS_SteelDRCV()
 		}
 		else if (strcmp(type, "-lambda") == 0 || strcmp(type, "-Lambda") == 0) {
 			numdata = 1;
-			if (OPS_GetDoubleInput(&numdata, &lambdaP) < 0) {
+			if (OPS_GetDoubleInput(&numdata, &lambda) < 0) {
 				opserr << "WARNING invalid double data for -lambda\n";
 				return 0;
 			}
 		}
 		else if (strcmp(type, "-np") == 0 || strcmp(type, "-Np") == 0 || strcmp(type, "-NP") == 0) {
 			numdata = 1;
-			if (OPS_GetDoubleInput(&numdata, &npP) < 0) {
+			if (OPS_GetDoubleInput(&numdata, &np) < 0) {
 				opserr << "WARNING invalid double data for -np\n";
+				return 0;
+			}
+		}
+		else if (strcmp(type, "-EuAsy") == 0 || strcmp(type, "-euAsy") == 0 || strcmp(type, "-euasy") == 0 || strcmp(type, "-EUASY") == 0) {
+			numdata = 1;
+			if (OPS_GetDoubleInput(&numdata, &EuAsy) < 0) {
+				opserr << "WARNING invalid double data for -EuAsy\n";
+				return 0;
+			}
+			if (EuAsy < 0.60 || EuAsy > 1.0) {
+				opserr << "WARNING SteelDRCV: -EuAsy must be between 0.60 and 1.0, got " << EuAsy << "\n";
 				return 0;
 			}
 		}
 		else {
 			opserr << "WARNING SteelDRCV: invalid material property \n";
 			opserr << "Possible Optional Flags : ";
-			opserr << "<-Psh?> <-shPoint> <-omegaFac?> <-fractStrain?> <-bausch?> <-stiffOutput?> <-viscousDamper?> <-Dfu?> <-lambda?> <-np?>\n";
+			opserr << "<-Psh?> <-shPoint> <-omegaFac?> <-fractStrain?> <-bausch?> <-stiffOutput?> <-ViscousDamper?> <-Dfu?> <-lambda?> <-np?> <-EuAsy?>\n";
 			return 0;
 		}
 	}
 
-	// Use a different constructor if the (esh1, fsh1) is given as input or, alternatively Psh is given as input
 	if (temp[0] != 0 && temp[1] != 0) {
 		theMaterial = new SteelDRCV(tag, data[0], data[1], data[2], data[3], data[4],
 			temp[0], temp[1], efract, omegaFac, bauschType, stiffopt,
-			temp1[0], temp1[1], Dfu, lambdaP, npP);
+			temp1[0], temp1[1], Dfu, lambda, np, EuAsy);
 	}
 	else {
 		theMaterial = new SteelDRCV(tag, data[0], data[1], data[2], data[3], data[4],
 			Psh, efract, omegaFac, bauschType, stiffopt,
-			temp1[0], temp1[1], Dfu, lambdaP, npP);
+			temp1[0], temp1[1], Dfu, lambda, np, EuAsy);
 	}
 	if (theMaterial == 0) {
 		opserr << "WARNING could not create uniaxialMaterial of type SteelDRCV\n";
 		return 0;
 	}
-	// return the material
 	return theMaterial;
 }
 
 //xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-// El código de encima tiene como objetivos:
-//leer parámetros(obligatorios y opcionales).
-//validarlos.
-//construir SteelDRCV con la sobrecarga adecuada.
-//dejarlo registrado en opensees.
-//xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-// Resumen del flujo
-// Se cuenta y valida la cantidad mínima de argumentos.
-// Se leen los argumentos obligatorios (tag y propiedades de acero).
-// Se inicializan valores por defecto para todos los parámetros opcionales.
-// Se leen las opciones opcionales, si existen.
-// Se selecciona el constructor de SteelDRCV más apropiado según los datos disponibles.
-// Se crea el objeto y se retorna a OpenSees.
-//xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 
-// Material Constructors and destructor
-// Simplest class constructor, used to generate copy of the object
 SteelDRCV::SteelDRCV(int tag)
 	:UniaxialMaterial(tag, MAT_TAG_SteelDRCV) {
+	this->setDefaultParameters();
 }
-// Constructor for the case when all the model parameters are given and strain hardening is defined from (esh1, fsh1)
+
+SteelDRCV::SteelDRCV()
+	:UniaxialMaterial(0, MAT_TAG_SteelDRCV) {
+	this->setDefaultParameters();
+}
+
+// Used by the default constructors (getCopy() and the FEM_ObjectBroker):
+// gives every member a defined value. Backbone values are zero and the
+// optional parameters take the same defaults as OPS_SteelDRCV; the actual
+// values are then set by getCopy() or recvSelf().
+void SteelDRCV::setDefaultParameters(void)
+{
+	E = 0.0;
+	fyEng = 0.0;  eshEng = 0.0;  fuEng = 0.0;
+	fyN = 0.0;  eyN = 0.0;  euN = 0.0;  fuN = 0.0;  eshN = 0.0;
+	Psh = 3.0;
+	eftN = -1.0;
+	omegaF = 1.0;
+	bauschFlag = 1;
+	Etflag = 0;
+	kf = 125.0;
+	np_visc = 0.75;
+	Dfu = 1.0;
+	lambda = 1.5;
+	np = 2.0;
+	EuAsy = 0.80;
+
+	this->revertToStart();
+}
+
 SteelDRCV::SteelDRCV(int tag, double Es, double fy, double eu, double fu, double esh,
     double esh1, double fsh1, double eft, double omegaFac, int bauschType,
-    int stiffoption, double kf0, double np_visc0, double Dfu,
-    double lambda0, double np0)
+    int stiffoption, double kf0, double np_visc0, double Dfu, double lambda0, double np0,
+    double EuAsy0)
     : UniaxialMaterial(tag, MAT_TAG_SteelDRCV),
       E(Es), fyEng(fy), eshEng(esh), fuEng(fu), omegaF(omegaFac),
       bauschFlag(bauschType), Etflag(stiffoption), kf(kf0),
-      np_visc(np_visc0), Dfu(Dfu)
-{
-	// Pinching parameters
-	lambda = lambda0;
-	if (lambda != 0.0) {
-		if (lambda < 0.5) lambda = 0.5;
-		else if (lambda > 2.5) lambda = 2.5;
-	}
-	np     = np0;
-	if (np < 0.5) np = 0.5;
-	else if (np > 3.5) np = 3.5;
-	p      = 0;
-
+      np_visc(np_visc0), Dfu(Dfu), lambda(lambda0), np(np0), EuAsy(EuAsy0)
+{	
 	fQ = 10;
     Qa = "I";
     Ca = "Loading-T";
@@ -278,9 +347,14 @@ SteelDRCV::SteelDRCV(int tag, double Es, double fy, double eu, double fu, double
     bfd[0] = 0.0;
     bfd[1] = 0.0;
 
+	CfQ  = 10;   CQa  = "I";   CCa  = "Loading-T";
+	Cbf1 = 1.0;  Cbf2 = 1.0;  Cbfc = 0.0;
+	Cbrb = 1.0;  Cerb = 0.0;  Cfrb = 0.0;
+	Cbra = 1.0;  Cera = 0.0;  Cfra = 0.0;
+	Ce0p = 0.0;  Ce1  = 0.0;  Ced  = 0.0;
+	Cbf[0]  = 1.0;  Cbf[1]  = 1.0;
+	Cbfd[0] = 0.0;  Cbfd[1] = 0.0;
 
-
-	// Convert yield strain/stress into natural coordinates
 	double aux0[3] = { fy / E, fy,0.0 };
 	eng2natural(aux0, 2);
 	eyN = aux0[0];
@@ -296,10 +370,9 @@ SteelDRCV::SteelDRCV(int tag, double Es, double fy, double eu, double fu, double
 	aux0[0] = esh1;
 	aux0[1] = fsh1;
 	eng2natural(aux0, 2);
-	double fshN = fy*exp(eshN);// stress at onset of strain hardening
+	double fshN = fy*exp(eshN);
 	double c1 = fshN + fuN*(euN - eshN) - fuN;
 	Psh = log((aux0[1] + fuN*(euN - aux0[0]) - fuN) / c1) / log((euN - aux0[0]) / (euN - eshN));
-	// 2021-04-18 : Added case where the input for efract is -1 to indicate a horizontal line following uniform strain in tension
 	if (eft == -1) {
 		eftN = -1;
 	}
@@ -309,42 +382,16 @@ SteelDRCV::SteelDRCV(int tag, double Es, double fy, double eu, double fu, double
 		eftN = aux0[0];
 	}
 	
-	// Initialize the state variables
 	this->revertToStart();
 }
-//xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-// El código de encima tiene como objetivos:
-//Registra el material y copia parámetros básicos.
-//Convierte todas las curvas de entrada a espacio natural.
-//Calcula el exponente Psh del hardening a partir de un punto dado.
-//Ajusta la deformación de fractura según el flag.
-//Inicializa todo el estado interno del material.
-//xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 
-// Constructor for the case when all the model parameters are given and strain hardening is defined from input Psh
 SteelDRCV::SteelDRCV(int tag, double Es, double fy, double eu, double fu, double esh,
     double Psh0, double eft, double omegaFac, int bauschType, int stiffoption,
-    double kf0, double np_visc0, double Dfu,
-    double lambda0, double np0)
+    double kf0, double np_visc0, double Dfu, double lambda0, double np0, double EuAsy0)
     : UniaxialMaterial(tag, MAT_TAG_SteelDRCV), E(Es), fyEng(fy), eshEng(esh), fuEng(fu),
       Psh(Psh0), omegaF(omegaFac), bauschFlag(bauschType), Etflag(stiffoption),
-      kf(kf0), np_visc(np_visc0), Dfu(Dfu)
+      kf(kf0), np_visc(np_visc0), Dfu(Dfu), lambda(lambda0), np(np0), EuAsy(EuAsy0)
 {
-	// Pinching parameters
-	lambda = lambda0;
-	np     = np0;
-
-	if (lambda < 0.5)
-		lambda = 0.5;
-	else if (lambda > 2.5)
-		lambda = 2.5;
-
-	if (np < 0.5)
-		np = 0.5;
-	else if (np > 3.5)
-		np = 3.5;
-
-	p      = 0;
 	fQ     = 10;
 	Qa     = "I";
 	Ca     = "Loading-T";
@@ -354,7 +401,13 @@ SteelDRCV::SteelDRCV(int tag, double Es, double fy, double eu, double fu, double
 	e0 = 0.0;   e1 = 0.0;   ed = 0.0;
 	bf[0] = 1.0;  bf[1] = 1.0;
 	bfd[0] = 0.0; bfd[1] = 0.0;
-	// Convert yield strain/stress into natural coordinates
+	CfQ  = 10;   CQa  = "I";   CCa  = "Loading-T";
+	Cbf1 = 1.0;  Cbf2 = 1.0;  Cbfc = 0.0;
+	Cbrb = 1.0;  Cerb = 0.0;  Cfrb = 0.0;
+	Cbra = 1.0;  Cera = 0.0;  Cfra = 0.0;
+	Ce0p = 0.0;  Ce1  = 0.0;  Ced  = 0.0;
+	Cbf[0]  = 1.0;  Cbf[1]  = 1.0;
+	Cbfd[0] = 0.0;  Cbfd[1] = 0.0;
 	double aux0[3] = { fy / E, fy, 0.0 };
 	eng2natural(aux0, 2);
 	eyN = aux0[0];
@@ -375,36 +428,135 @@ SteelDRCV::SteelDRCV(int tag, double Es, double fy, double eu, double fu, double
 		eng2natural(aux0);
 		eftN = aux0[0];
 	}
-	// Initialize the state variables
 	this->revertToStart();
 }
+
 SteelDRCV::~SteelDRCV()
 {
-	// does nothing
 }
-//xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-// El código de encima. El primer constructor deriva Psh a partir del punto de endurecimiento(esh1, fsh1); el segundo usa Psh directamente tal como lo ingresa el usuario.
 
-
-int
-SteelDRCV::setTrialStrain(double strain, double strainRate)
+// ===================================================================================
+// FUNCIÓN: Cuadrante
+// ===================================================================================
+void Cuadrante(double d, double f, double d2, double f2,
+			   std::string &Q, std::string &C, const std::string &Cprev)
 {
-	// Copy state variables of last commited state into trial state.
+	double dd = d2 - d;
+	double df = f2 - f;
+
+	const double ddTol = 1e-9;
+	bool ddSignificativo = std::fabs(dd) > ddTol;
+	bool prevWasNeg = (Cprev == "Unloading-T" || Cprev == "Loading-C");
+	bool ddNeg = ddSignificativo ? (dd < 0) : prevWasNeg;
+	bool ddPos = ddSignificativo ? (dd > 0) : !prevWasNeg;
+	bool dfNeg = df < 0;
+	bool dfPos = df > 0;
+
+	if (f2 >= 0 && d2 >= 0) {
+		Q = "I";
+		C = (ddNeg && dfNeg) ? "Unloading-T" : "Loading-T";
+	}
+	else if (f2 <= 0 && d2 >= 0) {
+		Q = "II";
+		C = (ddPos && dfPos) ? "Unloading-C" : "Loading-C";
+	}
+	else if (f2 <= 0 && d2 <= 0) {
+		Q = "III";
+		C = (ddPos && dfPos) ? "Unloading-C" : "Loading-C";
+	}
+	else if (f2 >= 0 && d2 <= 0) {
+		Q = "IV";
+		C = (ddNeg && dfNeg) ? "Unloading-T" : "Loading-T";
+	}
+}
+
+// ===================================================================================
+// FUNCIÓN: betaF1
+// ===================================================================================
+void betaF1(double es2, double e0, double e1, double np,
+            double &bf1, double &bfc)
+{
+	const double PI = 3.14159265358979323846;
+
+	const double windowTol = 1.0e-5;
+	if (fabs(e1 - e0) < windowTol) {
+		bf1 = 1.0;
+		bfc = 0.0;
+		return;
+	}
+
+	double q = 90.0 * (es2 - e0) / (e1 - e0);
+
+	bool clamped = false;
+	if (q < 0.0)  { q = 0.0;  clamped = true; }
+	if (q > 90.0) { q = 90.0; clamped = true; }
+
+    double qr = q * PI / 180.0;
+	double s = std::sin(qr);
+    double c = std::cos(qr);
+
+	// Piso SUAVE: bf1 = piso + (1-piso)*sin^np(q). Vale exactamente el piso
+	// en el cruce por cero (q=0) y 1.0 al cerrar la ventana (q=90), con
+	// derivada continua en todo el rango (el piso duro anterior introducia
+	// una discontinuidad de derivada donde sin^np cruzaba 0.10)
+	const double bf1_floor = 0.10;
+	double sn = std::pow(s, np);
+	bf1 = bf1_floor + (1.0 - bf1_floor) * sn;
+
+	if (clamped) {
+		// Fuera de la ventana el factor es constante (0.10 o 1.0)
+		bfc = 0.0;
+		return;
+	}
+
+	double bfc_raw = (1.0 - bf1_floor) * np * std::pow(s, np - 1.0) * c * (PI / 2.0) / (e1 - e0);
+
+	const double bfc_max = 2000.0;
+	bfc = std::max(std::min(bfc_raw, bfc_max), -bfc_max);
+	if (bfc != bfc_raw)
+		SteelDRCV_capWarning(SteelDRCV_CapBetaDeriv, -1, es2,
+		                     "pinching derivative dbeta/deps", bfc_raw, bfc);
+}
+
+double betaF2(double brb, double, double, double)
+{
+	return std::max(brb, 0.10);
+}
+
+// ===================================================================================
+
+int SteelDRCV::setTrialStrain(double strain, double strainRate)
+{
 	revertToLastCommit();
 
-	// If strain change is very small no update is necessary
-	if (fabs(trialStrain - strain) < DBL_EPSILON)
-		return 0;
+	// Strain unchanged: the mechanical and pinching response stay at their
+	// committed values, but the viscous overstress must still be recomputed for
+	// the current strain rate (zero in transient analysis, where the rate comes
+	// from the strain change; otherwise the rate passed in). Returning the
+	// committed stress here would keep the overstress of the previous step.
+	if (fabs(trialStrain - strain) < DBL_EPSILON) {
+		trialStrainRate = (ops_Dt > 0.0) ? 0.0 : strainRate;
+		return this->addViscousStress(trialStressRI, trialTangentRI);
+	}
 
 	trialStrain = strain;
-	trialStrainRate = strainRate; 
+	// Velocidad de deformacion para el amortiguador viscoso (Voigt: kf*|rate|^np_visc).
+	// La seccion de fibra (FiberSection3d) llama setTrial(strain) SIN pasar el rate,
+	// por lo que aqui llega strainRate = 0. Se reconstruye con el paso de tiempo REAL
+	// del integrador (ops_Dt), por diferencia hacia atras sobre el estado comprometido:
+	//   - ESTATICO (pushover):  ops_Dt = 0  -> rate = 0  -> viscoso APAGADO
+	//                           (cuasi-estatico; NO afecta la calibracion estatica).
+	//   - TRANSIENT (dinamico): ops_Dt = dt -> rate = (eps - eps_commit)/dt.
+	// Si algun elemento SI entrega un rate != 0 con ops_Dt = 0, se respeta ese valor.
+	if (ops_Dt > 0.0)
+		trialStrainRate = (trialStrain - commitStrain) / ops_Dt;
+	else
+		trialStrainRate = strainRate;
 
-	// Transform input strain into natural coordinates
 	double aux[3] = { strain, 0.0, 0.0 };
 	eng2natural(aux);
 	Teps = aux[0];
 
-	// Define the straining direction and index values for two element state arrays
 	int S,K,M;
 	if ((Teps - Ceps) > 0)
 	{
@@ -416,7 +568,6 @@ SteelDRCV::setTrialStrain(double strain, double strainRate)
 		K = 1;
 		M = 0;
 	}
-	// Define index Klmr for straining direction of the last major reversal
 	int Klmr;
 	switch (Tlmr) {
 		case 1:	Klmr = 0;
@@ -426,43 +577,139 @@ SteelDRCV::setTrialStrain(double strain, double strainRate)
 		default: Klmr = -1;
 				 break;
 	}
-	// Compute current unloading slope
-	double Eun = E*(0.82 + 1 / (5.55 + 1000 * fabs(Te0max)));
-	// Verify if previous strain (Ceps) is a reversal point
+	double Eun = E*(EuAsy + (1 - EuAsy) * 5.55 / (5.55 + 1000 * fabs(Te0max)));
 	if ((Ceps - Ter)*(Teps - Ceps) < 0)
 		State_Reversal(S,K,M,Klmr,Eun);
-	// Compute the stress and slope corresponding to the new strain
 
 	State_Determination(S, K, M, Klmr, Eun);
-	// Transform resulting stress and slope in natural coordinates to engineering values
 	aux[1] = Tsig;
 	aux[2] = Ttan;
 	natural2eng(aux, 3);
 
-	// Apply pinching beta factor to mechanical stress and tangent (Bug K fix).
-	// bf[M] is the committed pinching factor for the current straining direction:
-	//   M=0 (compressive straining, S=-1) -> bf[0] = I->II compression pinching factor
-	//   M=1 (tensile straining,     S=+1) -> bf[1] = III->IV tension pinching factor
-	// bf[M] = 1.0 when not in a pinching regime (fQ=10 or lambda=0).
+	// ============================================================
+	// PINCHING
+	// La fase del ciclo (fQ), la ventana (e0,e1) y los factores
+	// congelados bf[] provienen SOLO del estado comprometido: durante
+	// las iteraciones del elemento, sigma(eps) es una funcion bien
+	// definida de la deformacion de prueba (sin reclasificar cuadrante
+	// ni recalcular la ventana con la secante de prueba, que hacia la
+	// respuesta discontinua entre iteraciones). La clasificacion de
+	// cuadrantes y la actualizacion de la ventana ocurren unicamente
+	// en commitState().
+	// ============================================================
+	trialStressMech = aux[1];
 	if (lambda > 0.0) {
-		aux[1] *= bf[M];
-		aux[2] *= bf[M];
+		double sig_mech = aux[1];
+		double tan_mech = aux[2];
+
+		double bf_applied = 1.0;
+		double bfd_applied = 0.0;
+
+		if (fQ >= 0 && fQ <= 3 && sig_mech <= 0.0) {
+			// Ciclo lado compresion (transicion I->II ya comprometida),
+			// activo mientras el esfuerzo mecanico sea de compresion
+			if (fQ <= 1) {
+				betaF1(trialStrain, e0, e1, np, bf_applied, bfd_applied);
+			}
+			else {
+				// Descarga/recarga dentro de la ventana: factor congelado
+				// en la reversa (constante durante el paso -> sin termino
+				// de derivada)
+				bf_applied = bf[0];
+				bfd_applied = 0.0;
+			}
+		}
+		else if (fQ >= 4 && fQ <= 7 && sig_mech >= 0.0) {
+			// Ciclo lado tension (transicion III->IV ya comprometida)
+			if (fQ <= 5) {
+				betaF1(trialStrain, e0, e1, np, bf_applied, bfd_applied);
+			}
+			else {
+				bf_applied = bf[1];
+				bfd_applied = 0.0;
+			}
+		}
+
+		double bf_min = 0.10;
+		if (bf_applied < bf_min) {
+			SteelDRCV_capWarning(SteelDRCV_CapBetaMin, this->getTag(), trialStrain,
+			                     "pinching factor beta", bf_applied, bf_min);
+			bf_applied = bf_min;
+			bfd_applied = 0.0;
+		}
+
+		aux[2] = tan_mech * bf_applied + sig_mech * bfd_applied;
+		aux[1] = sig_mech * bf_applied;
 	}
 
-	// Add viscous damper contribution to the stress
-	double absRate = fabs(trialStrainRate);
-	double signRate;
-	if (trialStrainRate >= 0)
-		signRate = 1;
-	else
-		signRate = -1;
+	// rate-independent stress and tangent (mechanical with pinching), kept so
+	// the viscous term can be recomputed when the strain does not change
+	trialStressRI  = aux[1];
+	trialTangentRI = aux[2];
 
-	if (absRate > 1E-10)
-		trialStress = aux[1] + signRate*kf*pow(absRate, np_visc);
-	else
-		trialStress = aux[1];
+	return this->addViscousStress(aux[1], aux[2]);
+}
 
-	trialTangent = aux[2];
+// Adds the viscous overstress for trialStrainRate to the rate-independent
+// stress and tangent, then applies the NaN/Inf and tangent safeguards.
+int SteelDRCV::addViscousStress(double sigRI, double tanRI)
+{
+	// Add viscous damper contribution
+	// Formulacion Voigt SUAVIZADA (C-infinito):
+	//   sigma_v = kf * rate * (rate^2 + rate0^2)^((np_visc-1)/2)
+	// El |rate|^np con np<1 tiene pico (tangente infinito) y salto de signo en
+	// rate=0; eso hace fallar la determinacion de estado del elemento force-based
+	// para k_rate grande. Esta version es suave en rate=0 (lineal ahi) y para
+	// |rate|>>rate0 recupera kf*sign*|rate|^np (la ley original). El rate se
+	// reconstruye como (eps-eps_commit)/ops_Dt (ver setTrialStrain), asi que el
+	// tangente lleva el factor 1/ops_Dt. Activa solo en TRANSIENT (ops_Dt>0).
+	double rate  = trialStrainRate;
+	double rate0 = 1.0e-3;              // regularizacion en rate->0 (1/s)
+	if (kf != 0.0 && ops_Dt > 0.0) {
+		double r2   = rate*rate + rate0*rate0;
+		double base = pow(r2, 0.5*(np_visc - 1.0));                            // (rate^2+rate0^2)^((np-1)/2)
+		double sigV = kf * rate * base;
+		double dSigV_dRate = kf * base * ((np_visc - 1.0)*rate*rate/r2 + 1.0); // kf*(r2)^((np-3)/2)*(np*rate^2+rate0^2)
+		tangVisc     = dSigV_dRate * (1.0 / ops_Dt);   // ver nota en SteelDRCV.h
+		trialStress  = sigRI + sigV;
+		trialTangent = tanRI + tangVisc;
+	} else {
+		tangVisc     = 0.0;
+		trialStress  = sigRI;
+		trialTangent = tanRI;
+	}
+
+	// ============================================================
+	// PROTECCIÓN CONTRA NaN E INFINITOS
+	// ============================================================
+	if (std::isnan(trialStress) || std::isinf(trialStress)) {
+		SteelDRCV_capWarning(SteelDRCV_CapStressNaN, this->getTag(), trialStrain,
+		                     "non-finite stress", trialStress, commitStress);
+		trialStress = commitStress;
+	}
+	if (std::isnan(trialTangent) || std::isinf(trialTangent)) {
+		SteelDRCV_capWarning(SteelDRCV_CapTangentNaN, this->getTag(), trialStrain,
+		                     "non-finite tangent", trialTangent, commitTangent);
+		trialTangent = commitTangent;
+	}
+	if (std::isnan(trialTangent) || std::isinf(trialTangent) ||
+	    trialTangent > 1e12 || trialTangent < -1e12) {
+		SteelDRCV_capWarning(SteelDRCV_CapTangentNaN, this->getTag(), trialStrain,
+		                     "non-finite or huge tangent", trialTangent, E);
+		trialTangent = E;
+	}
+	// Limitar la tangente a un rango físico razonable. El termino |tangVisc|
+	// deja pasar el aporte viscoso, que legitimamente puede superar 20*E con
+	// np_visc bajo; en estatico tangVisc = 0 y el limite vuelve a ser 20*E.
+	double tanAbsMax = 20.0 * E + fabs(tangVisc);
+	if (fabs(trialTangent) > tanAbsMax) {
+		double tanCapped = (trialTangent > 0.0) ? tanAbsMax : -tanAbsMax;
+		SteelDRCV_capWarning(SteelDRCV_CapTangentMax, this->getTag(), trialStrain,
+		                     "tangent", trialTangent, tanCapped);
+		trialTangent = tanCapped;
+	}
+	// ============================================================
+
 	return 0;
 }
 
@@ -480,30 +727,28 @@ double SteelDRCV::getStress(void)
 {
 	return trialStress;
 }
+
 double SteelDRCV::getInitialTangent(void) 
 { 
 	return E; 
 }
-//xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-// El código de encima tiene como objetivos:
-//El bloque calcula el esfuerzo y rigidez tangente del material para una nueva deformación,
-//detecta reversiones de carga, actualiza el estado histerético, transforma entre coordenadas
-//naturales / ingenieriles y añade amortiguamiento viscoso.
-//xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 
 double SteelDRCV::getTangent(void)
 {
+	// Tope superior: E en estatico (tangVisc = 0, comportamiento IDENTICO al
+	// original) y E + |tangVisc| en dinamico. Topar en E cuando el amortiguador
+	// viscoso aporta varias veces E dejaba al elemento force-based con un
+	// jacobiano que subestimaba la rigidez real ~18x, y divergia en el 1er paso.
+	double Emax = E + fabs(tangVisc);
 	switch (Etflag) {
-		case 0: // tangent stifness
-			// The function cannot return a slope less than 05% of the initial slope
-			return fmin(fmax(0.005*E,trialTangent),E);
+		case 0:
+			return fmin(fmax(0.005*E,trialTangent),Emax);
 			break;
-		case 1: // secant slope between last reversal point and current strain/stress.
+		case 1:
 			if (fabs(trialStrain - Ter) <= DBL_EPSILON)
-				// The function cannot return a slope less than 0.5% of the initial slope
-				return fmin(fmax(0.005*E,trialTangent),E);
-			else 
-				return fmin(fmax(fmax(trialTangent, (trialStress - Tsr) / (trialStrain - Ter)), 0.005*E), E);
+				return fmin(fmax(0.005*E,trialTangent),Emax);
+			else
+				return fmin(fmax(fmax(trialTangent, (trialStress - Tsr) / (trialStrain - Ter)), 0.005*E), Emax);
 			break;
 		case 2:
 			return E;
@@ -513,152 +758,25 @@ double SteelDRCV::getTangent(void)
 			return trialTangent;
 			break;
 	}
-	//return trialTangent;
-}
-//xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-// El código de encima:
-//Selecciona y devuelve la rigidez que debe reportar el material(tangente, secante o elástica),
-//aplicando límites mínimos y máximos para no devolver pendientes físicamente absurdas.
-//xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-
-// ===================================================================================
-// FUNCIÓN: Cuadrante (Written by Juan Fernando Velásquez Bedoya jfvelasq@unal.edu.co)
-// ===================================================================================
-// Identifica el cuadrante del estado actual (I, II, III, IV)
-// y define si el material está en carga o descarga en tensión
-// o compresión.
-// 2026-05-07
-
-#include <string>
-#include <cmath>
-
-void Cuadrante(double d, double f, double d2, double f2,
-			   std::string &Q, std::string &C)
-{
-	double dd = d2 - d;
-	double df = f2 - f;
-
-	if (f2 >= 0 && d2 >= 0) {
-		Q = "I";
-		C = (dd < 0 && df < 0) ? "Unloading-T" : "Loading-T";
-	}
-	else if (f2 <= 0 && d2 >= 0) {
-		Q = "II";
-		C = (dd > 0 && df > 0) ? "Unloading-C" : "Loading-C";
-	}
-	else if (f2 <= 0 && d2 <= 0) {
-		Q = "III";
-		C = (dd > 0 && df > 0) ? "Unloading-C" : "Loading-C";
-	}
-	else if (f2 >= 0 && d2 <= 0) {
-		Q = "IV";
-		C = (dd < 0 && df < 0) ? "Unloading-T" : "Loading-T";
-	}
-}
-// ===================================================================================
-// ===================================================================================
-
-// ===================================================================================
-// FUNCIONES BETA (Written by Juan Fernando Velásquez Bedoya jfvelasq@unal.edu.co)
-// ===================================================================================
-// Funciones utilizadas para controlar el comportamiento de pinching del material 
-// durante carga, descarga y recarga del ciclo histérico.
-// ============================================================
-//
-// Función beta principal utilizada durante carga y recarga.
-// Variables:
-//   q   -> ángulo normalizado entre e0 y e1
-//   bf1 -> función beta principal
-//   bfc -> derivada de la función beta
-//
-//   q = 90 * (es2 - e0)/(e1 - e0)
-//
-//   donde:
-//   	es2 -> deformación actual
-//   	e0  -> punto de reversa
-//   	e1  -> deformación límite del pinching
-//   	np  -> exponente de control
-//
-// La función beta se define como:
-//	   bf1 = sin(q)^np
-//
-// y su derivada:
-//   bfc = np *
-//          sin(q)^(np-1) *
-//          cos(q) *
-//          (pi/180) *
-//          (90/(e1-e0))
-
-void betaF1(double es2,
-    double e0,
-    double e1,
-    double np,
-    double &bf1,
-    double &bfc)
-
-{
-	const double PI = 3.14159265358979323846;
-
-    double q = 90.0 * (es2 - e0) / (e1 - e0);
-    double qr = q * PI / 180.0;
-	double s = std::sin(qr);
-    double c = std::cos(qr);
-
-    bf1 = std::pow(s, np);
-    bfc = np * std::pow(s, np - 1.0)
-         * c
-         * (PI / 180.0)
-         * (90.0 / (e1 - e0));
 }
 
-double betaF2(double brb, double, double, double)
+double SteelDRCV::getDampTangent(void)
 {
-    return brb;
+	return tangVisc;
 }
 
-// ===============================================================================================================================
-// INITIAL PINCHING STATE VARIABLES
-// ===============================================================================================================================
-//
-// fQ: ---- Variable principal de control de la máquina histérica de pinching.
-// Define el estado actual del ciclo:
-//   	fQ = 0  -> transición I   -> II
-//   	fQ = 1  -> carga en compresión
-//   	fQ = 2  -> descarga en compresión
-//   	fQ = 3  -> recarga en compresión
-//   	fQ = 4  -> transición III -> IV
-//   	fQ = 5  -> carga en tensión
-//   	fQ = 6  -> descarga en tensión
-//   	fQ = 7  -> recarga en tensión
-//   	fQ = 10 -> estado inicial/neutro
-// Qa: ---- Guarda el cuadrante previo convergido del material.
-// Se utiliza para detectar:
-//   	I   -> II
-//   	III -> IV
-
-// int fQ = 10;
-// std::string Qa = "I";
-
-// ===============================================================================================================================
-// ===============================================================================================================================
-
-// ORIGINAL
-int
-SteelDRCV::commitState(void)
+int SteelDRCV::commitState(void)
 {
-	// ===================================================================================
-	// PINCHING (Written by Juan Fernando Velásquez Bedoya jfvelasq@unal.edu.co)
-	// Snapshot previous committed engineering state BEFORE overwriting it (Bug F fix)
-	// ===================================================================================
+	// Para la maquina de pinching se usa el esfuerzo MECANICO (sin pinching
+	// ni componente viscosa), la misma base con que setTrialStrain evalua
+	// la ventana: asi el cruce por cero e0 es consistente entre trial y commit
 	double es1 = commitStrain;
-	double ss1 = commitStress;
+	double ss1 = commitStressMech;
 
-	// Commit strain, stress and tangent in natural coordinates
 	Ceps = Teps;
 	Csig = Tsig;
 	Ctan = Ttan;
 
-	// Commit remaining state variables
 	Clmr = Tlmr;
 	Ce0[0] = Te0[0];
 	Ce0[1] = Te0[1];
@@ -699,70 +817,72 @@ SteelDRCV::commitState(void)
 	Cfract = Tfract;
 	CshOnset = TshOnset;
 
-	// Commit Strain, Stress and Tangent in Engineering Coordinates.
 	commitStrain = trialStrain;
 	commitStrainRate = trialStrainRate;
 	commitTangent = trialTangent;
 	commitStress = trialStress;
+	commitStressMech = trialStressMech;
+	commitStressRI   = trialStressRI;
+	commitTangentRI  = trialTangentRI;
 
 	// ===================================================================================
-	// PINCHING state machine — only active when lambda > 0
+	// PINCHING state machine
 	// ===================================================================================
 	if (lambda > 0.0) {
 
-		// Current (just-committed) engineering state
 		double es2 = trialStrain;
-		double ss2 = trialStress;
+		double ss2 = trialStressMech;
 
-		// Identify quadrant and loading direction
 		std::string Q, C;
-		Cuadrante(es1, ss1, es2, ss2, Q, C);
+		Cuadrante(es1, ss1, es2, ss2, Q, C, Ca);
 
-		// ===================================================================================
-		// QUADRANT TRANSITIONS FOR PINCHING ACTIVATION
-		// ===================================================================================
 		double e0_loc = 0.0;
 		double ed_loc = 0.0;
 		double e1_loc = 0.0;
 
 		if (Qa == "I" && Q == "II") {
 			fQ = 0;
-			e0_loc = es1 + (0.0 - ss1) * (es2 - es1) / (ss2 - ss1);
+			double denom_0 = ss2 - ss1;
+			if (fabs(denom_0) < DBL_EPSILON) {
+				e0_loc = es1;
+			}
+			else {
+				e0_loc = es1 + (0.0 - ss1) * (es2 - es1) / denom_0;
+			}
 			ed_loc = lambda * std::abs(e0_loc);
 			e1_loc = e0_loc - ed_loc;
-			// Persist for use in subsequent steps
 			e0 = e0_loc;  e1 = e1_loc;  ed = ed_loc;
 		}
 		else if (Qa == "III" && Q == "IV") {
 			fQ = 4;
-			e0_loc = es1 + (0.0 - ss1) * (es2 - es1) / (ss2 - ss1);
+			double denom_4 = ss2 - ss1;
+			if (fabs(denom_4) < DBL_EPSILON) {
+				e0_loc = es1;
+			}
+			else {
+				e0_loc = es1 + (0.0 - ss1) * (es2 - es1) / denom_4;
+			}
 			ed_loc = lambda * std::abs(e0_loc);
 			e1_loc = e0_loc + ed_loc;
 			e0 = e0_loc;  e1 = e1_loc;  ed = ed_loc;
 		}
 		else {
-			// Retrieve persisted values for ongoing states
 			e0_loc = e0;  e1_loc = e1;  ed_loc = ed;
 		}
 
-		// ---------------------------------------------------------------------------------------------------
-		// Estado de transición I -> II.
 		if (fQ == 0) {
 			if (C == "Loading-C") {
 				betaF1(es2, e0_loc, e1_loc, np, bf1, bfc);
-				if (e1_loc > es2) { bf1 = 1.0; bfc = 0.0; }
+				if (e1_loc > es2 || fabs(e1_loc - e0_loc) < 1.0e-5) { bf1 = 1.0; bfc = 0.0; }
 				bf[0] = bf1;
 				bfd[0] = bfc;
 				fQ = 1;
 			}
-			// else stay at fQ = 0
 		}
-
-		// ---------------------------------------------------------------------------------------------------
-		// Estado de carga en compresión.
 		else if (fQ == 1) {
 			if (C == "Loading-C") {
 				betaF1(es2, e0_loc, e1_loc, np, bf1, bfc);
+				if (e1_loc > es2) { bf1 = 1.0; bfc = 0.0; }
 				bf[0] = bf1;
 				bfd[0] = bfc;
 			} else if (C == "Unloading-C") {
@@ -771,66 +891,62 @@ SteelDRCV::commitState(void)
 				frb = ss1;
 				bf2 = betaF2(brb, erb, frb, ss2);
 				bf[0] = bf2;
+				bfd[0] = 0.0;
 				fQ = 2;
 			}
-			if (e1_loc > es2) { bf1 = 1.0; bfc = 0.0; bf[0] = bf1; bfd[0] = bfc; }
 		}
-
-		// ---------------------------------------------------------------------------------------------------
-		// Estado de descarga en compresión.
 		else if (fQ == 2) {
 			if (C == "Unloading-C") {
 				bf2 = betaF2(brb, erb, frb, ss2);
 				bf[0] = bf2;
+				bfd[0] = 0.0;
 			} else if (C == "Loading-C") {
 				era = es1;  fra = ss1;  bra = bf2;
 				bf2 = betaF2(brb, erb, frb, ss2);
 				bf[0] = bf2;
+				bfd[0] = 0.0;
 				fQ = 3;
 			} else if (C == "Loading-T") {
 				fQ = 10;
 			}
-			if (e1_loc > es2) { bf1 = 1.0; bfc = 0.0; bf[0] = bf1; bfd[0] = bfc; }
 		}
-
-		// ---------------------------------------------------------------------------------------------------
-		// Estado de recarga en compresión.
 		else if (fQ == 3) {
 			if (C == "Unloading-C") {
 				bf2 = betaF2(brb, erb, frb, ss2);
 				bf[0] = bf2;
+				bfd[0] = 0.0;
 			} else if (C == "Loading-C") {
 				if (es2 >= erb) {
 					bf2 = betaF2(brb, erb, frb, ss2);
 					bf[0] = bf2;
+					bfd[0] = 0.0;
 				} else {
 					betaF1(es2, e0_loc, e1_loc, np, bf1, bfc);
+					if (e1_loc > es2) { bf1 = 1.0; bfc = 0.0; }
 					bf[0] = bf1;
 					bfd[0] = bfc;
 					fQ = 1;
 				}
-				if (e1_loc > es2) { bf1 = 1.0; bfc = 0.0; bf[0] = bf1; bfd[0] = bfc; }
+			} else if (C == "Loading-T") {
+				fQ = 10;
+			}
+			else if (C == "Unloading-T") {
+				fQ = 10;
 			}
 		}
-
-		// ---------------------------------------------------------------------------------------------------
-		// Estado de transición III -> IV.
 		else if (fQ == 4) {
 			if (C == "Loading-T") {
 				betaF1(es2, e0_loc, e1_loc, np, bf1, bfc);
-				if (e1_loc < es2) { bf1 = 1.0; bfc = 0.0; }
+				if (e1_loc < es2 || fabs(e1_loc - e0_loc) < 1.0e-5) { bf1 = 1.0; bfc = 0.0; }
 				bf[1] = bf1;
 				bfd[1] = bfc;
 				fQ = 5;
 			}
-			// else stay at fQ = 4
 		}
-
-		// ---------------------------------------------------------------------------------------------------
-		// Estado de carga en tracción.
 		else if (fQ == 5) {
 			if (C == "Loading-T") {
 				betaF1(es2, e0_loc, e1_loc, np, bf1, bfc);
+				if (e1_loc < es2) { bf1 = 1.0; bfc = 0.0; }
 				bf[1] = bf1;
 				bfd[1] = bfc;
 			} else if (C == "Unloading-T") {
@@ -839,70 +955,74 @@ SteelDRCV::commitState(void)
 				frb = ss1;
 				bf2 = betaF2(brb, erb, frb, ss2);
 				bf[1] = bf2;
+				bfd[1] = 0.0;
 				fQ = 6;
 			}
-			if (e1_loc < es2) { bf1 = 1.0; bfc = 0.0; bf[1] = bf1; bfd[1] = bfc; }
 		}
-
-		// ---------------------------------------------------------------------------------------------------
-		// Estado de descarga en tracción.
 		else if (fQ == 6) {
 			if (C == "Unloading-T") {
 				bf2 = betaF2(brb, erb, frb, ss2);
 				bf[1] = bf2;
+				bfd[1] = 0.0;
 			} else if (C == "Loading-T") {
 				era = es1;  fra = ss1;  bra = bf2;
 				bf2 = betaF2(brb, erb, frb, ss2);
 				bf[1] = bf2;
+				bfd[1] = 0.0;
 				fQ = 7;
 			} else if (C == "Loading-C") {
 				fQ = 10;
 			}
-			if (e1_loc < es2) { bf1 = 1.0; bfc = 0.0; bf[1] = bf1; bfd[1] = bfc; }
 		}
-
-		// ---------------------------------------------------------------------------------------------------
-		// Estado de recarga en tracción.
 		else if (fQ == 7) {
 			if (C == "Unloading-T") {
 				bf2 = betaF2(brb, erb, frb, ss2);
 				bf[1] = bf2;
+				bfd[1] = 0.0;
 			} else if (C == "Loading-T") {
 				if (es2 <= erb) {
 					bf2 = betaF2(brb, erb, frb, ss2);
 					bf[1] = bf2;
+					bfd[1] = 0.0;
 				} else {
 					betaF1(es2, e0_loc, e1_loc, np, bf1, bfc);
+					if (e1_loc < es2) { bf1 = 1.0; bfc = 0.0; }
 					bf[1] = bf1;
 					bfd[1] = bfc;
 					fQ = 5;
 				}
-				if (e1_loc < es2) { bf1 = 1.0; bfc = 0.0; bf[1] = bf1; bfd[1] = bfc; }
+			} else if (C == "Loading-C") {
+				fQ = 10;
 			}
 		}
 
 		Qa = Q;
+		Ca = C;   // antes no se actualizaba y Cuadrante() desempataba siempre
+		          // con el valor inicial "Loading-T"
 
-	} // end if (lambda > 0.0)
+		CfQ  = fQ;   CQa  = Qa;   CCa  = Ca;
+		Cbf1 = bf1;  Cbf2 = bf2;  Cbfc = bfc;
+		Cbrb = brb;  Cerb = erb;  Cfrb = frb;
+		Cbra = bra;  Cera = era;  Cfra = fra;
+		Ce0p = e0;   Ce1  = e1;   Ced  = ed;
+		Cbf[0]  = bf[0];   Cbf[1]  = bf[1];
+		Cbfd[0] = bfd[0];  Cbfd[1] = bfd[1];
+
+	}
 
 	return 0;
 }
-//xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-// El código de encima:
-//Cierra el paso de carga guardando el estado interno final del material
-//para que el próximo incremento parta exactamente desde ahí.
-//xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 
-
-int
-SteelDRCV::revertToLastCommit(void)
+int SteelDRCV::revertToLastCommit(void)
 {
 	trialStrain = commitStrain;
 	trialStrainRate = commitStrainRate;
 	trialTangent = commitTangent;
 	trialStress = commitStress;
+	trialStressMech = commitStressMech;
+	trialStressRI   = commitStressRI;
+	trialTangentRI  = commitTangentRI;
 
-	// revert the internal state variables to the previously commited state
 	Teps = Ceps; 
 	Tsig = Csig;
 	Ttan = Ctan;
@@ -947,24 +1067,27 @@ SteelDRCV::revertToLastCommit(void)
 	Tfract = Cfract;
 	TshOnset = CshOnset;
 
+	fQ   = CfQ;   Qa   = CQa;   Ca   = CCa;
+	bf1  = Cbf1;  bf2  = Cbf2;  bfc  = Cbfc;
+	brb  = Cbrb;  erb  = Cerb;  frb  = Cfrb;
+	bra  = Cbra;  era  = Cera;  fra  = Cfra;
+	e0   = Ce0p;  e1   = Ce1;   ed   = Ced;
+	bf[0]  = Cbf[0];   bf[1]  = Cbf[1];
+	bfd[0] = Cbfd[0];  bfd[1] = Cbfd[1];
+
 	return 0;
 }
 
-//xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-// El código de encima:
-//Carga todas las variables “trial” desde sus equivalentes “committed”.El material queda exactamente como estaba
-//antes de intentar el incremento : deformación, tensión, rigidez y todas las memorias internas(puntos de inversión,
-//daño, ramas, energías, reenganches).No hay efectos residuales del paso fallido o descartado.
-//xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-
-
-int
-SteelDRCV::revertToStart(void)
+int SteelDRCV::revertToStart(void)
 {
 	trialStrain = commitStrain = 0.0;
 	trialStrainRate = commitStrainRate = 0.0;
 	trialTangent = commitTangent = E;
+	tangVisc = 0.0;
 	trialStress = commitStress = 0.0;
+	trialStressMech = commitStressMech = 0.0;
+	trialStressRI = commitStressRI = 0.0;
+	trialTangentRI = commitTangentRI = E;
 
 	Teps = Ceps=0;
 	Tsig = Csig=0;
@@ -1010,7 +1133,6 @@ SteelDRCV::revertToStart(void)
 	Tfract = Cfract=0;
 	TshOnset = CshOnset = 0;
 
-	// Reset pinching state variables
 	fQ  = 10;
 	Qa  = "I";
 	Ca  = "Loading-T";
@@ -1021,28 +1143,21 @@ SteelDRCV::revertToStart(void)
 	bf[0]  = 1.0;  bf[1]  = 1.0;
 	bfd[0] = 0.0;  bfd[1] = 0.0;
 	p   = 0;
+	CfQ  = 10;   CQa  = "I";   CCa  = "Loading-T";
+	Cbf1 = 1.0;  Cbf2 = 1.0;  Cbfc = 0.0;
+	Cbrb = 1.0;  Cerb = 0.0;  Cfrb = 0.0;
+	Cbra = 1.0;  Cera = 0.0;  Cfra = 0.0;
+	Ce0p = 0.0;  Ce1  = 0.0;  Ced  = 0.0;
+	Cbf[0]  = 1.0;  Cbf[1]  = 1.0;
+	Cbfd[0] = 0.0;  Cbfd[1] = 0.0;
 
 	return 0;
 }
-//xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-// El código de encima:
-//Borra TODA la historia del material(deformaciones acumuladas, puntos de reversión, ramas de carga, daño, memoria cíclica, etc.)
-//y coloca todo en el estado inicial:
-//
-//deformación = 0
-//tensión = 0
-//tangent = E
-//todas las variables internas = 0
-//sólo deja listos los límites iniciales euN y fuN para que el modelo sepa dónde están las fronteras al comenzar.
-//xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 
-
-UniaxialMaterial *
-SteelDRCV::getCopy(void)
+UniaxialMaterial*SteelDRCV::getCopy(void)
 {
 	SteelDRCV *theCopy =  new SteelDRCV(this->getTag());
 
-	// Save material properties into the copy of the material object
 	theCopy->fyEng = fyEng;
 	theCopy->fuEng = fuEng;
 	theCopy->E = E;
@@ -1060,7 +1175,7 @@ SteelDRCV::getCopy(void)
 	theCopy->kf      = kf;
 	theCopy->np_visc = np_visc;
 	theCopy->Dfu     = Dfu;
-	// Pinching parameters and state
+	theCopy->EuAsy   = EuAsy;
 	theCopy->lambda  = lambda;
 	theCopy->np      = np;
 	theCopy->p       = p;
@@ -1083,8 +1198,26 @@ SteelDRCV::getCopy(void)
 	theCopy->bf[1]   = bf[1];
 	theCopy->bfd[0]  = bfd[0];
 	theCopy->bfd[1]  = bfd[1];
+	theCopy->CfQ     = CfQ;
+	theCopy->CQa     = CQa;
+	theCopy->CCa     = CCa;
+	theCopy->Cbf1    = Cbf1;
+	theCopy->Cbf2    = Cbf2;
+	theCopy->Cbfc    = Cbfc;
+	theCopy->Cbrb    = Cbrb;
+	theCopy->Cerb    = Cerb;
+	theCopy->Cfrb    = Cfrb;
+	theCopy->Cbra    = Cbra;
+	theCopy->Cera    = Cera;
+	theCopy->Cfra    = Cfra;
+	theCopy->Ce0p    = Ce0p;
+	theCopy->Ce1     = Ce1;
+	theCopy->Ced     = Ced;
+	theCopy->Cbf[0]  = Cbf[0];
+	theCopy->Cbf[1]  = Cbf[1];
+	theCopy->Cbfd[0] = Cbfd[0];
+	theCopy->Cbfd[1] = Cbfd[1];
 
-	// Copy state variables in the trial state into the new object
 	theCopy->Teps = Teps;
 	theCopy->Tsig = Tsig;
 	theCopy->Ttan = Ttan;
@@ -1132,8 +1265,8 @@ SteelDRCV::getCopy(void)
 	theCopy->trialStrainRate = trialStrainRate;
 	theCopy->trialStress = trialStress;
 	theCopy->trialTangent = trialTangent;
+	theCopy->tangVisc = tangVisc;
 
-	// Copy commited state variables into the new object
 	theCopy->Ceps = Ceps;
 	theCopy->Csig = Csig;
 	theCopy->Ctan = Ctan;
@@ -1181,23 +1314,22 @@ SteelDRCV::getCopy(void)
 	theCopy->commitStrainRate = commitStrainRate;
 	theCopy->commitStress = commitStress;
 	theCopy->commitTangent = commitTangent;
+	theCopy->trialStressMech = trialStressMech;
+	theCopy->commitStressMech = commitStressMech;
+	theCopy->trialStressRI    = trialStressRI;
+	theCopy->commitStressRI   = commitStressRI;
+	theCopy->trialTangentRI   = trialTangentRI;
+	theCopy->commitTangentRI  = commitTangentRI;
 
 	return theCopy;
 }
-//xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-// El código de encima:
-//getCopy() crea un duplicado completo del material, incluyendo todas sus propiedades y toda su historia interna,
-//para que pueda usarse como un material independiente pero idéntico en otro elemento o proceso.
-//xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 
-
-int
-SteelDRCV::sendSelf(int cTag, Channel &theChannel)
+int SteelDRCV::sendSelf(int cTag, Channel &theChannel)
 {
 	int res = 0;
 	int index = 0;
-	static Vector data(109);  // 85 original + 24 pinching/viscous variables
-	
+	static Vector data(147);
+
 	data(index++) = this->getTag();
 	data(index++) = Teps;
 	data(index++) = Ceps;
@@ -1285,17 +1417,13 @@ SteelDRCV::sendSelf(int cTag, Channel &theChannel)
 	data(index++) = commitStrainRate;
 	data(index++) = commitStress;
 	data(index++) = commitTangent;
-	// Viscous damper properties
 	data(index++) = kf;
 	data(index++) = np_visc;
-	// Pinching state variables
 	data(index++) = fQ;
-	// Encode Qa string: I=1, II=2, III=3, IV=4
 	if      (Qa == "I")   data(index++) = 1;
 	else if (Qa == "II")  data(index++) = 2;
 	else if (Qa == "III") data(index++) = 3;
 	else                  data(index++) = 4;
-	// Encode Ca string: Loading-T=1, Loading-C=2, Unloading-T=3, Unloading-C=4
 	if      (Ca == "Loading-T")   data(index++) = 1;
 	else if (Ca == "Loading-C")   data(index++) = 2;
 	else if (Ca == "Unloading-T") data(index++) = 3;
@@ -1318,7 +1446,54 @@ SteelDRCV::sendSelf(int cTag, Channel &theChannel)
 	data(index++) = bf[1];
 	data(index++) = bfd[0];
 	data(index++) = bfd[1];
-	data(index++) = p;
+	data(index++) = CfQ;
+	if      (CQa == "I")   data(index++) = 1;
+	else if (CQa == "II")  data(index++) = 2;
+	else if (CQa == "III") data(index++) = 3;
+	else                   data(index++) = 4;
+	if      (CCa == "Loading-T")   data(index++) = 1;
+	else if (CCa == "Loading-C")   data(index++) = 2;
+	else if (CCa == "Unloading-T") data(index++) = 3;
+	else                           data(index++) = 4;
+	data(index++) = Cbf1;
+	data(index++) = Cbf2;
+	data(index++) = Cbfc;
+	data(index++) = Cbrb;
+	data(index++) = Cerb;
+	data(index++) = Cfrb;
+	data(index++) = Cbra;
+	data(index++) = Cera;
+	data(index++) = Cfra;
+	data(index++) = Ce0p;
+	data(index++) = Ce1;
+	data(index++) = Ced;
+	data(index++) = Cbf[0];
+	data(index++) = Cbf[1];
+	data(index++) = Cbfd[0];
+	data(index++) = Cbfd[1];
+	data(index++) = trialStressMech;
+	data(index++) = commitStressMech;
+	data(index++) = commitStressRI;
+	data(index++) = commitTangentRI;
+	data(index++) = EuAsy;
+
+	// material parameters: needed because the receiving object is built
+	// with the default constructor by the FEM_ObjectBroker
+	data(index++) = E;
+	data(index++) = fyEng;
+	data(index++) = eshEng;
+	data(index++) = fuEng;
+	data(index++) = fyN;
+	data(index++) = eyN;
+	data(index++) = euN;
+	data(index++) = fuN;
+	data(index++) = eshN;
+	data(index++) = Psh;
+	data(index++) = eftN;
+	data(index++) = omegaF;
+	data(index++) = bauschFlag;
+	data(index++) = Etflag;
+	data(index++) = Dfu;
 
 	res = theChannel.sendVector(this->getDbTag(), cTag, data);
 	if (res < 0)
@@ -1326,33 +1501,12 @@ SteelDRCV::sendSelf(int cTag, Channel &theChannel)
 
 	return res;
 }
-//xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-// El código de encima:
-//sendSelf() empaqueta todas las propiedades y estados internos del material(trial y committed) en un vector y lo envía a otro proceso o nodo mediante un canal(Channel).
-//
-//Qué hace paso a paso:
-//Crea un vector estático data de tamaño suficiente para contener toda la información interna del material.
-//
-//Copia en orden:
-//
-//Tag del material.
-//Variables de estado trial(Teps, Tsig, Ttan, Tlmr, ramas activas, puntos de reversión, memoria cíclica, fractura, onset de shear, etc.).
-//Variables de estado committed(Ceps, Csig, Ctan, Clmr, etc.).
-//Variables de deformación, tensión y tangente engineering(commitStrain, commitStress, etc.).
-//Llama a theChannel.sendVector() para transmitir ese vector a otro nodo o proceso.
-//Verifica el éxito del envío e imprime error si falla.
-//
-//Objetivo en OpenSees :
-//Permitir serializar el material para simulaciones paralelas o almacenamiento / reinicio, garantizando que el receptor obtenga una copia exacta del material con todo su historial.
-//xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 
-
-int
-SteelDRCV::recvSelf(int cTag, Channel &theChannel,
+int SteelDRCV::recvSelf(int cTag, Channel &theChannel,
 FEM_ObjectBroker &theBroker)
 {
 	int res = 0;
-	static Vector data(109);  // must match sendSelf
+	static Vector data(147);
 	res = theChannel.recvVector(this->getDbTag(), cTag, data);
 	if (res < 0)
 		opserr << "SteelDRCV::recvSelf() - failed to recv data\n";
@@ -1446,10 +1600,8 @@ FEM_ObjectBroker &theBroker)
 		commitStrainRate = data(index++);
 		commitStress     = data(index++);
 		commitTangent    = data(index++);
-		// Viscous damper properties
 		kf      = data(index++);
 		np_visc = data(index++);
-		// Pinching state variables
 		fQ = (int)data(index++);
 		int qaCode = (int)data(index++);
 		if      (qaCode == 1) Qa = "I";
@@ -1479,39 +1631,69 @@ FEM_ObjectBroker &theBroker)
 		bf[1]   = data(index++);
 		bfd[0]  = data(index++);
 		bfd[1]  = data(index++);
-		p       = (int)data(index++);
+		CfQ = (int)data(index++);
+		int cqaCode = (int)data(index++);
+		if      (cqaCode == 1) CQa = "I";
+		else if (cqaCode == 2) CQa = "II";
+		else if (cqaCode == 3) CQa = "III";
+		else                   CQa = "IV";
+		int ccaCode = (int)data(index++);
+		if      (ccaCode == 1) CCa = "Loading-T";
+		else if (ccaCode == 2) CCa = "Loading-C";
+		else if (ccaCode == 3) CCa = "Unloading-T";
+		else                   CCa = "Unloading-C";
+		Cbf1    = data(index++);
+		Cbf2    = data(index++);
+		Cbfc    = data(index++);
+		Cbrb    = data(index++);
+		Cerb    = data(index++);
+		Cfrb    = data(index++);
+		Cbra    = data(index++);
+		Cera    = data(index++);
+		Cfra    = data(index++);
+		Ce0p    = data(index++);
+		Ce1     = data(index++);
+		Ced     = data(index++);
+		Cbf[0]  = data(index++);
+		Cbf[1]  = data(index++);
+		Cbfd[0] = data(index++);
+		Cbfd[1] = data(index++);
+		trialStressMech  = data(index++);
+		commitStressMech = data(index++);
+		commitStressRI   = data(index++);
+		commitTangentRI  = data(index++);
+		EuAsy            = data(index++);
 
+		E          = data(index++);
+		fyEng      = data(index++);
+		eshEng     = data(index++);
+		fuEng      = data(index++);
+		fyN        = data(index++);
+		eyN        = data(index++);
+		euN        = data(index++);
+		fuN        = data(index++);
+		eshN       = data(index++);
+		Psh        = data(index++);
+		eftN       = data(index++);
+		omegaF     = data(index++);
+		bauschFlag = (int)data(index++);
+		Etflag     = (int)data(index++);
+		Dfu        = data(index++);
+
+		tangVisc        = 0.0;
 		trialStrain     = commitStrain;
 		trialStrainRate = commitStrainRate;
 		trialTangent    = commitTangent;
 		trialStress     = commitStress;
+		trialStressMech = commitStressMech;
+		trialStressRI   = commitStressRI;
+		trialTangentRI  = commitTangentRI;
 	}
 
 	return res;
 }
-//xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-// El código de encima:
-//recvSelf() es el complemento de sendSelf().Su función es recibir un vector de datos desde otro proceso o nodo y restaurar el estado completo del material SteelDRCV.
-//
-//Qué hace paso a paso:
-//Crea un vector data para recibir la información.
-//Llama a theChannel.recvVector() para recibir los datos enviados por sendSelf().
-//Si la recepción falla, imprime un error.
-//
-//Si es exitosa:
-//Extrae cada dato del vector en el orden exacto en que fue enviado.
-//Restaura las variables de estado trial(Teps, Tsig, Ttan, etc.).
-//Restaura las variables de estado committed(Ceps, Csig, Ctan, etc.).
-//Restaura las variables de engineering coordinates(commitStrain, commitStress, etc.).
-//Finalmente, sincroniza el estado trial con el estado committed recién recibido(trialStrain = commitStrain, etc.), asegurando que el material esté listo para continuar el análisis.
-//
-//Objetivo en OpenSees:
-//Permitir que un material reconstruya su historial y estado exacto después de ser transmitido por un canal, fundamental para análisis paralelos o reinicios de simulación.
-//xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 
-
-void
-SteelDRCV::Print(OPS_Stream &s, int flag)
+void SteelDRCV::Print(OPS_Stream &s, int flag)
 {
 	if (flag == OPS_PRINT_PRINTMODEL_JSON) {
  		double aux0[3] = {euN, fuN, fuN};
@@ -1530,211 +1712,205 @@ SteelDRCV::Print(OPS_Stream &s, int flag)
  		s << "\"stiffness\": " << Etflag << ",";
 		s << "\"kf\": " << kf << ",";
 		s << "\"np_visc\": " << np_visc << ",";
-		s << "\"Dfu\": " << Dfu << "}";
+		s << "\"Dfu\": " << Dfu << ",";
+		s << "\"EuAsy\": " << EuAsy << "}";
  	} else {
  		s << "SteelDRCV tag: " << this->getTag() << endln;
  		s << "  stress: " << trialStress << " tangent: " << trialTangent << endln;
  	}
 }
 
-//xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-// El código de encima:
-//Print() muestra la información del material SteelDRCV en dos formatos según el valor de flag:
-//
-//JSON(OPS_PRINT_PRINTMODEL_JSON):
-//	Genera un bloque JSON con las propiedades del material(E, fy, fu, eu, esh, Psh, omegaF, bauschFlag, Etflag, kf, np, Dfu).
-//	Convierte algunas variables internas(euN) de coordenadas naturales a ingeniería antes de imprimir.
-//
-//Formato estándar:
-//	Muestra en consola el tag del material.
-//	Muestra el esfuerzo actual(trialStress) y la rigidez tangente(trialTangent).
-//
-//Objetivo:
-//	Permitir inspeccionar el estado del material y exportar sus propiedades de manera legible o compatible con JSON para análisis, reportes o visualización.
-//xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-
-
 void SteelDRCV::eng2natural(double *ptr1, int n) {
-	// ptr1 points to the first element of an array with n elements
-	if (ptr1[0] <= -1) // if strain is less than -1 the true strain is an imaginary number
-	{
+	if (ptr1[0] <= -1) {
 		ptr1[0] = -DBL_MAX;
 		return;
 	}
 	double aux;
-	// Transform slope to natural/true coordinates
 	if (n==3)
 	{
 		aux = ptr1[2] * pow(ptr1[0] + 1, 2.0) + ptr1[1] * (ptr1[0] + 1);
 		ptr1[2] = aux;
 	}
-	// Transform stress to natural/true coordinates
 	if (n > 1)
 	{
 		aux = ptr1[1] * (1 + ptr1[0]);
 		ptr1[1] = aux;
 	}
-	// Transform strain to natural/true coordinates
 	aux = log(1+ptr1[0]);
 	ptr1[0] = aux;
 }
-//xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-// El código de encima:
-//Convierte strain, stress y slope de coordenadas de ingeniería a coordenadas naturales(verdaderas),
-// usando fórmulas estándar de mecánica de materiales.
-//xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 
 void SteelDRCV::natural2eng(double *ptr1, int n){
 	double aux;
-	// Compute slope in engineering coordinates
 	if (n == 3)
 	{
 		aux = (ptr1[2] - ptr1[1])*exp(-2 * ptr1[0]);
 		ptr1[2] = aux;
 	}
-	// Compute stress in engineering coordinates
 	if (n > 1)
 	{
 		aux = ptr1[1] / exp(ptr1[0]);
 		ptr1[1] = aux;
 	}
-	// Compute strain in engineering coordinates
 	aux = exp(ptr1[0]) - 1;
 	ptr1[0] = aux;
 }
-//xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-// El código de encima:
-// Este código hace la operación inversa de eng2natural: convierte valores de coordenadas naturales(verdaderas) a coordenadas de ingeniería.
-//xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 
 void SteelDRCV::skeleton(double eps_N,double &sig_N, double &tan_N){
-	// compute straining direction
+	// Protección contra eps_N <= -1 (log indefinido)
+	if (eps_N <= -1.0) {
+		sig_N = 0.0;
+		tan_N = 0.0;
+		return;
+	}
+
 	double sign0;
 	if (eps_N == 0)
 		sign0 = 0;
 	else
 		sign0 = eps_N / fabs(eps_N);
-	
-	// Elastic branch
-	if (sign0*eps_N <= eyN) {
+
+	double s = sign0*eps_N;
+
+	double wY = 0.02 * eyN;
+	double aY = eyN - wY;
+	double bY = eyN + wY;
+	double xA = sign0*aY;
+	double xB = sign0*bY;
+
+	double w = 0.02 * (euN - eshN);
+	double sA = eshN - w;
+	double sB = eshN + w;
+
+	if (s < aY) {
 		sig_N = E*exp(eps_N)*(exp(eps_N) - 1);
 		tan_N = E*exp(eps_N)*(2 * exp(eps_N) - 1);
 	}
-	// Yield Plateau
-	else if (sign0*eps_N < eshN) {
-		sig_N = sign0*fyEng*exp(sign0*eps_N);
-		tan_N = fyEng*exp(sign0*eps_N);
+	else if (s <= bY) {
+		// FIX (sign, jul 2026): esta ventana interpola la MAGNITUD del esfuerzo
+		// (sigMag) y reaplica el signo con sig_N = sign0*sigMag. Por eso fA y fB
+		// deben ser MAGNITUDES (>=0), igual que en la ventana de endurecimiento.
+		// Antes fA y fB traian el signo (fA via xA<0, fB via sign0), y el
+		// sign0*sigMag de abajo lo aplicaba una segunda vez -> en COMPRESION el
+		// esfuerzo salia con signo invertido y creaba una discontinuidad en la
+		// primera fluencia (fallo de compatibilidad del forceBeamColumn en
+		// dinamico). En tension (sign0=+1) el resultado es identico al anterior.
+		double fA  = sign0*E*exp(xA)*(exp(xA) - 1);   // magnitud (>=0)
+		double fAp = E*exp(xA)*(2 * exp(xA) - 1);      // d|sig|/ds
+		double fB  = fyEng*exp(bY);                    // magnitud (>=0)
+		double fBp = fyEng*exp(bY);                    // d|sig|/ds
+
+		double t = (s - aY) / (bY - aY);
+
+		double h00 =  2*t*t*t - 3*t*t + 1;
+		double h10 =    t*t*t - 2*t*t + t;
+		double h01 = -2*t*t*t + 3*t*t;
+		double h11 =    t*t*t -   t*t;
+
+		double dh00 =  6*t*t - 6*t;
+		double dh10 =  3*t*t - 4*t + 1;
+		double dh01 = -6*t*t + 6*t;
+		double dh11 =  3*t*t - 2*t;
+
+		double sigMag      = h00*fA + h10*(bY - aY)*fAp + h01*fB + h11*(bY - aY)*fBp;
+		double dSigMag_ds  = (dh00*fA + dh10*(bY - aY)*fAp + dh01*fB + dh11*(bY - aY)*fBp) / (bY - aY);
+
+		sig_N = sign0*sigMag;
+		tan_N = dSigMag_ds;
 	}
-	// Strain hardening branch
-	else if (sign0*eps_N <= euN) {
+	else if (s < sA) {
+		sig_N = sign0*fyEng*exp(s);
+		tan_N = fyEng*exp(s);
+	}
+	else if (s <= sB) {
+		TshOnset = 1;
+		double fA  = fyEng*exp(sA);
+		double fAp = fyEng*exp(sA);
+
+		double c1 = fyEng*exp(eshN) + fuN*(euN - eshN) - fuN;
+		double fB  = c1*pow((euN - sB) / (euN - eshN), Psh) - fuN*(euN - sB) + fuN;
+		double fBp = -Psh*c1 / (euN - eshN)*pow((euN - sB) / (euN - eshN), Psh - 1) + fuN;
+
+		double t = (s - sA) / (sB - sA);
+
+		double h00 =  2*t*t*t - 3*t*t + 1;
+		double h10 =    t*t*t - 2*t*t + t;
+		double h01 = -2*t*t*t + 3*t*t;
+		double h11 =    t*t*t -   t*t;
+
+		double dh00 =  6*t*t - 6*t;
+		double dh10 =  3*t*t - 4*t + 1;
+		double dh01 = -6*t*t + 6*t;
+		double dh11 =  3*t*t - 2*t;
+
+		double sigMag      = h00*fA + h10*(sB - sA)*fAp + h01*fB + h11*(sB - sA)*fBp;
+		double dSigMag_ds  = (dh00*fA + dh10*(sB - sA)*fAp + dh01*fB + dh11*(sB - sA)*fBp) / (sB - sA);
+
+		sig_N = sign0*sigMag;
+		tan_N = dSigMag_ds;
+	}
+	else if (s <= euN) {
 		TshOnset = 1;
 		double c1 = fyEng*exp(eshN) + fuN*(euN - eshN) - fuN;
-		sig_N = sign0*c1*pow((euN - sign0*eps_N) / (euN - eshN), Psh) - sign0*fuN*(euN - sign0*eps_N) + sign0*fuN;
-		tan_N = -Psh*c1 / (euN - eshN)*pow((euN - sign0*eps_N) / (euN - eshN), Psh - 1) + fuN;
+		sig_N = sign0*c1*pow((euN - s) / (euN - eshN), Psh) - sign0*fuN*(euN - s) + sign0*fuN;
+		tan_N = -Psh*c1 / (euN - eshN)*pow((euN - s) / (euN - eshN), Psh - 1) + fuN;
 	}
-	// Past uniform strain in tension (localization point)
 	else if (eps_N > euN) {
 		TshOnset = 1;
 		Tfract = 1;
-		// if Fracture strain has been set up as -1 by the user, material keeps constant stress capacity after necking
 		if (eftN == -1) {
 			sig_N = fuEng*exp(eps_N);
 			tan_N = fuEng*exp(eps_N);
 		}
 		else {
-			// quadratic curve factor for post-necking response
 			double a = -fuN*(1 + eftN - euN) / pow(eftN - euN, 2.0);
-			// Stress
-			//sig_N = fmax(a*pow(eps_N, 2.0) + fuN*eps_N + sign0*fuN, 0);
 			sig_N = fmax(a * (eps_N - eftN) * (eps_N + eftN - 2 * euN) - fuN * (eftN - euN), 0);
-			// Tangent modulus
-			//tan_N = 2 * a*eps_N + fuN;
 			tan_N = 2 * a * (eps_N - euN) + fuN;
 			if (sig_N == 0) {
-				Tfract = -1; // Flag indicating the material has fractured in tension
+				Tfract = -1;
 				tan_N = 0;
 			}
 		}
 	}
-	// Past uniform strain in compression
 	else {
 		TshOnset = 1;
 		Tfract = 2;
 		sig_N = fuN*(eps_N + euN - 1.0);
 		tan_N = fuN;
 	}
+
+	// Protección contra NaN
+	if (std::isnan(sig_N) || std::isinf(sig_N)) {
+		sig_N = 0.0;
+	}
+	if (std::isnan(tan_N) || std::isinf(tan_N)) {
+		tan_N = E;
+	}
 }
-//xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-// El código de encima:
-//Esta función skeleton define la curva constitutiva “esqueleto” del acero en coordenadas naturales(true strain / stress) sin
-//considerar efectos cíclicos ni viscosos.En resumen:
-//
-//Dirección de deformación :
-//Determina si la deformación es positiva o negativa(sign0) para manejar tensión y compresión de manera simétrica.
-//
-//Ramas del material: 
-//Elástica
-//Plateaú de fluencia
-//Endurecimiento por deformación(strain hardening)
-//Post - necking / Fractura en tensión:
-//Para deformaciones mayores a 𝜀𝑢, se activa TshOnset y se ajusta la tensión según una curva cuadrática o constante, hasta llegar a la fractura(Tfract = -1).
-//Compresión más allá del límite uniforme: Se asigna una respuesta lineal simplificada con Tfract = 2.
-//
-//Salida:
-//	sig_N → tensión en coordenadas naturales
-//	tan_N → módulo tangente(pendiente de la curva) en coordenadas naturales
-//	TshOnset y Tfract → flags internos para seguimiento de inicio de endurecimiento o fractura
-//	En esencia : esta función traza la curva de tensión vs.deformación para un material de acero, considerando elasticidad,
-//	fluencia, endurecimiento, post - necking y fractura, pero solo para la “esqueleto” uniaxial, sin efectos de carga cíclica ni viscosidad.
-//xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 
 double SteelDRCV::omegaFun(double eam, double sam, double e0, int S, int K) {
-	// compute ultimate strain in each direction including shifts by plastic strains in Te0.
 	double eush[2] = { euN + Te0[0], -euN + Te0[1] };
-	// Compute internal variables sigP and sigT (see Restrepo et. al. 1994)
 	double sigP = fuN*(S - eush[K] + eam) - sam;
 	double sigT = fuN*(2 - eush[0] + eush[1]);
-	double epsp = abs(0.2*S + e0 - eam) / 0.2;
-	double sigN = abs(sigP / sigT);
+	double epsp = fabs(0.2*S + e0 - eam) / 0.2;
+	double sigN = fabs(sigP / sigT);
 
-	// Compute percent area term Omega
 	double omega = (0.001 + 0.00108 / (1.043 - epsp)) / 0.18*(sigN - 0.69) + 0.085;
-	// Limit omega to the range : [ 0.05-0.085 ]
 	omega = fmin(fmax(omega, 0.05), 0.085);
-
-	//Amplify omega by the factor omegaF
 	omega *= omegaF;
 	return omega;
 }
-//xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-// El código de encima:
-//Esta función omegaFun calcula el factor de reducción de área(Ω) en el modelo de acero DRC, que representa el efecto de daño 
-//acumulado por deformación plástica y acercamiento a la fractura, según Restrepo et al. (1994).
-
-//En resumen : esta función cuantifica el daño acumulado por plasticidad y proximidad a fractura, y se usa en el modelo DRC 
-// para ajustar la respuesta post - yield, post - necking o para degradación progresiva.
-//xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-
 
 double SteelDRCV::PowerP(double eam,double sam,double e0,int S, int K) {
 	double omega = omegaFun(eam, sam, e0, S, K);
-	//Compute exponent for the Bauschinger curve
 	double Power = 56.689 * pow(omega - 0.077,2) - 4.921*(omega - 0.077) + 0.1;
 	return Power;
 }
+
 double SteelDRCV::PowerP(double omega) {
-	//Compute exponent for the Bauschinger curve
 	double Power = 56.689 * pow(omega - 0.077, 2) - 4.921*(omega - 0.077) + 0.1;
 	return Power;
 }
-//xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-// El código de encima:
-//Estas dos funciones PowerP calculan el exponente de la curva de Bauschinger en el modelo SteelDRCV, que controla
-//la reversión de tensión tras cambios de signo en la deformación(efecto Bauschinger).
-// 
-// PowerP(eam, sam, e0, S, K) - Calcula Omega internamente antes de derivar el exponente.
-// PowerP(omega) - Requiere que Omega ya esté calculado. Evita recalcularlo.
-//xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 
 void SteelDRCV::bauschMinor(int flag, double *ptA, double *ptB, double omega,double eps_N,double &sig_N,double &tan_N) {
 	double Pwr;
@@ -1756,14 +1932,6 @@ void SteelDRCV::bauschMinor(int flag, double *ptA, double *ptB, double omega,dou
 		break;
 	}
 }
-//xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-// El código de encima:
-//La función bauschMinor implementa la respuesta de un ciclo de inversión de carga menor(efecto Bauschinger) en el modelo SteelDRCV.
-
-// bauschMinor no calcula directamente sig_N ni tan_N, solo delega a las funciones específicas según flag.
-//El parámetro omega controla la magnitud del efecto Bauschinger : cuanto mayor, más pronunciada la curva de inversión.
-//Los métodos 1 y 2 (Bezier y NURBS) permiten una interpolación más suave que el método 0 (función analítica simple).
-//xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 
 void SteelDRCV::bauschMajor(int flag, double *ptA, double *ptB, double eam, double sam, double e0, int S, int K,double eps_N,double &sig_N,double &tan_N) {
 	double Pwr;
@@ -1774,7 +1942,7 @@ void SteelDRCV::bauschMajor(int flag, double *ptA, double *ptB, double eam, doub
 	double b;
 	switch (flag) {
 	case 0:
-		Pwr = PowerP(eam, sam, e0, S, K); // Compute exponent of normalized Bauschinger curve
+		Pwr = PowerP(eam, sam, e0, S, K);
 		bausch1(eps_N, sig_N, tan_N, ptA, ptB, Pwr);
 		break;
 	case 1:
@@ -1789,38 +1957,35 @@ void SteelDRCV::bauschMajor(int flag, double *ptA, double *ptB, double eam, doub
 		bauschNURBS(eps_N, sig_N, tan_N, ptA, ptB, b);
 	}
 }
-//xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-// El código de encima:
-//La función bauschMajor es muy similar a bauschMinor, pero está diseñada para manejar ciclos de inversión de carga mayores
-//(major Bauschinger loops), donde los efectos plásticos son más pronunciados y el historial de deformación tiene un impacto más fuerte
-
-//bauschMajor maneja la historia plástica completa del material y ajusta la forma de la curva de inversión según los efectos de endurecimiento
-//y Bauschinger.bauschMinor es más simple y se usa para pequeños reversals, mientras que bauschMajor captura ciclos completos y grandes reversals.
-
-//xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-
 
 void SteelDRCV::bausch1(double eps_N, double &sig_N,double &tan_N, double *pointA, double *pointB, double Pwr) {
-	// Define properties of Newton Raphson algorithm run over strains
+	// Protección contra punteros nulos
+	if (pointA == 0 || pointB == 0) {
+		sig_N = 0.0;
+		tan_N = E;
+		return;
+	}
+
+	// Protección contra división por cero
+	double denom = pointB[1] - pointA[1] - pointB[2] * (pointB[0] - pointA[0]);
+	if (fabs(denom) < DBL_EPSILON) {
+		sig_N = pointA[1] + pointA[2] * (eps_N - pointA[0]);
+		tan_N = pointA[2];
+		return;
+	}
+	double C1 = (pointB[1] - pointA[1] - pointA[2] * (pointB[0] - pointA[0])) / denom;
+
 	double itNR1 = 20;
 	double tolNR1 = 10 * DBL_EPSILON;
-	// Define properties of Newton Raphson algorithm run over stresses
 	double itNR2 = 20;
 	double tolNR2 = 10 * DBL_EPSILON;
-
-	// Define normalized strain limit to iterate using strains or stresses
 	double epsNlim = 0.2;
 
-	// Internal constant C1
-	double C1 = (pointB[1] - pointA[1] - pointA[2] * (pointB[0] - pointA[0])) / 
-				(pointB[1] - pointA[1] - pointB[2] * (pointB[0] - pointA[0]));
-	// If input strain is outside the limit strains in pointA and pointB, return NAN for stress and slope
 	if ((eps_N > fmax(pointA[0], pointB[0])) || (eps_N < fmin(pointA[0], pointB[0])))
 	{
 		sig_N = NAN;
 		tan_N = NAN;
 	}
-	// If input strain matches the limit points assign stress and slope accordingly
 	else if (fabs(eps_N - pointA[0]) < DBL_EPSILON){
 		sig_N = pointA[1];
 		tan_N = pointA[2];
@@ -1830,144 +1995,119 @@ void SteelDRCV::bausch1(double eps_N, double &sig_N,double &tan_N, double *point
 		tan_N = pointB[2];
 	}
 	else {
-		// Initialize internal variable C2
 		double C2 = ((pointA[2] - pointB[2])*(eps_N - pointA[0])) / 
 			(pointB[1] - pointA[1] - pointB[2] * (pointB[0] - pointA[0]));
-		// Initialize normalized strain variables to be used by the Newton-Raphson method
 		double epsNold, epsNnew, epsNorm;
 		epsNold = epsNnew = epsNorm = (eps_N - pointA[0]) / (pointB[0] - pointA[0]);
-		// Start Newton Raphson iteration counter
 		int j = 1;
-		// Compute convergence indicator FepsN for the initial esimate epsNold
 		double FepsN = pow(1 - pow(1 - epsNorm, 2), Pwr) - C1*epsNorm - C2;
 
 		while (fabs(FepsN) > tolNR1 && j <= itNR1){
-			// New estimate of normalized strain using NR algorithm
-			epsNnew = epsNold - (pow(1 - pow(1 - epsNold, 2), Pwr) - C1*epsNold - C2) /
-				(2 * Pwr*pow(1 - pow(1 - epsNold, 2), Pwr - 1)*(1 - epsNold) - C1);
-			// If normalized strain is too small to use NR algorithm over the strains break the loop
+			double denomNR = 2 * Pwr*pow(1 - pow(1 - epsNold, 2), Pwr - 1)*(1 - epsNold) - C1;
+			if (fabs(denomNR) < DBL_EPSILON) break;
+			epsNnew = epsNold - (pow(1 - pow(1 - epsNold, 2), Pwr) - C1*epsNold - C2) / denomNR;
 			if (epsNnew < epsNlim)
 				break;
-			// IF normalized strain is greater than the upper limit (1.0), reset epsNnew 
 			if (epsNnew > 1.0)
 				epsNnew = epsNlim;
-			// Update parameters for next iterations
 			epsNold = epsNorm = epsNnew;
-			// Update convergence estimate
 			FepsN = pow(1 - pow(1 - epsNorm, 2), Pwr) - C1*epsNorm - C2;
 			j++;
 		}
 		
-		// Check if previous loop was terminated due to a small normalized strain
 		if (epsNnew < epsNlim) {
-			//Initialize normalized stress variables to be used by the Newton-Raphson method.
 			double sigNold, sigNorm, sigNnew, FsigN;
 			j = 1;
 			sigNold = 0.5*(C2 / (1 - C1) + 1);
 			sigNorm = sigNold;
 
-			// Compute auxiliary variable
 			double auxroot = sqrt(1 - pow(sigNorm, 1 / Pwr));
-			// Initial convergence measure for the estimate of sigN
 			FsigN = sigNorm - C1*(1 - auxroot) - C2;
 
-			// Loop over value of normalized stress until convergence
-			while (abs(FsigN) > tolNR2 && j <= itNR2){
-				sigNnew = sigNold - 2 * Pwr*auxroot*(sigNold - C1*(1 - auxroot) - C2) /
-					(2 * Pwr*auxroot - C1*pow(sigNold, 1 / Pwr - 1));
+			while (fabs(FsigN) > tolNR2 && j <= itNR2){
+				double denomNR2 = 2 * Pwr*auxroot - C1*pow(sigNold, 1 / Pwr - 1);
+				if (fabs(denomNR2) < DBL_EPSILON) break;
+				sigNnew = sigNold - 2 * Pwr*auxroot*(sigNold - C1*(1 - auxroot) - C2) / denomNR2;
 
-				//Update parameters for next iteration (make sure sigNnew is not larger than 1 to avoid complex numbers)
 				sigNorm = sigNold = fmin(sigNnew, 1 - 1E-5);
 				
-				// auxiliary variable 
 				auxroot = sqrt(1 - pow(sigNorm, 1 / Pwr));
 
-				// Convergence measure
 				FsigN = sigNorm - C1*(1 - auxroot) - C2;
 
-				//Increase counter
 				j++;
 			}
-			//Compute converged normalized strain based on converged stress
 			epsNorm = fmax(1 / C1 * (sigNorm - C2), 0);
 		}
-		// Compute true stress associated to eps_N
 		sig_N = epsNorm*((pointB[1] - pointA[1]) - pointA[2] * (pointB[0] - pointA[0])) + 
 				pointA[2] * (eps_N - pointA[0]) + pointA[1];
 
-		//Compute slope in the normalized system. 
 		double tanNorm = 2 * Pwr*pow(1 - pow(1 - epsNorm, 2), Pwr - 1)*(1 - epsNorm);
 		
-		// If the resulting slope is too large, the slope in natural coordinate matches the initial slope of the curve
 		if (tanNorm > DBL_MAX)
 			tan_N = pointA[2];
 		else {
-			// Compute slope in transformed coordinates
 			double tanT = tanNorm*(((pointB[1] - pointA[1]) - pointB[2] * (pointB[0] - pointA[0]))*(pointA[2] - pointB[2])) /
 				(pointA[2] * (pointB[0] - pointA[0]) - (pointB[1] - pointA[1]));
-			//Compute tangent slope in natural coordinates
 			tan_N = tanT*(pointA[2] - pointB[2]) / (pointA[2] - pointB[2] + tanT) + pointB[2];
 		}
 	}
+
+	// Protección contra NaN
+	if (std::isnan(sig_N) || std::isinf(sig_N)) {
+		sig_N = pointA[1] + pointA[2] * (eps_N - pointA[0]);
+	}
+	if (std::isnan(tan_N) || std::isinf(tan_N)) {
+		tan_N = pointA[2];
+	}
 }
-//xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-// El código de encima:
-//Esta función es el corazón del modelo Bauschinger analítico usado por bauschMinor y bauschMajor cuando flag == 0.
 
-//Propósito general:
-//
-//bausch1 calcula la tensión(sig_N) y la tangente(tan_N) para un ciclo de inversión de carga entre dos puntos de referencia pointA y pointB usando :
-//Interpolación analítica basada en una curva normalizada(Pwr controla la curvatura).
-//Newton - Raphson iterativo para resolver ecuaciones implícitas de la deformación o de la tensión.
-//En esencia : transforma la deformación eps_N en su equivalente en la curva de Bauschinger, considerando la historia plástica del material.
-//xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-
-
-// Using formulation in Kim & Koutromanos (2016)
 void SteelDRCV::bauschNURBS(double eps_N, double &sig_N, double &tan_N, double *pointA, double *pointB, double b) {
+	if (pointA == 0 || pointB == 0) {
+		sig_N = 0.0;
+		tan_N = E;
+		return;
+	}
+
 	double ea = pointA[0];
 	double fa = pointA[1];
 	double Ea = pointA[2];
 	double eb = pointB[0];
 	double fb = pointB[1];
 	double Eb = pointB[2];
-	// In case the slope of the asymptotes at both ends are the same, the bauschinger curve is a straight line
+
+	// Protección contra división por cero
+	if (fabs(eb - ea) < DBL_EPSILON) {
+		sig_N = fa;
+		tan_N = Ea;
+		return;
+	}
+
 	if (fabs(Ea - Eb) < DBL_EPSILON) {
 		sig_N = Ea * (eps_N - ea) + fa;
 		tan_N = Ea;
 		return;
 	}
-	// In case b = 0 (as for minor and simple reversals), the simple nurb between both ea and eb is sufficient for the Bauschinger effect
 	if (b == 0) {
 		nurbs(eps_N, sig_N, tan_N, pointA, pointB);
 		return;
 	}
 	else {
-		// Compute the strain of the characteristic point
-		//double echar = (Eb*(1 - eb + ea) - fa) / ((Ea - Eb)*(eb - ea))*(eb - ea) + ea;
 		double echar = (fb - fa + Ea * ea - Eb * eb) / (Ea - Eb);
-		// Compute strains at point 1 and 2 in normalized coordinates
-		//double e1pp = b * (2.0 - b)*(Eb*(1.0 - eb + ea) - fa) / ((Ea - Eb)*(eb - ea));
 		double e1pp = b * (2.0 - b)*(echar - ea) / (eb - ea);
 		double e2pp = fmin(1.0 - e1pp, 0.5);
-		// Transform both strains into natural coordinates
 		double e1 = e1pp * (eb - ea) + ea;
 		double e2 = e2pp * (eb - ea) + ea;
-		// Compute the corresponding stresses for 1 and 2
 		double f1 = fa + Ea * (e1 - ea);
 		double f2 = fb + Eb * (e2 - eb);
-		// Save points 1 and 2 into three element arrays, containing the strain, stress and tangent modulus
 		double point1[3] = { e1,f1,Ea };
 		double point2[3] = { e2,f2,Eb };
-		// Compute stress and tangent modulus at characteristic point
 		double fchar;
 		double Echar;
 		nurbs(echar, fchar, Echar, point1, point2);
 
-		// Save characteristic point as three element array, containing the strain, stress and tangent modulus
 		double pointChar[3] = { echar,fchar,Echar };
 
-		// Finally, compute the stress and tangent modulus corresponding to eps_N
 		double signLoad = (eb >= ea) ? 1.0 : -1.0;
 
 		if (signLoad*eps_N <= signLoad * echar) {
@@ -1978,16 +2118,14 @@ void SteelDRCV::bauschNURBS(double eps_N, double &sig_N, double &tan_N, double *
 		}
 	}
 }
-//xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-// El código de encima:
-//Esta función genera la curva de Bauschinger para ciclos mayores, usando NURBS(Non - Uniform Rational B - Splines).
-//La idea es suavizar la transición de la curva de tensión - deformación entre dos puntos(pointA y pointB) con un parámetro de control b.
-//Esto permite modelar correctamente efectos de endurecimiento / ablandamiento tras inversión de carga.
-//xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-
 
 void SteelDRCV::bauschBezierCubic(double eps_N, double &sig_N, double &tan_N, double *pointA, double *pointB, double *xi, double *wcubic){
-	// Extract location of end points of the curve
+	if (pointA == 0 || pointB == 0) {
+		sig_N = 0.0;
+		tan_N = E;
+		return;
+	}
+
 	double ea = pointA[0];
 	double fa = pointA[1];
 	double Ea = pointA[2];
@@ -1995,23 +2133,22 @@ void SteelDRCV::bauschBezierCubic(double eps_N, double &sig_N, double &tan_N, do
 	double fb = pointB[1];
 	double Eb = pointB[2];
 
-	// Define factor xi, indicating the location of the intermediate reference points of the curve (0<xi<1)
-	//double xi[2] = { 0.9, 0.9 };
+	if (fabs(eb - ea) < DBL_EPSILON) {
+		sig_N = fa;
+		tan_N = Ea;
+		return;
+	}
 
-	// Compute location of the intermediate points in the curve
 	double e1 = ea + xi[0] * (fb - fa - Eb*(eb - ea)) / (Ea - Eb);
 	double f1 = fa + xi[0] * (Ea*Eb*(ea - eb) + Ea*(fb - fa)) / (Ea - Eb);
 	double e2 = eb + xi[1] * (fb - fa - Ea*(eb - ea)) / (Ea - Eb);
 	double f2 = fb + xi[1] * (Ea*Eb*(ea - eb) + Eb*(fb - fa)) / (Ea - Eb);
 
-	// Consider the case where the given strain is too close to one of the end points
-	// In case the asymptotes at both ends are the same, the bauschinger curve is a straight line
 	if (fabs(Ea - Eb) < DBL_EPSILON) {
 		sig_N = Ea * (eps_N - ea) + fa;
 		tan_N = Ea;
 		return;
 	}
-	// Consider the case eps_N is almost equal to one of the limit strains
 	if (fabs(eps_N - ea) < DBL_EPSILON){
 		sig_N = fa;
 		tan_N = Ea;
@@ -2022,44 +2159,39 @@ void SteelDRCV::bauschBezierCubic(double eps_N, double &sig_N, double &tan_N, do
 		tan_N = Eb;
 		return;
 	}
-	// To compute the parametric variable "t" corresponding to the input strain eps_N, solve a cubic equation
-	// with the following terms
 	double a3 = -wcubic[0] * (ea - eps_N) + 3 * wcubic[1] * (e1 - eps_N) - 3 * wcubic[2] * (e2 - eps_N) + wcubic[3] * (eb - eps_N);
 	double a2 = 3 * wcubic[0] * (ea - eps_N) - 6 * wcubic[1] * (e1 - eps_N) + 3 * wcubic[2] * (e2 - eps_N);
 	double a1 = -3 * wcubic[0] * (ea - eps_N) + 3 * wcubic[1] * (e1 - eps_N);
 	double a0 = wcubic[0] * (ea - eps_N);
 
-
-	// Initialize parametric variable
 	double t;
-	// Consider the case the term a3 is very small, thus a quadratic equation needs to be solved instead
 	if (fabs(a3) < fabs(a2)*1E-6) {
-		double t1 = (-a1 + sqrt(pow(a1, 2.0) - 4.0 * a2*a0)) / (2.0 * a2);
-		double t2 = (-a1 - sqrt(pow(a1, 2.0) - 4.0 * a2*a0)) / (2.0 * a2);
+		double disc = pow(a1, 2.0) - 4.0 * a2 * a0;
+		if (disc < 0) {
+			sig_N = fa + Ea * (eps_N - ea);
+			tan_N = Ea;
+			return;
+		}
+		double t1 = (-a1 + sqrt(disc)) / (2.0 * a2);
+		double t2 = (-a1 - sqrt(disc)) / (2.0 * a2);
 		if (0 <= t1 && t1 <= 1.0) 	t = t1;
 		else if (0 <= t2 && t2 <= 1.0) 	t = t2;
 		else t = NAN;
 	}
 	else {
-		// Compute auxiliary variables to solve cubic equation, using Cardano's formulation
 		double p = -a2 / (3 * a3);
 		double q = a1 / (3 * a3) - pow(p, 2.0);
 		double r = pow(p, 3.0) + (a1*a2 - 3 * a0*a3) / (6 * pow(a3, 2.0));
-		// Compute discriminant under the square root in Cardano's formulation
 		double disc = pow(q, 3.0) + pow(r, 2.0);
 
-		
 		double sign_r;
-		// Extract sign of r, since cubic root of negative number can result in complex output
 		if (fabs(r) < DBL_EPSILON) 	sign_r = 0.0;
 		else if (r > 0) sign_r = 1.0;
 		else sign_r = -1.0;
 
-		// Compute value of parameter t based on the sign of the discriminant for the cubic equation	
 		if (fabs(disc) < DBL_EPSILON) {
 			double t1 = p + 2 * sign_r*pow(sign_r*r, 1.0 / 3.0);
 			double t2 = p - sign_r * pow(sign_r*r, 1.0 / 3.0);
-			// Select value of t in the [0,1] interval
 			if (0.0 <= t1 && t1 <= 1.0) t = t1;
 			else if (0.0 <= t2 && t2 <= 1.0) t = t2;
 			else t = NAN;
@@ -2071,34 +2203,27 @@ void SteelDRCV::bauschBezierCubic(double eps_N, double &sig_N, double &tan_N, do
 		}
 		else {
 			double theta = acos(r / sqrt(-pow(q, 3.0)));
-			// Compute the three real solutions of the cubic equation
 			double t1 = 2 * sqrt(-q)*cos(theta / 3.0) + p;
 			double t2 = 2 * sqrt(-q)*cos((theta + 2 * atan(1) * 4) / 3.0) + p;
 			double t3 = 2 * sqrt(-q)*cos((theta + 4 * atan(1) * 4) / 3.0) + p;
-			// Select value of t in the [0,1] interval
 			if (0.0 <= t1 && t1 <= 1.0) t = t1;
 			else if (0.0 <= t2 && t2 <= 1.0) t = t2;
 			else if (0.0 <= t3 && t3 <= 1.0) t = t3;
 			else t = NAN;
 		}
 	}
-	//xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-	// El código de encima:
-	// Implementación Bauschinger usando Bezier cúbico.
-	
-	// bausch1 es más directo pero depende de iteraciones NR.
-	// bauschBezierCubic es polinómico → suave y controlable, ideal para minor o intermediate cycles.
-	// bauschNURBS es la opción más general y flexible, para ciclos grandes o complejos.
-	//xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 
-	
-	// Define auxiliary vectors to compute the value of the stress and tangent modulus
+	if (std::isnan(t)) {
+		sig_N = fa + Ea * (eps_N - ea);
+		tan_N = Ea;
+		return;
+	}
+
 	double b0[4] = { pow(1 - t,3.0),3 * t*pow(1 - t,2.0),3 * pow(t,2.0)*(1 - t),pow(t,3.0) };
 	double b1[4] = { -3 * pow(1 - t,2.0),-6 * t*(1 - t) + 3 * pow(1 - t,2.0),-3 * pow(t,2.0) + 6 * t*(1 - t),3 * pow(t,2.0) };
 	double ep[4] = { ea,e1,e2,eb };
 	double fp[4] = { fa,f1,f2,fb };
 
-	// Compute the stress 
 	double sig_N_num = 0;
 	double sig_N_den = 0;
 
@@ -2106,10 +2231,13 @@ void SteelDRCV::bauschBezierCubic(double eps_N, double &sig_N, double &tan_N, do
 		sig_N_num += b0[n] * fp[n] * wcubic[n];
 		sig_N_den += b0[n] * wcubic[n];
 	}
+	if (fabs(sig_N_den) < DBL_EPSILON) {
+		sig_N = fa + Ea * (eps_N - ea);
+		tan_N = Ea;
+		return;
+	}
 	sig_N = sig_N_num / sig_N_den;
 
-	// Compute tangent modulus
-	// - Numerator
 	double tan_N_num1 = 0;
 	double tan_N_num2 = 0;
 
@@ -2119,7 +2247,6 @@ void SteelDRCV::bauschBezierCubic(double eps_N, double &sig_N, double &tan_N, do
 	}
 	double tan_N_num = tan_N_num1 * sig_N_den - sig_N_num * tan_N_num2;
 
-	// - Denominator
 	double tan_N_den1 = 0;
 	double tan_N_den2 = 0;
 
@@ -2129,82 +2256,85 @@ void SteelDRCV::bauschBezierCubic(double eps_N, double &sig_N, double &tan_N, do
 	}
 	double tan_N_den = tan_N_den1 * sig_N_den - tan_N_den2 * tan_N_num2;
 
-	tan_N = tan_N_num / tan_N_den;
+	if (fabs(tan_N_den) < DBL_EPSILON) {
+		tan_N = Ea;
+	} else {
+		tan_N = tan_N_num / tan_N_den;
+	}
+
+	// Protección contra NaN
+	if (std::isnan(sig_N) || std::isinf(sig_N)) {
+		sig_N = fa + Ea * (eps_N - ea);
+	}
+	if (std::isnan(tan_N) || std::isinf(tan_N)) {
+		tan_N = Ea;
+	}
 }
-//xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-// El código de encima:
-//Este fragmento completa la función bauschBezierCubic evaluando la curva Bézier cúbica ponderada(wcubic) en la posición t correspondiente a eps_N.
-
-//Se resuelve t para la posición de eps_N.
-//Se evalúa sig_N usando la curva Bézier ponderada.
-//Se calcula tan_N con la derivada racional ponderada de la curva.
-//Esto permite que la curva Bauschinger sea exacta, suave y flexible, ajustable con xi y wcubic.
-
-//xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-
 
 void SteelDRCV::nurbs(double eps_N, double &sig_N, double &tan_N, double *pointA, double *pointB) {
-	// Function to compute NURBS interpolation
+	if (pointA == 0 || pointB == 0) {
+		sig_N = 0.0;
+		tan_N = E;
+		return;
+	}
+
 	double ea = pointA[0];
 	double fa = pointA[1];
 	double Ea = pointA[2];
 	double eb = pointB[0];
 	double fb = pointB[1];
 	double Eb = pointB[2];
-	// Compute strain in normalized coordinates
+
+	if (fabs(eb - ea) < DBL_EPSILON) {
+		sig_N = fa;
+		tan_N = Ea;
+		return;
+	}
+
 	double epp = (eps_N - ea) / (eb - ea);
-	// compute normalized strain of interior point
-	//double eipp = (Eb*(1 - eb + ea) - fa) / ((Ea - Eb)*(eb - ea));
 	double eipp = (fb - fa - Eb * (eb - ea)) / ((Ea - Eb)*(eb - ea));
-	// compute parameter u corresponding to epp
-	double u = (-eipp + sqrt(pow(eipp, 2.0) + (1 - 2 * eipp)*epp)) / (1 - 2 * eipp);
-	// Compute normalized stress of interior point
+
+	// Protección contra raíz cuadrada de número negativo
+	double radicando = pow(eipp, 2.0) + (1 - 2 * eipp) * epp;
+	if (radicando < 0) {
+		sig_N = fa + Ea * (eps_N - ea);
+		tan_N = Ea;
+		return;
+	}
+
+	double denomU = 1 - 2 * eipp;
+	if (fabs(denomU) < DBL_EPSILON) {
+		sig_N = fa + Ea * (eps_N - ea);
+		tan_N = Ea;
+		return;
+	}
+
+	double u = (-eipp + sqrt(radicando)) / denomU;
 	double fipp = eipp * Ea*(eb - ea) / (fb - fa);
-	// compute stress in normalized coordinates
 	double fpp = 2 * u*(1 - u)*fipp + pow(u, 2.0);
-	// Stress in natural coordinates
 	sig_N = fpp*(fb- fa) + fa;
-	// Tangent modulus in normalized coordinates
-	double dfpp = ((1 - 2 * u)*fipp + u) / sqrt(pow(eipp,2.0)  + (1 - 2 * eipp)*epp);
-	// Transform tangent modulus into natural coordinates
+	double dfpp = ((1 - 2 * u)*fipp + u) / sqrt(radicando);
 	tan_N = (fb - fa) / (eb - ea)*dfpp;
-	return;
+
+	// Protección contra NaN
+	if (std::isnan(sig_N) || std::isinf(sig_N)) {
+		sig_N = fa + Ea * (eps_N - ea);
+	}
+	if (std::isnan(tan_N) || std::isinf(tan_N)) {
+		tan_N = Ea;
+	}
 }
-//xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-// El código de encima:
-//Esta función nurbs implementa una interpolación NURBS simplificada para obtener el esfuerzo(sig_N) y la pendiente(tan_N)
-//entre dos puntos de control(pointA, pointB) en el sistema de coordenadas naturales.
-
-// nurbs() es una interpolación NURBS racional simplificada de 2 puntos, adecuada para curvas Bauschinger entre dos extremos.
-// Garantiza suavidad y continuidad del esfuerzo y del módulo tangente.
-// Es usada principalmente cuando el parámetro b = 0 en bauschNURBS, es decir, para reversiones menores o simples.
-//xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-
 
 double SteelDRCV::bezierWeightCubic(double omega){
 	double wcubic;
-	/*if (omega <= 0.06) {
-		wcubic = fmin(145.3*exp(-70.63*omega), 5e-7*pow(omega, -5.35));
-	}
-	else {
-		wcubic = 1e-14 / pow(omega, 10.91)*(4 + 2.5e7*pow(omega, 5.56));
-	}*/
 	wcubic = 643.4*exp(-100 * omega);
 	return wcubic;
 }
-//xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-// El código de encima:
-//función bezierWeightCubic es bastante directa y define el peso wcubic que se usa en la interpolación cúbica de B - spline 
-//o Bezier en bauschBezierCubic.
-//xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-
 
 double SteelDRCV::factorb(double omega) {
-	// Function that computes the factor b required to define the shape of the NURBS curve representing the bauschinger effect (from Kim & Koutromanos (2016))
-	double eyEng = fyEng / E; // Yield strain in engineering coordinates
-	double fshN = fyEng*exp(eshN);// stress at onset of strain hardening in true coordinates
+	double eyEng = fyEng / E;
+	double fshN = fyEng*exp(eshN);
 
-	// Compute characteristic values of NURBS used to define factor b
 	double omega0 = 0.04;
 	double omega1 = 0.069*(fuEng - fyEng) / fuEng + 0.0555;
 	double omega3 = 0.0753*(fuEng - fyEng) / fuEng + 0.0691;
@@ -2215,7 +2345,6 @@ double SteelDRCV::factorb(double omega) {
 	double b2 = 10.1*(omegaj - omega0);
 	double b3 = md*(omega2 - omega3);
 
-	// The  value of the return factor b depends on the interval where omega is
 	if (omega <= omega0 || omega >= omega3) 
 		return 0.0;
 	if (omega > omega0 && omega <= omega1)
@@ -2227,55 +2356,31 @@ double SteelDRCV::factorb(double omega) {
 	}
 	return (md*(omega - omega3));
 }
-//xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-// El código de encima:
-//Esta función factorb calcula el factor b que se utiliza en la construcción de la curva NURBS para representar el efecto
-//Bauschinger, siguiendo la metodología de Kim& Koutromanos(2016).
-//xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-
 
 void SteelDRCV::State_Determination(int S, int K, int M, int Klmr, double Eun)
 {
-	// Initialize three element vectors (strain, stress and tangent modulus) to be used as the boundary conditions of the 
-	// Bauschinger curves
 	double ptA[3];
 	double ptB[3];
-	// Case 0: Material has fractured in tension
 	if (Tfract == -1) {
 		Tsig = 0;
 		Ttan = 0;
 		return;
 	}
-	// Case 1 : Material is in virgin state
 	if (0 == Te0[0] && 0 == Te0[1]) {
 		skeleton(Teps, Tsig, Ttan);
 		return;
 	}
-	// Case 2 : Material is in the linear unloading branch
 	if (Tlmr * Ter < Tlmr * Teps && Tlmr * Teps < Tlmr * Tea[Klmr])
 	{
 		Tsig = Eun * (Teps - Ter) + Tsr;
 		Ttan = Eun;
 		return;
 	}
-	// Case 3 : Stress strain curve rejoins shifter skeleton curve 
-	if ((!isnan(Terejoin[K]) && (S * Teps > S * Terejoin[K])) || (!isnan(TerejoinL[K]) && (S * Teps > S * TerejoinL[K]))) {
+	if ((!std::isnan(Terejoin[K]) && (S * Teps > S * Terejoin[K])) || (!std::isnan(TerejoinL[K]) && (S * Teps > S * TerejoinL[K]))) {
 		skeleton(Teps - Te0[K], Tsig, Ttan);
 		return;
 	}	
-	// ============================================================================================================
-	// Log 2018/09/07:Case 3.2 :
-	// ============================================================================================================
-	// Case S*Tsa[K] > S*Tsrm[K] is considered,
-	// it occurs when reversal following first major reversal does
-	// not go far enough in the plastic region, thus the following 
-	// linear unloading ends at a higher stress than the major 
-	// bauschinger curve defining the boundary conditions of curves 
-	// in the direction of the first major reversal, instead of the 
-	// backbone curve, see State_Reversal code, case 5.
-
 	if ((((S * (Tsa[K] + TErm[K]*(Term[K]-Tea[K]))) > S * Tsrm[K]) ||  ((S * (Tsa[K] + Eun * (Term[K] - Tea[K]))) < S * Tsrm[K])) && (TshOnset == 1)) {
-		// Use Bauschinger curve between Tea[K] and the shifted ultimate strain
 		ptA[0] = Tea[K];
 		ptA[1] = Tsa[K];
 		ptA[2] = Eun;
@@ -2288,19 +2393,8 @@ void SteelDRCV::State_Determination(int S, int K, int M, int Klmr, double Eun)
 
 		return;
 	}
-	// ============================================================================================================
-	// End of 2018/09/07 log
-	// ============================================================================================================
-
-	// Case 4 : Strain is within the Bauschinger curve and
-	// previous reversal was a major reversal or the strain Teps 
-	// has surpassed the major/minor reversal strain in the 
-	// current straining direction.
-	
-	if ((S*Teps > S*Term[K] || Tfrm[K] == 1) && isnan(Terejoin[K]))
+	if ((S*Teps > S*Term[K] || Tfrm[K] == 1) && std::isnan(Terejoin[K]))
 	{
-		// Define vectors containing the initial and final points/slopes of the
-		// Bauschinger curve
 		ptA[0] = Team[K];
 		ptA[1] = Tsam[K];
 		ptA[2] = Eun;
@@ -2310,10 +2404,7 @@ void SteelDRCV::State_Determination(int S, int K, int M, int Klmr, double Eun)
 		bauschMajor(bauschFlag, ptA, ptB, Team[K], Tsam[K], Te0[K], S, K, Teps, Tsig, Ttan);
 		return;
 	}
-	// Case 5 : Bauschinger curve from Tea[K] to Terejoin[K].
-	// Last reversal occured in yield plateau and the current 
-	// state has not rejoined the shifted backbone curve
-	if (!isnan(Terejoin[K])) {
+	if (!std::isnan(Terejoin[K])) {
 		ptA[0] = Tea[K];
 		ptA[1] = Tsa[K];
 		ptA[2] = Eun;
@@ -2323,10 +2414,6 @@ void SteelDRCV::State_Determination(int S, int K, int M, int Klmr, double Eun)
 		bauschMinor(bauschFlag, ptA, ptB,0.04,Teps,Tsig,Ttan);
 		return;
 	}
-	// Case 6 : Bauschinger curve from Tea[K] to Term[K]. Last reversal
-	// is a minor or simple reversal and the current strain has not reached
-	// the last major (or minor) reversal strain in the current straining 
-	// direction (Term[K])
 	ptA[0] = Tea[K];
 	ptA[1] = Tsa[K];
 	ptA[2] = Eun;
@@ -2336,25 +2423,13 @@ void SteelDRCV::State_Determination(int S, int K, int M, int Klmr, double Eun)
 	bauschMinor(bauschFlag, ptA, ptB,0.04,Teps,Tsig,Ttan);
 	return;
 }
-//xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-// El código de encima:
-//El método SteelDRCV::State_Determination es esencialmente el nervio central del modelo de acero DRC para determinar 
-//el estado actual de esfuerzo, deformación y módulo tangente según la historia de carga y la secuencia de inversiones plásticas
-//xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-
 
 void SteelDRCV::State_Reversal(int S,int K, int M, int &Klmr, double &Eun) {
-	// Case 1: Reversal occured in linear-elastic zone of the skeleton curve
-	// No parameter requires updating
 	if ((Te0[0] == 0 && Te0[1] == 0) && (Ceps <= eyN && Ceps >= -eyN)) 
 		return;
-	// Case 2: Reversal occurred in the unloading branch. No parameter requires updating
 	if ((Tlmr*Ter < Tlmr*Ceps) && (Tlmr*Ceps < Tlmr*Tea[Klmr]))
 		return;
 
-	// REVERSAL FROM BAUSCHINGER OR SHIFTED SKELETON CURVE
-	// ------------------------------------------------------------------------------------------------
-	// All following cases require to update the following state parameters
 	Ter = Ceps;
 	Tsr = Csig;
 	TEr = Ctan;
@@ -2362,75 +2437,50 @@ void SteelDRCV::State_Reversal(int S,int K, int M, int &Klmr, double &Eun) {
 	Klmr = K;
 	Tsa[K] = Tsr + S * Dfu * fyEng;
 	
-	// If Te0max requires updating, so does Eun
 	if (S*(Tsr / Eun - Ter)>Te0max) {
 		Te0max = S*(Tsr / Eun - Ter);
-		Eun = E*(0.82 + 1 / (5.55 + 1000 * Te0max));
+		Eun = E*(EuAsy + (1 - EuAsy) * 5.55 / (5.55 + 1000 * fabs(Te0max)));
 	}
-	// With Eun updated, compute the new Tea[K]
 	Tea[K] = Ter + S*Dfu * fyEng / Eun;
 	
-	// Case 3: No strain hardening has occurred yet (but a reversal from yield plateau has 
-	// ocurred already). Reversal occurred in Bauschinger curve
-	if (TshOnset == 0 && !isnan(Terejoin[M]) && S*Ter > S*Terejoin[M])
+	if (TshOnset == 0 && !std::isnan(Terejoin[M]) && S*Ter > S*Terejoin[M])
 		return;
 	
-	// Case 4: No strain hardening yet. Reversal from the yield Plateau, it will
-	// rejoin the backbone curve in the opposite direction
-	if (!isnan(Terejoin[M]) && S * Ter <= S * Terejoin[M] && TshOnset == 0) {
+	if (!std::isnan(Terejoin[M]) && S * Ter <= S * Terejoin[M] && TshOnset == 0) {
 		Terejoin[M] = Ter;
 		Tsrejoin[M] = Tsr;
 		TErejoin[M] = TEr;
-		// Update strain shift
 		Te0[K] = Ter - Tsr / Eun;
-		// Update rejoin strain in the opposite direction
 		Terejoin[K] = Te0[K] + Te0[M] - Ter;
 
-		// Update uniform strain point in the opposite direction
 		TerejoinL[K] = S * euN + Te0[K];
 		skeleton(TerejoinL[K] - Te0[K], TsrejoinL[K], TErejoinL[K]);
-		// Reset onset of hardening flag
 		TshOnset = 0;
 
-		// Stress and slope at Terejoin[K] are calculated from the backbone curve
 		skeleton(Terejoin[K] - Te0[K], Tsrejoin[K], TErejoin[K]);
 		return;
 	}
 
-	// Case 5 : First major reversal from backbone curve.
-	// (from strain hardening or post-localization branch in backbone curve)
-	if (!isnan(Terejoin[M]) && TshOnset == 1) {
-	//if (!isnan(Terejoin[M]) && !isnan(Terejoin[K]) && TshOnset == 1) { 
-		// Save copy of Tfract flag for cases when skeleton curve is called
+	if (!std::isnan(Terejoin[M]) && TshOnset == 1) {
 		int Tfract0;
-		// Save reversal strain in case there is a reversal in the linear unloading branch and need to return through same path 
 		Terejoin[M] = Ter;
-		// Curve will not rejoin backbone curve in the opposite direction
 		Terejoin[K] = NAN;
 
 		Te0[K] = Ter - Tsr / Eun;
 
-		// If localization point was exceeded pre-reversal, update localization point  
 		if (-S * (Ter-Te0[M]) > euN) {
 			TerejoinL[M] = Ter;
 			TsrejoinL[M] = Tsr;
 			TErejoinL[M] = fmax(TEr,0.0);
 		}
 
-		// Update the new target strain in direction after reversal
 		double e_amp = -S * (TerejoinL[M]-Te0[M]);
 		TerejoinL[K] = Te0[K] + S * e_amp;
 		Tfract0 = Tfract;
 		skeleton(TerejoinL[K] - Te0[K], TsrejoinL[K], TErejoinL[K]);
 		Tfract = Tfract0;
-		// slope of TErejoinL is limited to 0 to avoid bauschinger curves with intermediate peaks before reaching the ends of the curve
 		if (TErejoinL[K] < 0)
 			TErejoinL[K] = 0;
-
-		// This being the first major reversal, I need to define a unloading branch followed by the bauschinger curve coinciding in stress with the most recent reversal point
-		// Coordinates of end point of bauschinger curve are known (strain,stress and slope), but only the slope and line defining strain/stress of the initial point are known
-		// The point is found iteratively using bisection algorithm (note this iterative process is only performed a limited number of times for the material model, most often only once, 
-		// thus it should not negatively impact the processing speed of the model.)
 
 		double eam_min = Te0[M];
 		double eam_max = Te0[M] - S * fuN / Eun;
@@ -2438,21 +2488,14 @@ void SteelDRCV::State_Reversal(int S,int K, int M, int &Klmr, double &Eun) {
 		double sam0 = Eun * (eam0 - Te0[M]);
 		double aux[3] = { Ter,Tsr,Eun };
 		
-		// Set initial point of bauschinger curve as estimate of end of unloading curve: (eam0,sam0,Eun)
 		double ptA[3] = { eam0, sam0, Eun };
-		// Final point if bauschinger curve matches the end of the shifted skeleton curve
 		double ptB[3] = { TerejoinL[M], TsrejoinL[M], TErejoinL[M] };
 
-		// Compute stress and slope of bauschinger curve at the reversal point
 		bauschMajor(bauschFlag, ptA, ptB, eam0, sam0, Te0[M], -S, M, Ter, aux[1], aux[2]);
 
-		// Compute stress difference between aux[1] and reversal point
 		double diff = -S * (Tsr - aux[1]);
 		double delta = fabs((Tsr - aux[1])/Tsr);
-		// Define tolerance for algorithm
 		double tol0 = 1E-8;
-
-		// Run bisection method to find optimal ptA to match stress Tsr at Ter
 
 		if (fabs(Tsr) > DBL_EPSILON) {
 			while (delta > tol0 && fabs(eam_max-eam_min) > tol0) {
@@ -2465,86 +2508,44 @@ void SteelDRCV::State_Reversal(int S,int K, int M, int &Klmr, double &Eun) {
 					eam0 = 0.5 * (eam_min + eam0);
 				}
 					
-				// Compute the stress corresponding to eam0
 				sam0 = Eun * (eam0 - Te0[M]);
-				// Redefine initial point of the bauschinger curve
 				ptA[0] = eam0;
 				ptA[1] = sam0;
-				// Compute stress and slope of bauschinger curve at the reversal point
 				bauschMajor(bauschFlag, ptA, ptB, eam0, sam0, Te0[M], -S, M, Ter, aux[1], aux[2]);
 				diff = -S * (Tsr - aux[1]);
 				delta = fabs((Tsr - aux[1]) / Tsr);
 			}
 		}
 
-		// Define Tam and Tsam based on results of iterative process
 		Team[M] = eam0;
 		Tsam[M] = sam0;
 
-		// Redefine vector with coordinates and slope of initial point in bauschinger curve
 		ptA[0] = Team[M];
 		ptA[1] = Tsam[M];
- 		//Team[M] = Te0[M] - S * eyN;
-		//Tsam[M] = -S * fyN;
 
-		// Major reversal parameters are updated
-		// - Update strain Term[M]
 		Term[M] = Ter;
-		// - Update stress and slope Tsrm[M] & TErm[M] respectively
-		// Compute stress and slope from the bauschinger curve
 		bauschMajor(bauschFlag, ptA, ptB, Team[M], Tsam[M], Te0[M], -S, M, Ter, Tsrm[M], TErm[M]);
 
-
-		// Define coordinates of end of unloading branch after the reversal
 		Team[K] = Tea[K];
 		Tsam[K] = Tsa[K];
-		// Activate minor reversal flag in the opposite direction
 		Tfrm[K] = 1;
-		// Set flag indicating current reversal is a major reversal
 		Tfrm[M] = -1;
 		return;
 	}
 
-	// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-	// El código de encima:
-
-	// El método SteelDRCV::State_Reversal es el corazón del seguimiento de inversiones de carga del modelo DRC, y su propósito principal
-	// es actualizar todos los parámetros internos del material cuando ocurre un cambio de sentido en la deformación(reversal).
-	// Este es un paso previo indispensable antes de llamar a State_Determination, ya que determina cómo se construyen las curvas
-	// de Bauschinger, las ramas de descarga y las rejoin curves.
-	// 
-	// Resumen conceptual de State_Reversal
-
-	// Determina si la inversión ocurrió en elasticidad o en descarga lineal → no cambia nada.
-	// Si la inversión ocurre en una curva de Bauschinger o yield plateau → actualiza todos los parámetros(Ter, Tsr, TEr, Te0, Tea, Terejoin, TerejoinL, etc.).
-	// Para la primera major reversal, se hace un algoritmo iterativo(bisección) para encontrar el punto inicial de la Bauschinger curve que coincida con la tensión en la inversión.
-	// Se establecen flags para mayor y menor reversals(Tfrm) y se actualizan los puntos de strain / stress / tangent. 
-	// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-
-
-	// Case 6 : Major reversal. Occurs if strain exceeds maximum 
-	// historic strain in the current direction, or if stress 
-	// difference between last major reversal and current reversal
-	// is greater than 2*fyEng or if strain exceeds strain at the 
-	// last major reversal in the current straining direction.
 	if (S * (Ter - Tsr / Eun) < S * Te0[K] || S * (Tsrm[K] - Tsr) > 2 * Dfu* fyEng || (S * Ter < S * Term[M] && Tfrm[M] == -1)) {
-		// Save copy of Tfract for instances where the skeleton function is called
 		int Tfract0;
 		
-		// No more rejoing the skeleton curve at the yield plateau
 		Terejoin[K] = NAN;
-		Terejoin[M] = NAN; // 2021-10-23 : CHECK IF THIS LINE WORKS
+		Terejoin[M] = NAN;
 
-		// Update localization point in direction pre-reversal if reversal strain exceeds previous shifted uniform strain
 		if (-S*Ter > -S*TerejoinL[M]) {
 			TerejoinL[M] = Ter;
 			TsrejoinL[M] = Tsr;
 			TErejoinL[M] = fmax(TEr,0.0);
 		}
-		// Update strain shift if maximum strain in the current direction has been exceeded (1st condition of Case 6)
 		if (S * (Ter - Tsr / Eun) < S * Te0[K])
 			Te0[K] = Ter - Tsr / Eun;
-		// Update major reversal parameters
 		Term[M] = Ter;
 		Tsrm[M] = Tsr;
 		TErm[M] = TEr;
@@ -2559,27 +2560,17 @@ void SteelDRCV::State_Reversal(int S,int K, int M, int &Klmr, double &Eun) {
 			if (TErejoinL[K] < 0.0)
 				TErejoinL[K] = 0;
 		}
-		// Activate minor reversal flag in the opposite direction
 		Tfrm[K] = 1;
-		// Set flag indicating current reversal is a major reversal
 		Tfrm[M] = -1;
 		return;
 	}
-	// Case 7: Minor Reversal
 	if (Tfrm[M] == 1 || S*Ter < S*Term[M]){
-		// No more rejoining backbone curve at the yield plateau
 		Terejoin[K] = NAN;
-		Terejoin[M] = NAN; // 2021-10-23 : CHECK IF THIS LINE WORKS
-		// Update reversal point opposite to last major reversal
+		Terejoin[M] = NAN;
 		Term[M] = Ter;
 		Tsrm[M] = Tsr;
 		TErm[M] = TEr;
-		// Deactivate minor reversal flag in the current direction
 		Tfrm[M] = 0;
 		return;
 	}
 }
-
-//xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-// El código de encima:
-//State_Reversal y define cómo el modelo DRC gestiona major y minor reversals después de los casos más complejos ya descritos.

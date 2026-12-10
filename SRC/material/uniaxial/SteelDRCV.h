@@ -1,23 +1,30 @@
-/* ****************************************************************** **
-**    OpenSees - Open System for Earthquake Engineering Simulation    **
-**          Pacific Earthquake Engineering Research Center            **
-**                                                                    **
-**                                                                    **
-** (C) Copyright 1999, The Regents of the University of California    **
-** All Rights Reserved.                                               **
-**                                                                    **
-** Commercial use of this program without express permission of the   **
-** University of California, Berkeley, is strictly prohibited.  See   **
-** file 'COPYRIGHT'  in main directory for information on usage and   **
-** redistribution,  and for a DISCLAIMER OF ALL WARRANTIES.           **
-**                                                                    **
-** Developed by:                                                      **
-**   Frank McKenna (fmckenna@ce.berkeley.edu)                         **
-**   Gregory L. Fenves (fenves@ce.berkeley.edu)                       **
-**   Filip C. Filippou (filippou@ce.berkeley.edu)                     **
-**                                                                    **
-** ****************************************************************** */
-                                                                        
+/********************************************************************************
+(C) Copyright 1999-2026, The Regents of the University of California
+(C) Copyright 2026, Juan Fernando Velásquez Bedoya
+All Rights Reserved.
+
+Redistribution and use in source and binary forms, with or without modification,
+are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this list
+of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice, this
+list of conditions and the following disclaimer in the documentation and/or other
+materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.
+IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT,
+INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
+BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE
+OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED
+OF THE POSSIBILITY OF SUCH DAMAGE.
+******************************************************************************* */
+
 /* Modification by: Juan Fernando Velásquez Bedoya (jfvelasq@unal.edu.co)
 ** Universidad Nacional de Colombia - Facultad de Minas
 ** Date       : May 2026
@@ -28,14 +35,20 @@
 *   2. Quadrant-dependent pinching formulation for stiffness degradation
 *      due to bond-slip at steel-concrete interface
 *
-* The rate-dependent term captures dynamic strain aging and Portevin-Le
-*   Châtelier (PLC) band activity observed in Grade 60 reinforcing steel
-*   under fully reversed cyclic loading. The overstress scales with
-*   strain-rate excursions, with calibrated parameters kf = 125 and np_visc = 0.75.
+* The rate-dependent term is a phenomenological viscous overstress that
+*   captures the experimentally observed increase in steel stress under
+*   elevated strain rates. The overstress is proportional to |strain rate|^np_visc,
+*   scaled by the coefficient kf.
 *
 * The pinching formulation is governed by two dimensionless parameters:
 *   lambda  (curvature factor, default = 1.5, range: 0.5-2.5)
-*   np      (sharpness exponent, default = 1.0, range: 0.5-3.5)
+*   np      (sharpness exponent, default = 2.0, range: 0.5-3.5)
+*
+* The unloading modulus follows Restrepo-Posada (1993), Eq. 2.50, generalized
+*   with the asymptotic ratio EuAsy (default = 0.80, range: 0.60-1.0):
+*     Eu = E*(EuAsy + (1-EuAsy)*5.55/(5.55 + 1000*|e0max|))
+*   EuAsy is the limit of Eu/E as the maximum plastic strain grows; EuAsy = 0.82
+*   with the original 1/(5.55+1000|e0max|) term recovers Eq. 2.50 closely.
 */
 
 #ifndef SteelDRCV_H_
@@ -43,6 +56,8 @@
 
 #include <UniaxialMaterial.h>
 #include <string>
+class Channel;
+class FEM_ObjectBroker;
 
 class SteelDRCV : public UniaxialMaterial
 {
@@ -51,12 +66,11 @@ class SteelDRCV : public UniaxialMaterial
 	//double Psh, double eft,double omegaFac = 1.0, int bauschType= 0, int stiffoption = 0);    
 	SteelDRCV(int tag, double Es, double fy, double eu, double fu, double esh,
 		double Psh, double eft, double omegaFac, int bauschType, int stiffoption,
-		double kf, double np_visc, double Dfu,
-		double lambda0 = 1.5, double np0 = 1.0);
+		double kf, double np_visc, double Dfu, double lambda, double np, double EuAsy);
 	SteelDRCV(int tag, double Es, double fy, double eu, double fu, double esh,
 		double esh1, double fsh1, double eft, double omegaFac, int bauschType,
-		int stiffoption, double kf, double np_visc, double Dfu,
-		double lambda0 = 1.5, double np0 = 1.0);
+		int stiffoption, double kf, double np_visc, double Dfu, double lambda, double np,
+		double EuAsy);
     SteelDRCV(int tag);
 	SteelDRCV();
     ~SteelDRCV();
@@ -66,20 +80,20 @@ class SteelDRCV : public UniaxialMaterial
 	double getStrainRate(void);
     double getStress(void);
     double getTangent(void);
+    double getDampTangent(void);
 
 	const char *getClassType(void) const {return "SteelDRCV";};
     double getInitialTangent(void);
 
     int commitState(void);
     int revertToLastCommit(void);    
-    int revertToStart(void);    
+    int revertToStart(void);
 
     UniaxialMaterial *getCopy(void);
-    
-    int sendSelf(int commitTag, Channel &theChannel);  
-    int recvSelf(int commitTag, Channel &theChannel, 
-		 FEM_ObjectBroker &theBroker);    
-    
+
+    int sendSelf(int commitTag, Channel &theChannel);
+    int recvSelf(int commitTag, Channel &theChannel, FEM_ObjectBroker &theBroker);
+
     void Print(OPS_Stream &s, int flag =0);
     
   protected:
@@ -108,7 +122,17 @@ class SteelDRCV : public UniaxialMaterial
 					// 2 for original Young's modulus
 	double kf;      // Viscous damper constant applied to strain rate
 	double np_visc; // Viscous damper exponent applied to strain rate
+	double tangVisc; // Aporte VISCOSO al tangente, d(sigma_v)/d(eps) = dSigV_dRate/ops_Dt.
+	                 // Se recalcula en cada setTrialStrain y vale 0 en estatico
+	                 // (ops_Dt = 0). Lo usa getTangent() para subir su tope de E a
+	                 // E + |tangVisc|: con np_visc bajo el amortiguador genera hasta
+	                 // ~18x mas tension por unidad de deformacion que E, y toparlo en
+	                 // E dejaba al elemento force-based con un jacobiano inconsistente
+	                 // que divergia en el primer paso. Al ser 0 en estatico, el
+	                 // comportamiento del pushover queda IDENTICO al de antes.
 	double Dfu;		// Length of unloading branch in terms of fy
+	double EuAsy;	// Asymptotic value of Eu/E for large plastic strain (Eq. 2.50 generalized)
+					// Range: 0.60-1.0, default 0.80
 /* ========================================================================================================*/
 	// State parameters in Committed state
 	double Ceps; // Strain at commited state
@@ -250,40 +274,62 @@ class SteelDRCV : public UniaxialMaterial
 	double commitStrainRate; // last commited strain rate
     double commitStress;     // last commited stress
     double commitTangent;    // last committed  tangent
+	double trialStressMech;  // trial stress MECANICO (sin pinching ni sobreesfuerzo viscoso)
+	double commitStressMech; // last committed mechanical stress
+	double trialStressRI;    // trial rate-independent stress (mechanical with pinching, no viscous term)
+	double commitStressRI;   // last committed rate-independent stress
+	double trialTangentRI;   // trial rate-independent tangent
+	double commitTangentRI;  // last committed rate-independent tangent
 
     /* =======================================================================================================*/
 	// PINCHING VARIABLES (Written by Juan Fernando Velásquez Bedoya jfvelasq@unal.edu.co)
 
+	// --- Trial pinching state (updated every iteration) ---
 	int fQ;                 // Estado de la máquina histérica de pinching
-
 	std::string Qa;         // Cuadrante previo convergido
-	std::string Ca;         // Carga previo	
-
+	std::string Ca;         // Carga previo
 	double bf1;             // Función beta principal
 	double bf2;             // Función beta secundaria
 	double bfc;             // Derivada de beta principal
-
 	double brb;             // Beta en punto de reversa
 	double erb;             // Strain en reversa
 	double frb;             // Stress en reversa
-
 	double bra;             // Beta en recarga
 	double era;             // Strain en recarga
 	double fra;             // Stress en recarga
-
 	double e0;              // Punto de cruce por cero
 	double e1;              // Límite de activación pinching
 	double ed;              // Reducción dominio efectivo
-
 	double lambda;          // Parámetro de pinching
 	double np;              // Exponente función beta
-
 	double bf[2];           // Factores beta
 	double bfd[2];          // Derivadas beta
+	int p;                  // Índice dirección
 
-	int p;                  // Índice dirección	
+	// --- Committed pinching state (snapshot after each converged step) ---
+	// Required by revertToLastCommit() so that a failed Newton iteration
+	// does not leave the pinching state machine in an inconsistent state.
+	int         CfQ;        // Committed fQ
+	std::string CQa;        // Committed Qa
+	std::string CCa;        // Committed Ca
+	double Cbf1;            // Committed bf1
+	double Cbf2;            // Committed bf2
+	double Cbfc;            // Committed bfc
+	double Cbrb;            // Committed brb
+	double Cerb;            // Committed erb
+	double Cfrb;            // Committed frb
+	double Cbra;            // Committed bra
+	double Cera;            // Committed era
+	double Cfra;            // Committed fra
+	double Ce0p;            // Committed e0 (Ce0[] is taken by the base model)
+	double Ce1;             // Committed e1
+	double Ced;             // Committed ed
+	double Cbf[2];          // Committed bf[]
+	double Cbfd[2];         // Committed bfd[]
 	
 	// Define internal functions used by the model
+	void setDefaultParameters(void);
+	int addViscousStress(double sigRI, double tanRI);
 	void eng2natural(double *, int n=1);
 	void natural2eng(double *, int n=1);
 	void State_Determination(int S, int K, int M, int Klmr, double Eun);
