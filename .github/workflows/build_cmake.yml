@@ -62,6 +62,12 @@ jobs:
           find OpenSees_Ubuntu -type f
           test -f OpenSees_Ubuntu/library/init.tcl
           echo 'puts "tcl library: [info library]"; exit' | OpenSees_Ubuntu/bin/OpenSees
+          # opensees.so uses the shared Fortran runtime (libgfortran.a is not -fPIC):
+          # bundle it next to the module and look for it there (as auditwheel does)
+          for lib in $(ldd OpenSees_Ubuntu/bin/opensees.so | awk '/libgfortran|libquadmath/ {print $3}'); do
+            cp -L "$lib" OpenSees_Ubuntu/bin/
+          done
+          patchelf --set-rpath '$ORIGIN' OpenSees_Ubuntu/bin/opensees.so
           echo "--- runtime dependencies"
           ldd OpenSees_Ubuntu/bin/OpenSees OpenSees_Ubuntu/bin/opensees.so
           echo "--- newest glibc needed: $(objdump -T OpenSees_Ubuntu/bin/OpenSees | grep -oE 'GLIBC_[0-9.]+' | sort -V | tail -1)"
