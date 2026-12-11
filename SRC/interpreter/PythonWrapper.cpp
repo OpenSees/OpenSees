@@ -56,12 +56,30 @@ PythonWrapper::PythonWrapper()
 
 PythonWrapper::~PythonWrapper()
 {
+    clearTrimmedStrings();
     wrapper = 0;
+}
+
+void
+PythonWrapper::keepTrimmedString(PyObject* obj)
+{
+    trimmedStrings.push_back(obj);
+}
+
+void
+PythonWrapper::clearTrimmedStrings()
+{
+    for (PyObject* obj : trimmedStrings) {
+        Py_DECREF(obj);
+    }
+    trimmedStrings.clear();
 }
 
 void
 PythonWrapper::resetCommandLine(int nArgs, int cArg, PyObject* argv)
 {
+    // previous command is done; its trimmed strings can be released
+    clearTrimmedStrings();
     numberArgs = nArgs;
     currentArg = cArg-1;
     if (currentArg < 0) currentArg = 0;
