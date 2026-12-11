@@ -153,19 +153,48 @@ jobs:
           cd build/Release
           cmake --build . --config Release --target OpenSees -j8
           cmake --build . --config Release --target OpenSeesPy -j8
-      - name: Verification OpenSeesPySP
+      - name: Install (bin + library layout, same as makeWIN.bat)
         shell: pwsh
         run: |
-          mv ./build/Release/OpenSeesPy.dll ./build/Release/opensees.pyd
-          cp "C:\Program Files (x86)\Intel\oneAPI\compiler\2024.1\bin\libiomp5md.dll" ./build/Release/
-          $env:PYTHONPATH = "./build/Release/"
+          cmake --install ./build/Release --prefix ./install
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          cp "C:\Program Files (x86)\Intel\oneAPI\compiler\2024.1\bin\libiomp5md.dll" ./install/bin/
+          if (-not (Test-Path ./install/library/init.tcl)) { Write-Error "library/init.tcl was not installed"; exit 1 }
+          Get-ChildItem -Recurse ./install | Select-Object FullName
+      - name: Verification OpenSees.exe
+        shell: pwsh
+        run: |
+          @'
+          model basic -ndm 2 -ndf 2
+          node 1 0 0
+          node 2 1 0
+          fix 1 1 1
+          fix 2 0 1
+          uniaxialMaterial Elastic 1 100
+          element truss 1 1 2 1.0 1
+          timeSeries Linear 1
+          pattern Plain 1 1 { load 2 10 0 }
+          system UmfPack
+          numberer RCM
+          constraints Plain
+          integrator LoadControl 1
+          algorithm Linear
+          analysis Static
+          analyze 1
+          set d [nodeDisp 2 1]
+          puts "disp = $d"
+          if {abs($d - 0.1) > 1e-8} { exit 1 }
+          '@ | Set-Content -Encoding ascii ./smoke.tcl
+          ./install/bin/OpenSees.exe ./smoke.tcl
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Verification OpenSeesPy
+        shell: pwsh
+        run: |
+          $env:PYTHONPATH = "./install/bin/"
           python -c "import sys; print(sys.path)"
           python ./EXAMPLES/ExamplePython/example_variable_analysis.py
       - name: Upload Artifacts
         uses: actions/upload-artifact@v4
         with:
             name: OpenSees_Windows
-            path: |
-              ./build/Release/OpenSees.exe
-              ./build/Release/opensees.pyd
-              ./build/Release/libiomp5md.dll
+            path: ./install/
