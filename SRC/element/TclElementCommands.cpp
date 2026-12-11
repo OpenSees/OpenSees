@@ -862,67 +862,78 @@ TclModelBuilderElementCommand(ClientData clientData, Tcl_Interp *interp,
       return TCL_ERROR;
     }
 
-  } else if (strcmp(argv[1],"MVLEM") == 0) {    // Kristijan Kolozvari
+
+  } else if ((strcmp(argv[1], "MVLEM") == 0) ||
+	     (strcmp(argv[1], "SFI_MVLEM") == 0) ||
+	     (strcmp(argv[1], "MVLEM_3D") == 0) ||
+	     (strcmp(argv[1], "SFI_MVLEM_3D") == 0) ||
+	     (strcmp(argv[1], "E_SFI_MVLEM_3D") == 0)) {
+
+    // putting all these in a multiple if test as running out elseif on Windows!
     
-    void *theEle = 0;
-    int NDM = OPS_GetNDM();
-    if (NDM == 2)
-      theEle = OPS_MVLEM();
-    if (NDM == 3)
-      theEle = OPS_MVLEM_3D();
-    if (theEle != 0) 
-      theElement = (Element *)theEle;
-    else {
-      opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
-      return TCL_ERROR;
-    }
+    if (strcmp(argv[1],"MVLEM") == 0) {    // Kristijan Kolozvari    
+      
+      void *theEle = 0;
+      int NDM = OPS_GetNDM();
+      if (NDM == 2)
+	theEle = OPS_MVLEM();
+      if (NDM == 3)
+	theEle = OPS_MVLEM_3D();
+      if (theEle != 0) 
+	theElement = (Element *)theEle;
+      else {
+	opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
+	return TCL_ERROR;
+      }
+      
+    } else if (strcmp(argv[1],"SFI_MVLEM") == 0) {    // Kristijan Kolozvari
+      
+      void *theEle = 0;
+      int NDM = OPS_GetNDM();
+      if (NDM == 2)
+	theEle = OPS_SFI_MVLEM();
+      if (NDM == 3)
+	theEle = OPS_SFI_MVLEM_3D();
+      if (theEle != 0) 
+	theElement = (Element *)theEle;
+      else {
+	opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
+	return TCL_ERROR;
+      }
 
-  } else if (strcmp(argv[1],"SFI_MVLEM") == 0) {    // Kristijan Kolozvari
-    
-    void *theEle = 0;
-    int NDM = OPS_GetNDM();
-    if (NDM == 2)
-      theEle = OPS_SFI_MVLEM();
-    if (NDM == 3)
-      theEle = OPS_SFI_MVLEM_3D();
-    if (theEle != 0) 
-      theElement = (Element *)theEle;
-    else {
-      opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
-      return TCL_ERROR;
-    }
-
-
-  } else if (strcmp(argv[1], "MVLEM_3D") == 0) {    // Kristijan Kolozvari
-
-    void* theEle = OPS_MVLEM_3D();
-    if (theEle != 0)
+    } else if (strcmp(argv[1], "MVLEM_3D") == 0) {    // Kristijan Kolozvari
+      
+      void* theEle = OPS_MVLEM_3D();
+      if (theEle != 0)
         theElement = (Element*)theEle;
-    else {
+      else {
         opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
         return TCL_ERROR;
+      }
+
     }
+    
+    else if (strcmp(argv[1], "SFI_MVLEM_3D") == 0) {    // Kristijan Kolozvari
 
-  }
-  else if (strcmp(argv[1], "SFI_MVLEM_3D") == 0) {    // Kristijan Kolozvari
-
-    void* theEle = OPS_SFI_MVLEM_3D();
-    if (theEle != 0)
+      void* theEle = OPS_SFI_MVLEM_3D();
+      if (theEle != 0)
         theElement = (Element*)theEle;
-    else {
+      else {
         opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
         return TCL_ERROR;
+      }
     }
-  }
-  else if (strcmp(argv[1], "E_SFI_MVLEM_3D") == 0) {    // Kristijan Kolozvari
+  
+    else if (strcmp(argv[1], "E_SFI_MVLEM_3D") == 0) {    // Kristijan Kolozvari
 
       void* theEle = OPS_E_SFI_MVLEM_3D();
       if (theEle != 0)
-          theElement = (Element*)theEle;
+	theElement = (Element*)theEle;
       else {
-          opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
-          return TCL_ERROR;
+	opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
+	return TCL_ERROR;
       }
+    }
   }
 
   else if (strcmp(argv[1], "E_SFI") == 0) {  // C. N. Lopez
@@ -1446,60 +1457,69 @@ TclModelBuilderElementCommand(ClientData clientData, Tcl_Interp *interp,
     return TCL_ERROR;
       }
   }
-  
-  else if (strcmp(argv[1], "ASDAbsorbingBoundary2D") == 0) {
+
+  else if ((strcmp(argv[1], "ASDAbsorbingBoundary2D") == 0) ||
+	   (strcmp(argv[1], "ASDAbsorbingBoundary3D") == 0)) {
+    
+    if (strcmp(argv[1], "ASDAbsorbingBoundary2D") == 0) {
       void *theEle = OPS_ASDAbsorbingBoundary2D();
       if (theEle != 0) {
-    theElement = (Element*)theEle;
+	theElement = (Element*)theEle;
       } else {
-    opserr<<"tclelementcommand -- unable to create element of type : "
-    <<argv[1]<<endln;
-    return TCL_ERROR;
+	opserr<<"tclelementcommand -- unable to create element of type : "
+	      <<argv[1]<<endln;
+	return TCL_ERROR;
       }
-  }
-
-  else if (strcmp(argv[1], "ASDAbsorbingBoundary3D") == 0) {
+    }
+    
+    else if (strcmp(argv[1], "ASDAbsorbingBoundary3D") == 0) {
       void *theEle = OPS_ASDAbsorbingBoundary3D();
       if (theEle != 0) {
-    theElement = (Element*)theEle;
+	theElement = (Element*)theEle;
       } else {
-    opserr<<"tclelementcommand -- unable to create element of type : "
-    <<argv[1]<<endln;
-    return TCL_ERROR;
+	opserr<<"tclelementcommand -- unable to create element of type : "
+	      <<argv[1]<<endln;
+	return TCL_ERROR;
       }
+    }
   }
 
-  else if (strcmp(argv[1], "FSIFluidElement2D") == 0) {
+  else if ((strcmp(argv[1], "FSIFluidElement2D") == 0) ||
+	   (strcmp(argv[1], "FSIInterfaceElement2D") == 0) ||
+	   (strcmp(argv[1], "FSIFluidBoundaryElement2D") == 0)) {      
+
+    if (strcmp(argv[1], "FSIFluidElement2D") == 0) {    
       void *theEle = OPS_FSIFluidElement2D();
       if (theEle != 0) {
-    theElement = (Element*)theEle;
+	theElement = (Element*)theEle;
       } else {
-    opserr<<"tclelementcommand -- unable to create element of type : "
-    <<argv[1]<<endln;
-    return TCL_ERROR;
+	opserr<<"tclelementcommand -- unable to create element of type : "
+	      <<argv[1]<<endln;
+	return TCL_ERROR;
       }
-  }
-
-  else if (strcmp(argv[1], "FSIInterfaceElement2D") == 0) {
+    }
+    
+    else if (strcmp(argv[1], "FSIInterfaceElement2D") == 0) {
       void *theEle = OPS_FSIInterfaceElement2D();
       if (theEle != 0) {
-    theElement = (Element*)theEle;
+	theElement = (Element*)theEle;
       } else {
-    opserr<<"tclelementcommand -- unable to create element of type : "
-    <<argv[1]<<endln;
-    return TCL_ERROR;
+	opserr<<"tclelementcommand -- unable to create element of type : "
+	      <<argv[1]<<endln;
+	return TCL_ERROR;
       }
-  }
+    }
 
-  else if (strcmp(argv[1], "FSIFluidBoundaryElement2D") == 0) {
+    else if (strcmp(argv[1], "FSIFluidBoundaryElement2D") == 0) {
       void *theEle = OPS_FSIFluidBoundaryElement2D();
       if (theEle != 0) {
-    theElement = (Element*)theEle;
+	theElement = (Element*)theEle;
       } else {
-    opserr<<"tclelementcommand -- unable to create element of type : "
-    <<argv[1]<<endln;
-    return TCL_ERROR;
+	opserr<<"tclelementcommand -- unable to create element of type : "
+	      <<argv[1]<<endln;
+	return TCL_ERROR;
       }
+    }
   }
 
   else if (strcmp(argv[1], "SSPtetUP") == 0) {
