@@ -411,9 +411,22 @@ else()
    set (LAPACK_FOUND TRUE CACHE BOOL "providing own lapack lib")
 endif()
 
+# OpenSeesPy stable ABI (abi3): one opensees module works with every Python >= 3.11
+# (compiled against the limited C API, not linked to a specific libpython)
+option(OPS_PYTHON_STABLE_ABI "Build OpenSeesPy against the Python stable ABI (abi3, Python >= 3.11)" ON)
+if (OPS_PYTHON_STABLE_ABI AND CMAKE_VERSION VERSION_LESS 3.26)
+   message(WARNING "OPS_PYTHON_STABLE_ABI needs CMake >= 3.26; building version-specific OpenSeesPy")
+   set(OPS_PYTHON_STABLE_ABI OFF)
+endif()
+
 if (NOT DEFINED Python_LIBRARIES)
-   find_package(Python COMPONENTS Interpreter Development)
+   if (OPS_PYTHON_STABLE_ABI)
+      find_package(Python 3.11 COMPONENTS Interpreter Development.Module Development.SABIModule)
+   else()
+      find_package(Python COMPONENTS Interpreter Development)
+   endif()
 else()
+   set(OPS_PYTHON_STABLE_ABI OFF)   # user supplied their own python lib
    set (PYTHON_FOUND TRUE CACHE BOOL "providing own python lib")
 endif()
 
@@ -421,6 +434,11 @@ endif()
 if(Python_FOUND)
   add_compile_definitions(_PYTHON3)
   include_directories(${Python_INCLUDE_DIRS})
+  if (OPS_PYTHON_STABLE_ABI)
+    # applies to every file including Python.h (OpenSeesPy, SysOfEqnPython, PythonRV, ...)
+    add_compile_definitions(Py_LIMITED_API=0x030B0000)
+    message(STATUS "OpenSeesPy: building for Python stable ABI (abi3, >= 3.11)")
+  endif()
 endif()
 
 
@@ -910,8 +928,14 @@ target_link_libraries(OpenSeesPy
    HDF5::HDF5	
    ZLIB::ZLIB	
    Eigen3::Eigen	
-   ${Python_LIBRARIES}
 )
+if (OPS_PYTHON_STABLE_ABI)
+  # links python3.lib on Windows; no libpython on Linux/macOS (symbols come from the
+  # interpreter that loads the module; macOS gets -undefined dynamic_lookup)
+  target_link_libraries(OpenSeesPy Python::SABIModule)
+else()
+  target_link_libraries(OpenSeesPy ${Python_LIBRARIES})
+endif()
 
 
 #

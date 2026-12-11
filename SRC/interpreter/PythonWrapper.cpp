@@ -108,7 +108,7 @@ PythonWrapper::setOutputs(int* data, int numArgs, bool scalar)
     } else {
         currentResult = PyList_New(numArgs);
         for (int i = 0; i < numArgs; i++) {
-            PyList_SET_ITEM(currentResult, i, Py_BuildValue("i", data[i]));
+            PyList_SetItem(currentResult, i, Py_BuildValue("i", data[i]));
         }
     }
 }
@@ -125,7 +125,7 @@ PythonWrapper::setOutputs(double* data, int numArgs, bool scalar)
     } else {
         currentResult = PyList_New(numArgs);
         for (int i = 0; i < numArgs; i++) {
-            PyList_SET_ITEM(currentResult, i, Py_BuildValue("d", data[i]));
+            PyList_SetItem(currentResult, i, Py_BuildValue("d", data[i]));
         }
     }
 }
@@ -140,7 +140,7 @@ void PythonWrapper::setOutputs(std::vector<std::vector<int>> &data) {
     PyObject *item = PyList_New((Py_ssize_t)data.size());
     for (std::size_t i = 0; i < data.size(); ++i) {
         setOutputs(&data[i][0], (int)data[i].size(), false);
-        PyList_SET_ITEM(item, i, currentResult);
+        PyList_SetItem(item, i, currentResult);
     }
     currentResult = item;
 }
@@ -169,7 +169,7 @@ void PythonWrapper::setOutputs(std::vector<std::vector<double>> &data) {
     PyObject *item = PyList_New((Py_ssize_t)data.size());
     for (std::size_t i = 0; i < data.size(); ++i) {
         setOutputs(&data[i][0], (int)data[i].size(), false);
-        PyList_SET_ITEM(item, i, currentResult);
+        PyList_SetItem(item, i, currentResult);
     }
     currentResult = item;
 }
@@ -198,7 +198,7 @@ void PythonWrapper::setOutputs(std::vector<const char*> &data) {
     PyObject *item = PyList_New((Py_ssize_t)data.size());
     for (std::size_t i = 0; i < data.size(); ++i) {
         setOutputs(data[i]);
-        PyList_SET_ITEM(item, i, currentResult);
+        PyList_SetItem(item, i, currentResult);
     }
     currentResult = item;
 }
@@ -207,7 +207,7 @@ void PythonWrapper::setOutputs(std::vector<std::vector<const char*>> &data) {
     PyObject *item = PyList_New((Py_ssize_t)data.size());
     for (std::size_t i = 0; i < data.size(); ++i) {
         setOutputs(data[i]);
-        PyList_SET_ITEM(item, i, currentResult);
+        PyList_SetItem(item, i, currentResult);
     }
     currentResult = item;
 }
@@ -254,19 +254,19 @@ void PythonWrapper::setGenericDictOutput(GenericDict& data) {
             } else if constexpr (std::is_same_v<T, std::vector<int>>) {
                 pyValue = PyList_New(arg.size());
                 for (size_t i = 0; i < arg.size(); i++) {
-                    PyList_SET_ITEM(pyValue, i, Py_BuildValue("i", arg[i]));
+                    PyList_SetItem(pyValue, i, Py_BuildValue("i", arg[i]));
                 }
                 
             } else if constexpr (std::is_same_v<T, std::vector<double>>) {
                 pyValue = PyList_New(arg.size());
                 for (size_t i = 0; i < arg.size(); i++) {
-                    PyList_SET_ITEM(pyValue, i, Py_BuildValue("d", arg[i]));
+                    PyList_SetItem(pyValue, i, Py_BuildValue("d", arg[i]));
                 }
                 
             } else if constexpr (std::is_same_v<T, std::vector<std::string>>) {
                 pyValue = PyList_New(arg.size());
                 for (size_t i = 0; i < arg.size(); i++) {
-                    PyList_SET_ITEM(pyValue, i, Py_BuildValue("s", arg[i].c_str()));
+                    PyList_SetItem(pyValue, i, Py_BuildValue("s", arg[i].c_str()));
                 }
             }
         }, value);
