@@ -53,6 +53,7 @@ OBJS       = UniaxialMaterial.o \
         HystereticMaterial.o \
 	HystereticSMMaterial.o \
         SteelDRC.o \
+	SteelDRCV.o \
 	EPPGapMaterial.o \
         ViscousMaterial.o \
 	SeriesMaterial.o \
