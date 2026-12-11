@@ -82,19 +82,26 @@ jobs:
           cd build/Release
           cmake --build . --target OpenSees -j8
           cmake --build . --target OpenSeesPy -j8
-          mv ./OpenSeesPy.dylib ./opensees.so
+          # cp (not mv): cmake --install below needs OpenSeesPy.dylib
+          cp ./OpenSeesPy.dylib ./opensees.so
       - name: Verification OpenSeesPySP
         run: |
           export PYTHONPATH="./build/Release"
           python3 -c "import sys; print(sys.path)"
           python3 ./EXAMPLES/ExamplePython/example_variable_analysis.py
+      - name: Install (same layout as makeMac.sh)
+        run: |
+          # bin/OpenSees, bin/opensees.so, library/init.tcl
+          cmake --install build/Release --prefix "$PWD/OpenSees_Mac"
+          find OpenSees_Mac -type f
+          test -f OpenSees_Mac/library/init.tcl
+          # smoke test the installed copy: Tcl must find library/init.tcl
+          echo 'puts "tcl library: [info library]"; exit' | OpenSees_Mac/bin/OpenSees
       - name: Upload Artifacts
         uses: actions/upload-artifact@v4
         with:
             name: OpenSees_Mac
-            path: |
-              ./build/Release/OpenSees
-              ./build/Release/opensees.so
+            path: OpenSees_Mac
 
   build-win:
     name: Build Windows VS2022
