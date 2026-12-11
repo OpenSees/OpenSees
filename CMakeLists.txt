@@ -57,9 +57,9 @@ if ("${CMAKE_CXX_COMPILER_ID}" MATCHES "Clang")
  set(BUILD_SHARED_LIBS OFF)
 
  # 1. Ask gfortran for the absolute path to the static (.a) files
- execute_process(COMMAND gfortran --print-file-name=libgfortran.a OUTPUT_VARIABLE GF_STATIC OUTPUT_STRIP_TRAILING_WHITESPACE)
- execute_process(COMMAND gfortran --print-file-name=libquadmath.a OUTPUT_VARIABLE QM_STATIC OUTPUT_STRIP_TRAILING_WHITESPACE)
- execute_process(COMMAND gfortran --print-file-name=libgcc.a OUTPUT_VARIABLE GCC_STATIC OUTPUT_STRIP_TRAILING_WHITESPACE)
+ execute_process(COMMAND ${CMAKE_Fortran_COMPILER} --print-file-name=libgfortran.a OUTPUT_VARIABLE GF_STATIC OUTPUT_STRIP_TRAILING_WHITESPACE)
+ execute_process(COMMAND ${CMAKE_Fortran_COMPILER} --print-file-name=libquadmath.a OUTPUT_VARIABLE QM_STATIC OUTPUT_STRIP_TRAILING_WHITESPACE)
+ execute_process(COMMAND ${CMAKE_Fortran_COMPILER} --print-file-name=libgcc.a OUTPUT_VARIABLE GCC_STATIC OUTPUT_STRIP_TRAILING_WHITESPACE)
 
  # 2. CLEAR THE IMPLICIT DYNAMIC FLAGS
  # This prevents CMake from adding '-lgfortran -lquadmath' to the end of the command
@@ -83,6 +83,25 @@ elseif ("${CMAKE_CXX_COMPILER_ID}" MATCHES "GNU")
  add_compile_options(-fPIC)
  set(CMAKE_POSITION_INDEPENDENT_CODE ON)
  set(CMAKE_EXE_LINKER_FLAGS "-static-libgcc -static-libstdc++")
+ set(CMAKE_SHARED_LINKER_FLAGS "-static-libgcc -static-libstdc++")
+
+ # Executables: link the Fortran runtime statically (as on macOS) so users don't need libgfortran5.
+ # libgfortran.a from gcc-toolset is not -fPIC, so it can't go into OpenSeesPy.so; shared libs keep
+ # the dynamic runtime. Trick: GNU ld resolves -lgfortran from the first -L dir holding a match, so
+ # executables get an -L dir containing only the .a archives (the implicit -lgfortran stays at the
+ # end of the link line, where static archive order needs it).
+ execute_process(COMMAND ${CMAKE_Fortran_COMPILER} -print-file-name=libgfortran.a OUTPUT_VARIABLE GF_STATIC OUTPUT_STRIP_TRAILING_WHITESPACE)
+ execute_process(COMMAND ${CMAKE_Fortran_COMPILER} -print-file-name=libquadmath.a OUTPUT_VARIABLE QM_STATIC OUTPUT_STRIP_TRAILING_WHITESPACE)
+ if (IS_ABSOLUTE "${GF_STATIC}" AND EXISTS "${GF_STATIC}")
+   set(OPS_STATIC_FORTRAN_DIR "${CMAKE_BINARY_DIR}/static_fortran")
+   file(MAKE_DIRECTORY "${OPS_STATIC_FORTRAN_DIR}")
+   file(COPY "${GF_STATIC}" DESTINATION "${OPS_STATIC_FORTRAN_DIR}")
+   if (IS_ABSOLUTE "${QM_STATIC}" AND EXISTS "${QM_STATIC}")
+     file(COPY "${QM_STATIC}" DESTINATION "${OPS_STATIC_FORTRAN_DIR}")
+   endif()
+   string(APPEND CMAKE_EXE_LINKER_FLAGS " -L${OPS_STATIC_FORTRAN_DIR}")
+   message(STATUS "Fortran runtime linked statically into executables: ${GF_STATIC}")
+ endif()
  MESSAGE("COMPILER: GNU")
 
 elseif ("${CMAKE_CXX_COMPILER_ID}" MATCHES "Intel")

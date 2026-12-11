@@ -11,31 +11,39 @@ on:
 
 jobs:
   build-ubuntu:
-    name: Build Ubuntu
+    # Built in a manylinux_2_28 container (AlmaLinux 8, glibc 2.28) so the binaries run on
+    # any Linux with glibc >= 2.28: Ubuntu 20.04+, Debian 11+, RHEL/Rocky 8+, HPC clusters.
+    name: Build Linux (manylinux_2_28)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    container: quay.io/pypa/manylinux_2_28_x86_64
+    timeout-minutes: 60
     steps:
       - name: 2.1. Obtaining OpenSees Source Code
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Python 3.11
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
+      - name: Python 3.11 (with libpython, needed by OpenSeesPy build)
+        run: |
+          # manylinux /opt/python interpreters have no shared libpython, so use AlmaLinux's
+          dnf install -y python3.11 python3.11-devel
+          python3.11 -m venv /opt/venv
+          echo "/opt/venv/bin" >> "$GITHUB_PATH"
       - name: Install conan
         run: |
           pip install conan
           conan profile detect --force
+          gcc --version | head -1; gfortran --version | head -1; cmake --version | head -1
       - name: build OpenSees & OpenSeesPy
         run: |
           export CMAKE_POLICY_VERSION_MINIMUM=3.5
           conan install . --build=missing
-          cmake -S . -B build/Release -DCMAKE_TOOLCHAIN_FILE=build/Release/generators/conan_toolchain.cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=$HOME/bin
+          PY=/usr/bin/python3.11
+          cmake -S . -B build/Release -DCMAKE_TOOLCHAIN_FILE=build/Release/generators/conan_toolchain.cmake -DCMAKE_BUILD_TYPE=Release -DPython_EXECUTABLE=$PY -DPython3_EXECUTABLE=$PY
           cd build/Release
           cmake --build . --target OpenSees -j8
           cmake --build . --target OpenSeesPy -j8
-          mv OpenSeesPy.so opensees.so
+          # cp (not mv): cmake --install below needs OpenSeesPy.so
+          cp OpenSeesPy.so opensees.so
       - name: Verification OpenSeesPy  # Simple Sanity Test
         run: |
           export PYTHONPATH="./build/Release"
@@ -47,13 +55,31 @@ jobs:
           cp build/Release/opensees.so tests/
           cd tests
           pytest -v
+      - name: Install (same layout as makeMac.sh) and check runtime deps
+        run: |
+          # bin/OpenSees, bin/opensees.so, library/init.tcl (install also drops build RUNPATHs)
+          cmake --install build/Release --prefix "$PWD/OpenSees_Ubuntu"
+          find OpenSees_Ubuntu -type f
+          test -f OpenSees_Ubuntu/library/init.tcl
+          echo 'puts "tcl library: [info library]"; exit' | OpenSees_Ubuntu/bin/OpenSees
+          # opensees.so uses the shared Fortran runtime (libgfortran.a is not -fPIC):
+          # bundle it next to the module and look for it there (as auditwheel does)
+          for lib in $(ldd OpenSees_Ubuntu/bin/opensees.so | awk '/libgfortran|libquadmath/ {print $3}'); do
+            cp -L "$lib" OpenSees_Ubuntu/bin/
+          done
+          patchelf --set-rpath '$ORIGIN' OpenSees_Ubuntu/bin/opensees.so
+          echo "--- runtime dependencies"
+          ldd OpenSees_Ubuntu/bin/OpenSees OpenSees_Ubuntu/bin/opensees.so
+          echo "--- newest glibc needed: $(objdump -T OpenSees_Ubuntu/bin/OpenSees | grep -oE 'GLIBC_[0-9.]+' | sort -V | tail -1)"
+          # exe must not need gcc runtime libs (static libgcc, libstdc++, libgfortran)
+          if ldd OpenSees_Ubuntu/bin/OpenSees | grep -E "libgfortran|libquadmath|libstdc\+\+|libgcc_s"; then
+            echo "FAIL: OpenSees still links a gcc runtime library dynamically"; exit 1
+          fi
       - name: Upload Artifacts
         uses: actions/upload-artifact@v4
         with:
             name: OpenSees_Ubuntu
-            path: |
-              ./build/Release/OpenSees
-              ./build/Release/opensees.so
+            path: OpenSees_Ubuntu
 
   build-mac-conan:
     name: Build Mac OS
@@ -77,25 +103,31 @@ jobs:
           export FC=/opt/homebrew/bin/gfortran-13
           export CMAKE_POLICY_VERSION_MINIMUM=3.5
           conan install . --build=missing
-          GFORTRAN_LIBDIR=$(dirname "$("$FC" -print-file-name=libgfortran.dylib)")
-          export LDFLAGS="-L${GFORTRAN_LIBDIR} -lgfortran"
+          # libgfortran is linked statically by CMakeLists.txt (no LDFLAGS needed)
           cmake -S . -B build/Release -DCMAKE_TOOLCHAIN_FILE=build/Release/generators/conan_toolchain.cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=$HOME/bin
           cd build/Release
           cmake --build . --target OpenSees -j8
           cmake --build . --target OpenSeesPy -j8
-          mv ./OpenSeesPy.dylib ./opensees.so
+          # cp (not mv): cmake --install below needs OpenSeesPy.dylib
+          cp ./OpenSeesPy.dylib ./opensees.so
       - name: Verification OpenSeesPySP
         run: |
           export PYTHONPATH="./build/Release"
           python3 -c "import sys; print(sys.path)"
           python3 ./EXAMPLES/ExamplePython/example_variable_analysis.py
+      - name: Install (same layout as makeMac.sh)
+        run: |
+          # bin/OpenSees, bin/opensees.so, library/init.tcl
+          cmake --install build/Release --prefix "$PWD/OpenSees_Mac"
+          find OpenSees_Mac -type f
+          test -f OpenSees_Mac/library/init.tcl
+          # smoke test the installed copy: Tcl must find library/init.tcl
+          echo 'puts "tcl library: [info library]"; exit' | OpenSees_Mac/bin/OpenSees
       - name: Upload Artifacts
         uses: actions/upload-artifact@v4
         with:
             name: OpenSees_Mac
-            path: |
-              ./build/Release/OpenSees
-              ./build/Release/opensees.so
+            path: OpenSees_Mac
 
   build-win:
     name: Build Windows VS2022
@@ -147,19 +179,48 @@ jobs:
           cd build/Release
           cmake --build . --config Release --target OpenSees -j8
           cmake --build . --config Release --target OpenSeesPy -j8
-      - name: Verification OpenSeesPySP
+      - name: Install (bin + library layout, same as makeWIN.bat)
         shell: pwsh
         run: |
-          mv ./build/Release/OpenSeesPy.dll ./build/Release/opensees.pyd
-          cp "C:\Program Files (x86)\Intel\oneAPI\compiler\2024.1\bin\libiomp5md.dll" ./build/Release/
-          $env:PYTHONPATH = "./build/Release/"
+          cmake --install ./build/Release --prefix ./install
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          cp "C:\Program Files (x86)\Intel\oneAPI\compiler\2024.1\bin\libiomp5md.dll" ./install/bin/
+          if (-not (Test-Path ./install/library/init.tcl)) { Write-Error "library/init.tcl was not installed"; exit 1 }
+          Get-ChildItem -Recurse ./install | Select-Object FullName
+      - name: Verification OpenSees.exe
+        shell: pwsh
+        run: |
+          @'
+          model basic -ndm 2 -ndf 2
+          node 1 0 0
+          node 2 1 0
+          fix 1 1 1
+          fix 2 0 1
+          uniaxialMaterial Elastic 1 100
+          element truss 1 1 2 1.0 1
+          timeSeries Linear 1
+          pattern Plain 1 1 { load 2 10 0 }
+          system UmfPack
+          numberer RCM
+          constraints Plain
+          integrator LoadControl 1
+          algorithm Linear
+          analysis Static
+          analyze 1
+          set d [nodeDisp 2 1]
+          puts "disp = $d"
+          if {abs($d - 0.1) > 1e-8} { exit 1 }
+          '@ | Set-Content -Encoding ascii ./smoke.tcl
+          ./install/bin/OpenSees.exe ./smoke.tcl
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Verification OpenSeesPy
+        shell: pwsh
+        run: |
+          $env:PYTHONPATH = "./install/bin/"
           python -c "import sys; print(sys.path)"
           python ./EXAMPLES/ExamplePython/example_variable_analysis.py
       - name: Upload Artifacts
         uses: actions/upload-artifact@v4
         with:
             name: OpenSees_Windows
-            path: |
-              ./build/Release/OpenSees.exe
-              ./build/Release/opensees.pyd
-              ./build/Release/libiomp5md.dll
+            path: ./install/
