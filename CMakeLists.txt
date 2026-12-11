@@ -83,6 +83,20 @@ elseif ("${CMAKE_CXX_COMPILER_ID}" MATCHES "GNU")
  add_compile_options(-fPIC)
  set(CMAKE_POSITION_INDEPENDENT_CODE ON)
  set(CMAKE_EXE_LINKER_FLAGS "-static-libgcc -static-libstdc++")
+ set(CMAKE_SHARED_LINKER_FLAGS "-static-libgcc -static-libstdc++")
+
+ # link the Fortran runtime statically (as on macOS) so users don't need libgfortran5.
+ # Replace gfortran/quadmath in the implicit Fortran libs with the .a archives: implicit
+ # libs go at the END of the link line, which GNU ld needs for static archive order.
+ execute_process(COMMAND ${CMAKE_Fortran_COMPILER} -print-file-name=libgfortran.a OUTPUT_VARIABLE GF_STATIC OUTPUT_STRIP_TRAILING_WHITESPACE)
+ execute_process(COMMAND ${CMAKE_Fortran_COMPILER} -print-file-name=libquadmath.a OUTPUT_VARIABLE QM_STATIC OUTPUT_STRIP_TRAILING_WHITESPACE)
+ if (IS_ABSOLUTE "${GF_STATIC}" AND EXISTS "${GF_STATIC}")
+   list(TRANSFORM CMAKE_Fortran_IMPLICIT_LINK_LIBRARIES REPLACE "^gfortran$" "${GF_STATIC}")
+   message(STATUS "Fortran runtime linked statically: ${GF_STATIC}")
+ endif()
+ if (IS_ABSOLUTE "${QM_STATIC}" AND EXISTS "${QM_STATIC}")
+   list(TRANSFORM CMAKE_Fortran_IMPLICIT_LINK_LIBRARIES REPLACE "^quadmath$" "${QM_STATIC}")
+ endif()
  MESSAGE("COMPILER: GNU")
 
 elseif ("${CMAKE_CXX_COMPILER_ID}" MATCHES "Intel")
