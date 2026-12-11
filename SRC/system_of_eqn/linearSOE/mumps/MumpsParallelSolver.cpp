@@ -235,7 +235,8 @@ MumpsParallelSolver::solveAfterInitialization(void)
     // Call the MUMPS package to factor & solve the system
     id.job = 5;
     dmumps_c(&id);
-    theMumpsSOE->factored = true;
+    // only a successful factorization may be reused by a later job 3
+    theMumpsSOE->factored = (id.infog[0] >= 0);
 
   } else {
 
@@ -243,6 +244,13 @@ MumpsParallelSolver::solveAfterInitialization(void)
     id.job = 3;
     dmumps_c(&id);
   }	
+
+  // decrement row and col A values by 1 to return to C++ indexing (also on failure: a
+  // later solve increments them again)
+  for (int i=0; i<nnz; i++) {
+    rowA[i]--;
+    colA[i]--;
+  }
 
   int info = id.infog[0];
   int info2   = id.infog[1];
@@ -278,12 +286,6 @@ MumpsParallelSolver::solveAfterInitialization(void)
       opserr << " mumps returned infog[0] and infog[1] error codes: " << info << " and " << info2;
     }
     return info;
-  }
-
-  // decrement row and col A values by 1 to return to C++ indexing
-  for (int i=0; i<nnz; i++) {
-    rowA[i]--;
-    colA[i]--;
   }
 
   return 0;
