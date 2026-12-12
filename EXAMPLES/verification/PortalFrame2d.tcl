@@ -66,7 +66,6 @@ proc ElasticBeamColumn {eleTag iNode jNode sectType E transfTag M massType} {
 	set propList [split $prop]
 	set A [lindex $propList 0]
 	set I [lindex $propList 1]
-	puts "element elasticBeamColumn $eleTag $iNode $jNode $A $E $I $transfTag -mass $M $massType"
 	element elasticBeamColumn $eleTag $iNode $jNode $A $E $I $transfTag -mass $M $massType
 	set found 1
     }
