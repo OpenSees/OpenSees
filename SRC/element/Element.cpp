@@ -67,6 +67,11 @@ Element::Element(int tag, int cTag)
 
 Element::~Element() 
 {
+  // the constructor makes this the active element; do not leave it dangling
+  // (e.g. after wipe, a material reading it on its first trial)
+  if (ops_TheActiveElement == this)
+    ops_TheActiveElement = 0;
+
   if (Kc != 0)
     delete Kc;
 
