@@ -58,7 +58,7 @@ PythonModule::PythonModule()
 }
 
 PythonModule::~PythonModule() {
-    // does nothing
+    wrapper.clearTrimmedStrings();
 }
 
 int
@@ -123,8 +123,13 @@ const char *PythonModule::trimSpaces(PyObject *o) {
     return s;
   }
 
+  // news points into newo, so keep newo until the next command starts
   const char* news = PyUnicode_AsUTF8AndSize(newo, NULL);
-  Py_DECREF(newo);
+  if (news == NULL) {
+    Py_DECREF(newo);
+    return 0;
+  }
+  wrapper.keepTrimmedString(newo);
   return news;
 }
 
