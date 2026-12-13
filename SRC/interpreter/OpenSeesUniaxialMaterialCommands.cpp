@@ -756,12 +756,23 @@ static int setUpUnloadingRules(void) {
 
 }  // namespace
 
-int OPS_UniaxialMaterial() {
+static void initUniaxialMaterialsMap() {
   static bool initDone = false;
   if (initDone == false) {
     setUpUniaxialMaterials();
     initDone = true;
   }
+}
+
+// true if OPS_UniaxialMaterial() can parse this material type; lets the Tcl
+// interpreter hand uniaxialMaterial commands it does not parse itself to OPS_UniaxialMaterial()
+bool OPS_UniaxialMaterialTypeExists(const char* type) {
+  initUniaxialMaterialsMap();
+  return uniaxialMaterialsMap.find(type) != uniaxialMaterialsMap.end();
+}
+
+int OPS_UniaxialMaterial() {
+  initUniaxialMaterialsMap();
 
   if (OPS_GetNumRemainingInputArgs() < 2) {
     opserr << "WARNING too few arguments: uniaxialMaterial "
