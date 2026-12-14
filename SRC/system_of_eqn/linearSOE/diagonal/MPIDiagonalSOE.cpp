@@ -75,11 +75,32 @@ MPIDiagonalSOE::~MPIDiagonalSOE()
   if (maxDOFsSharedArray !=0) delete [] maxDOFsSharedArray;
   if (posLocKey !=0) delete [] posLocKey;
 
+  this->freeNeighborBuffers();
 
-  /// add clean the map contents prior to delete maps
-  /// add delete the maps
+  if (localCol != 0)
+    delete [] localCol;
   if (theChannels != 0)
     delete [] theChannels;
+}
+
+
+void
+MPIDiagonalSOE::freeNeighborBuffers(void)
+{
+  for (std::map<int, int*>::iterator it = myActualNeighborsSharedDOFs.begin();
+       it != myActualNeighborsSharedDOFs.end(); ++it)
+    delete [] it->second;
+  myActualNeighborsSharedDOFs.clear();
+
+  for (std::map<int, double*>::iterator it = myActualNeighborsSharedBs.begin();
+       it != myActualNeighborsSharedBs.end(); ++it)
+    delete [] it->second;
+  myActualNeighborsSharedBs.clear();
+
+  for (std::map<int, double*>::iterator it = myActualNeighborsBsToSend.begin();
+       it != myActualNeighborsBsToSend.end(); ++it)
+    delete [] it->second;
+  myActualNeighborsBsToSend.clear();
 }
 
 
@@ -110,6 +131,17 @@ MPIDiagonalSOE::setSize(Graph &theGraph)
   MPI_Request Rrequests[2];
   int p0Size = 0;
   int result = 0;
+
+  // a domain change calls setSize() again: free the previous system's
+  // arrays and neighbor buffers before they are reallocated below
+  if (myNeighbors != 0) delete [] myNeighbors; myNeighbors = 0;
+  if (myNeighborsSizes != 0) delete [] myNeighborsSizes; myNeighborsSizes = 0;
+  if (myDOFsArray != 0) delete [] myDOFsArray; myDOFsArray = 0;
+  if (myDOFsSharedArray != 0) delete [] myDOFsSharedArray; myDOFsSharedArray = 0;
+  if (maxDOFsSharedArray != 0) delete [] maxDOFsSharedArray; maxDOFsSharedArray = 0;
+  if (posLocKey != 0) delete [] posLocKey; posLocKey = 0;
+  this->freeNeighborBuffers();
+
   maxNeighbors = numProcesses;
   myNeighbors = new int[maxNeighbors];
   myNeighborsSizes = new int[maxNeighbors];
@@ -357,24 +389,24 @@ MPIDiagonalSOE::setSize(Graph &theGraph)
       elePtr->setID(); 
   }  
   delete [] sharedDOFs;
+  delete [] sendSize;
+  delete [] recvSize;
+  delete [] tmpsendSize;
+  delete [] max;
+
   // invoke setSize() on the Solver
   // this is a hack still for unknown reasons here
   MPIDiagonalSolver *the_Solver = (MPIDiagonalSolver *)this->getSolver();
   the_Solver->setLinearSOE(*this);
   int solverOK = the_Solver->setSize();
-  
+
 
   if (solverOK < 0) {
     opserr << "WARNING MPIDiagonalSOE::setSize :";
     opserr << " solver failed setSize()\n";
     return solverOK;
-  }    
+  }
 
-  delete [] sendSize;
-  delete [] recvSize;
-  delete [] tmpsendSize;
-  delete [] max;
- 
  
   te = MPI_Wtime();
   //fprintf(stderr, "SetSize TIME  %g \n", te-ts);
@@ -781,6 +813,8 @@ MPIDiagonalSOE::setChannels(int nChannels, Channel **theC)
   for (int i=0; i<numChannels; i++)
     theChannels[i] = theC[i];
 
+  if (localCol != 0)
+    delete [] localCol;
 
   localCol = new ID *[nChannels];
   for (int i=0; i<numChannels; i++)
