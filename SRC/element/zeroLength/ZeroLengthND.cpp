@@ -91,14 +91,13 @@ void* OPS_ZeroLengthND()
 
     UniaxialMaterial* umat = 0;
     int uniTag;
+    numdata = 1;
     if (OPS_GetIntInput(&numdata,&uniTag) >= 0) {
 	umat = OPS_getUniaxialMaterial(uniTag);
 	if (umat == 0) {
 	    opserr<<"WARNING: uniaxial material "<<uniTag<<" is not defined\n";
 	    return 0;
 	}
-    } else {
-	OPS_ResetCurrentInputArg(-1);
     }
 
     const char* type = OPS_GetString();

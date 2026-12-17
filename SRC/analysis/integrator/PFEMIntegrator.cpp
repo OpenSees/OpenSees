@@ -64,8 +64,11 @@ OPS_PFEMIntegrator(void)
     double dData[2] = {-1.0, -1.0};
     int numData = 2;
     if (OPS_GetNumRemainingInputArgs() > 1) {
+        int numRemBefore = OPS_GetNumRemainingInputArgs();
         if (OPS_GetDouble(&numData, dData) < 0) {
-            OPS_ResetCurrentInputArg(-2);
+            // go back over however many values were read
+            int numRead = numRemBefore - OPS_GetNumRemainingInputArgs();
+            if (numRead > 0) OPS_ResetCurrentInputArg(-numRead);
         }
     }
 

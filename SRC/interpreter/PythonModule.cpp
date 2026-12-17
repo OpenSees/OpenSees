@@ -140,13 +140,13 @@ PythonModule::getNumRemainingInputArgs(void) {
 
 int
 PythonModule::getInt(int *data, int numArgs) {
-    if ((wrapper.getNumberArgs() - wrapper.getCurrentArg()) < numArgs) {
-        return -1;
-    }
-
+    // same as Tcl: move past each value read; on a missing or bad value
+    // return -1 with the current arg left ON that value
     for (int i = 0; i < numArgs; i++) {
+        if (wrapper.getCurrentArg() >= wrapper.getNumberArgs()) {
+            return -1;
+        }
         PyObject *o = PyTuple_GetItem(wrapper.getCurrentArgv(), wrapper.getCurrentArg());
-        wrapper.incrCurrentArg();
         if (PyLong_Check(o) || PyFloat_Check(o) || PyBool_Check(o)) {
             PyErr_Clear();
             data[i] = PyLong_AsLong(o);
@@ -156,6 +156,7 @@ PythonModule::getInt(int *data, int numArgs) {
         } else {
             return -1;
         }
+        wrapper.incrCurrentArg();
     }
 
     return 0;
@@ -163,13 +164,13 @@ PythonModule::getInt(int *data, int numArgs) {
 
 int
 PythonModule::getDouble(double *data, int numArgs) {
-    if ((wrapper.getNumberArgs() - wrapper.getCurrentArg()) < numArgs) {
-        return -1;
-    }
-
+    // same as Tcl: move past each value read; on a missing or bad value
+    // return -1 with the current arg left ON that value
     for (int i = 0; i < numArgs; i++) {
+        if (wrapper.getCurrentArg() >= wrapper.getNumberArgs()) {
+            return -1;
+        }
         PyObject *o = PyTuple_GetItem(wrapper.getCurrentArgv(), wrapper.getCurrentArg());
-        wrapper.incrCurrentArg();
         if (PyLong_Check(o) || PyFloat_Check(o) || PyBool_Check(o)) {
             PyErr_Clear();
             data[i] = PyFloat_AsDouble(o);
@@ -179,6 +180,7 @@ PythonModule::getDouble(double *data, int numArgs) {
         } else {
             return -1;
         }
+        wrapper.incrCurrentArg();
     }
 
     return 0;
@@ -190,8 +192,8 @@ int PythonModule::getDoubleList(int* size, Vector* data)
         return -1;
     }
 
+    // same as Tcl: the current arg is only moved past on success
     PyObject* o = PyTuple_GetItem(wrapper.getCurrentArgv(), wrapper.getCurrentArg());
-    wrapper.incrCurrentArg();
 
     if (PyList_Check(o)) {
         *size = PyList_Size(o);
@@ -231,6 +233,7 @@ int PythonModule::getDoubleList(int* size, Vector* data)
         return -1;
     }
 
+    wrapper.incrCurrentArg();
     return 0;
 }
 

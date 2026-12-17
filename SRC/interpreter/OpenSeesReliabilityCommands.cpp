@@ -789,7 +789,6 @@ int OPS_randomVariable() {
 
             while (true) {
                 if (OPS_GetDoubleInput(&numdata, &param) < 0) {
-                    OPS_ResetCurrentInputArg(-1);
                     break;
                 }
                 parameters[parameters.Size()] = param;
@@ -2816,7 +2815,6 @@ int OPS_transformUtoX() {
     // Read in u-values
     while (loc < nrv && OPS_GetNumRemainingInputArgs() > 0) {
         if (OPS_GetDoubleInput(&numData, &val) < 0) {
-            OPS_ResetCurrentInputArg(-1);
             break;
         }
         u(loc) = val;
@@ -2832,7 +2830,6 @@ int OPS_transformUtoX() {
     // Now read in rv tags and get their indices
     while (loc < nrv && OPS_GetNumRemainingInputArgs() > 0) {
         if (OPS_GetIntInput(&numData, &rvTag) < 0) {
-            OPS_ResetCurrentInputArg(-1);
             break;
         }
         rvIndex(loc) = theReliabilityDomain->getRandomVariableIndex(rvTag);

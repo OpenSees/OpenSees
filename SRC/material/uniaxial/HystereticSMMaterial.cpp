@@ -132,7 +132,6 @@ OPS_HystereticSMMaterial(void)
             while (OPS_GetNumRemainingInputArgs() > 0) {
                 double val;
                 if (OPS_GetDoubleInput(&numdata, &val) < 0) {
-                    OPS_ResetCurrentInputArg(-1);
                     break;
                 }
                 posEnv.push_back(val);
@@ -147,7 +146,6 @@ OPS_HystereticSMMaterial(void)
             while (OPS_GetNumRemainingInputArgs() > 0) {
                 double val;
                 if (OPS_GetDoubleInput(&numdata, &val) < 0) {
-                    OPS_ResetCurrentInputArg(-1);
                     break;
                 }
                 posEnv.push_back(val);
@@ -161,7 +159,6 @@ OPS_HystereticSMMaterial(void)
             while (OPS_GetNumRemainingInputArgs() > 0) {
                 double val;
                 if (OPS_GetDoubleInput(&numdata, &val) < 0) {
-                    OPS_ResetCurrentInputArg(-1);
                     break;
                 }
                 negEnv.push_back(val);
@@ -175,7 +172,6 @@ OPS_HystereticSMMaterial(void)
             while (OPS_GetNumRemainingInputArgs() > 0) {
                 double val;
                 if (OPS_GetDoubleInput(&numdata, &val) < 0) {
-                    OPS_ResetCurrentInputArg(-1);
                     break;
                 }
                 pinchArray.push_back(val);
@@ -189,7 +185,6 @@ OPS_HystereticSMMaterial(void)
             while (OPS_GetNumRemainingInputArgs() > 0) {
                 double val;
                 if (OPS_GetDoubleInput(&numdata, &val) < 0) {
-                    OPS_ResetCurrentInputArg(-1);
                     break;
                 }
                 damageArray.push_back(val);
@@ -203,7 +198,6 @@ OPS_HystereticSMMaterial(void)
             while (OPS_GetNumRemainingInputArgs() > 0) {
                 double val;
                 if (OPS_GetDoubleInput(&numdata, &val) < 0) {
-                    OPS_ResetCurrentInputArg(-1);
                     break;
                 }
                 defoLimitStates.push_back(val);
@@ -217,7 +211,6 @@ OPS_HystereticSMMaterial(void)
             while (OPS_GetNumRemainingInputArgs() > 0) {
                 double val;
                 if (OPS_GetDoubleInput(&numdata, &val) < 0) {
-                    OPS_ResetCurrentInputArg(-1);
                     break;
                 }
                 forceLimitStates.push_back(val);
@@ -243,7 +236,6 @@ OPS_HystereticSMMaterial(void)
             while (OPS_GetNumRemainingInputArgs() > 0) {
                 double val;
                 if (OPS_GetDoubleInput(&numdata, &val) < 0) {
-                    OPS_ResetCurrentInputArg(-1);
                     break;
                 }
                 degEnvArray.push_back(val);
@@ -259,7 +251,6 @@ OPS_HystereticSMMaterial(void)
             while (OPS_GetNumRemainingInputArgs() > 0) {
                 double val;
                 if (OPS_GetDoubleInput(&numdata, &val) < 0) {
-                    OPS_ResetCurrentInputArg(-1);
                     break;
                 }
                 rotYArray.push_back(val);

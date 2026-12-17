@@ -119,7 +119,6 @@ void *OPS_EnvelopeDriftRecorder() {
         int num = 1;
         int nd;
         if (OPS_GetIntInput(&num, &nd) < 0) {
-          OPS_ResetCurrentInputArg(-1);
           break;
         }
         iNodes[iNodes.Size()] = nd;
@@ -129,7 +128,6 @@ void *OPS_EnvelopeDriftRecorder() {
         int num = 1;
         int nd;
         if (OPS_GetIntInput(&num, &nd) < 0) {
-          OPS_ResetCurrentInputArg(-1);
           break;
         }
         jNodes[iNodes.Size()] = nd;

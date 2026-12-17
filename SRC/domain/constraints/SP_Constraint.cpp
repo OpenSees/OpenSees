@@ -117,8 +117,6 @@ int OPS_HomogeneousBC_X()
     while (OPS_GetNumRemainingInputArgs() > 0) {
 	int fix;
 	if (OPS_GetIntInput(&numdata, &fix) < 0) {
-	    // back one arg
-	    OPS_ResetCurrentInputArg(-1);
 	    break;
 	}
 	fixity[fixity.Size()] = fix;
@@ -167,8 +165,6 @@ int OPS_HomogeneousBC_Y()
     while (OPS_GetNumRemainingInputArgs() > 0) {
 	int fix;
 	if (OPS_GetIntInput(&numdata, &fix) < 0) {
-	    // back one arg
-	    OPS_ResetCurrentInputArg(-1);
 	    break;
 	}
 	fixity[fixity.Size()] = fix;
@@ -217,8 +213,6 @@ int OPS_HomogeneousBC_Z()
     while (OPS_GetNumRemainingInputArgs() > 0) {
 	int fix;
 	if (OPS_GetIntInput(&numdata, &fix) < 0) {
-	    // back one arg
-	    OPS_ResetCurrentInputArg(-1);
 	    break;
 	}
 	fixity[fixity.Size()] = fix;

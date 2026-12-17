@@ -191,7 +191,6 @@ OPS_EnvelopeElementRecorder()
                 int num = 1;
                 int el;
                 if (OPS_GetIntInput(&num, &el) < 0) {
-                    OPS_ResetCurrentInputArg(-1);
                     break;
                 }
                 elements[numEle++] = el;
@@ -248,7 +247,6 @@ OPS_EnvelopeElementRecorder()
                 int num = 1;
                 int dof;
                 if (OPS_GetIntInput(&num, &dof) < 0) {
-                    OPS_ResetCurrentInputArg(-1);
                     break;
                 }
                 dofs[numDOF++] = dof - 1;

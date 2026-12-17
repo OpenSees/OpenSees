@@ -247,7 +247,6 @@ OPS_ElementRecorderRMS()
                 int num = 1;
                 int dof;
                 if (OPS_GetIntInput(&num, &dof) < 0) {
-                    OPS_ResetCurrentInputArg(-1);
                     break;
                 }
                 dofs[numDOF++] = dof - 1;

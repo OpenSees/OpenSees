@@ -185,7 +185,6 @@ OPS_EnvelopeNodeRecorder()
                 int num = 1;
                 int ts;
                 if (OPS_GetIntInput(&num, &ts) < 0) {
-                    OPS_ResetCurrentInputArg(-1);
                     break;
                 }
                 timeseries[numTimeSeries++] = ts;
@@ -213,7 +212,6 @@ OPS_EnvelopeNodeRecorder()
                 int num = 1;
                 int nd;
                 if (OPS_GetIntInput(&num, &nd) < 0) {
-                    OPS_ResetCurrentInputArg(-1);
                     break;
                 }
                 nodes[numNodes++] = nd;
@@ -270,7 +268,6 @@ OPS_EnvelopeNodeRecorder()
                 int num = 1;
                 int dof;
                 if (OPS_GetIntInput(&num, &dof) < 0) {
-                    OPS_ResetCurrentInputArg(-1);
                     break;
                 }
                 dofs[numDOF++] = dof - 1;
