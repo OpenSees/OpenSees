@@ -21,20 +21,24 @@
 // Written: Akiri Seki
 // Created: Dec 2026
 //
-// Description: FatigueSection wraps another section and fails selected
-// response dofs (P, Mz, Vy, My, Vz, T; all responses of the wrapped
-// section if none are given). Once failed, each failed dof keeps 1e-8 of
-// the current force and of the initial stiffness, as FatigueMaterial
-// does. There are two fatigue modes, both driven from the analysis
-// script:
+// Description: FatigueSection wraps another section and fails every
+// response of it at once, as a fiber section whose fibers all fracture.
+// Once failed, the section keeps 1e-8 of the current force and of the
+// initial stiffness of the wrapped section, as FatigueMaterial does; the
+// mass is kept. There are two fatigue modes, both driven from the
+// analysis script:
 //
 // 1. Default: Coffin-Manson relationship and Miner's rule (modified
 //    rainflow counting of FatigueMaterial) applied to a deformation the
 //    script passes after each converged step through the parameter
 //    "deformation", e.g. the normalized chord deformation of Seki and
-//    Simpson (2025), J. Struct. Eng., 151(8): 04025108.
+//    Simpson (2025), J. Struct. Eng., 151(8): 04025108. Only the first
+//    update after each converged step is counted.
 // 2. -manual: no damage counting; the script fails the section through
 //    the parameter "fail".
+//
+// Sensitivities (DDM) of the wrapped section are passed through; the
+// damage itself is not differentiated.
 //
 // See OpenSees documentation for examples.
 
@@ -54,7 +58,7 @@ class FatigueSection : public SectionForceDeformation
     // manual = true: failure only through the "fail" parameter, and the
     // Coffin-Manson parameters are not used
     FatigueSection(int tag, SectionForceDeformation &theSection,
-                   const ID &failCodes, bool manual = false,
+                   bool manual = false,
                    double E0 = 0.0307, double m = -0.481,
                    double Dmax = 1.0,
                    double minDef = -1.0e16, double maxDef = 1.0e16);
@@ -68,6 +72,8 @@ class FatigueSection : public SectionForceDeformation
     const Vector &getStressResultant(void);
     const Matrix &getSectionTangent(void);
     const Matrix &getInitialTangent(void);
+
+    double getRho(void);
 
     int   commitState(void);
     int   revertToLastCommit(void);
@@ -89,11 +95,19 @@ class FatigueSection : public SectionForceDeformation
     int setParameter(const char **argv, int argc, Parameter &param);
     int updateParameter(int parameterID, Information &info);
 
+    // sensitivity of the wrapped section (DDM)
+    const Vector &getStressResultantSensitivity(int gradIndex, bool conditional);
+    const Vector &getSectionDeformationSensitivity(int gradIndex);
+    const Matrix &getSectionTangentSensitivity(int gradIndex);
+    const Matrix &getInitialTangentSensitivity(int gradIndex);
+    double getRhoSensitivity(int gradIndex);
+    int commitSensitivity(const Vector &sectionDeformationGradient,
+                          int gradIndex, int numGrads);
+
     bool isFailed(void) const {return failed;}
 
   private:
-    int setFailedRows(void);
-    const Matrix &scaleRows(const Matrix &k);
+    void allocate(void);
     int axialRow(void);
 
     // Coffin-Manson + Miner's rule to calculate fatigue damage (not used with -manual)
@@ -105,10 +119,9 @@ class FatigueSection : public SectionForceDeformation
     void setDamageState(const Vector &v);
 
     SectionForceDeformation *theSection;
-    ID failCodes;     // section response codes that fail
-    ID failedRow;     // 1 if row i of the section response fails
     bool failed;
     bool manual;      // true: failure only through "fail"
+    bool counted;     // deformation already counted since the last commit
 
     // Coffin-Manson parameters and deformation limits
     double E0;
@@ -136,8 +149,8 @@ class FatigueSection : public SectionForceDeformation
     // for recording ranges (SRx) and number of cycles (NCx)
     double SR1, NC1, SR2, NC2, SR3, NC3;
 
-    Vector *s;        // scaled stress resultant
-    Matrix *ks;       // scaled tangent
+    Vector *s;        // stress resultant (or its sensitivity) times 1e-8
+    Matrix *ks;       // tangent (or its sensitivity) times 1e-8
 
     int otherDbTag;
 };

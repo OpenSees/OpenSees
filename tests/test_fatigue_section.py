@@ -1,13 +1,13 @@
 """
 Tests for the Fatigue section wrapper.
 
-The Fatigue section wraps another section. Once failed, the listed
-response codes keep only 1e-8 of their force and stiffness.
+The Fatigue section wraps another section. Once failed, every response
+of the wrapped section keeps only 1e-8 of its force and initial stiffness.
 
 - Default: the section counts Coffin-Manson + Miner damage from the
   normalized chord deformation the script passes each step through the
   "deformation" parameter, and fails when the damage reaches Dmax.
-- -manual: the script fails it by setting the "fail" parameter to 1,
+- -manual: the script fails it by setting the "fail" parameter to True,
   e.g. from the distance between two nodes.
 """
 
@@ -70,7 +70,7 @@ def build_arch(ip=1, use_fatigue=True):
 
     ops.section("Elastic", 1, E, A, I)
     if use_fatigue:
-        ops.section("Fatigue", 2, 1, "P", "-manual")
+        ops.section("Fatigue", 2, 1, "-manual")
     ops.beamIntegration("Lobatto", 1, 2 if use_fatigue else 1, NIP)
     ops.geomTransf("Corotational", 1)
     ops.element("forceBeamColumn", 1, 1, 2, 1, 1)
@@ -157,7 +157,7 @@ def test_failure_is_one_way_and_reported():
 BAR_DU = 0.01
 
 
-def build_bar(eleType="forceBeamColumn", ip=1, codes=("P",), fiber=False):
+def build_bar(eleType="forceBeamColumn", ip=1, fiber=False):
     ops.wipe()
     ops.model("basic", "-ndm", 2, "-ndf", 3)
     ops.node(1, 0.0, 0.0)
@@ -171,7 +171,7 @@ def build_bar(eleType="forceBeamColumn", ip=1, codes=("P",), fiber=False):
         ops.patch("rect", 1, 10, 1, -0.5, -5.0, 0.5, 5.0)   # area = A
     else:
         ops.section("Elastic", 1, E, A, I)
-    ops.section("Fatigue", 2, 1, *codes, "-manual")
+    ops.section("Fatigue", 2, 1, "-manual")
 
     ops.beamIntegration("Lobatto", 1, 2, NIP)
     ops.geomTransf("Linear", 1)
@@ -214,15 +214,14 @@ def test_disp_based_bar_loses_only_the_failed_weight(ip):
     assert axial_force() == pytest.approx(expected, rel=1e-8)
 
 
-@pytest.mark.parametrize("codes", [("Mz",), ("P", "Mz")])
-def test_cantilever_loses_moment(codes):
+def test_cantilever_loses_moment():
     ops.wipe()
     ops.model("basic", "-ndm", 2, "-ndf", 3)
     ops.node(1, 0.0, 0.0)
     ops.node(2, L, 0.0)
     ops.fix(1, 1, 1, 1)
     ops.section("Elastic", 1, E, A, I)
-    ops.section("Fatigue", 2, 1, *codes, "-manual")
+    ops.section("Fatigue", 2, 1, "-manual")
     ops.beamIntegration("Lobatto", 1, 2, NIP)
     ops.geomTransf("Linear", 1)
     ops.element("forceBeamColumn", 1, 1, 2, 1, 1)
@@ -250,7 +249,7 @@ def test_3d_bar_loses_axial_force():
     ops.fix(1, 1, 1, 1, 1, 1, 1)
     ops.fix(2, 0, 1, 1, 1, 1, 1)
     ops.section("Elastic", 1, E, A, I, I, 11200.0, 2 * I)
-    ops.section("Fatigue", 2, 1, "P", "-manual")
+    ops.section("Fatigue", 2, 1, "-manual")
     ops.beamIntegration("Lobatto", 1, 2, NIP)
     ops.geomTransf("Linear", 1, 0.0, 0.0, 1.0)
     ops.element("forceBeamColumn", 1, 1, 2, 1, 1)
@@ -283,7 +282,7 @@ def test_failed_tangent_uses_initial_stiffness():
     ops.uniaxialMaterial("Steel01", 1, fy, E, b)
     ops.section("Fiber", 1)
     ops.patch("rect", 1, 10, 1, -0.5, -5.0, 0.5, 5.0)   # area = A
-    ops.section("Fatigue", 2, 1, "P", "Mz", "-manual")
+    ops.section("Fatigue", 2, 1, "-manual")
     ops.beamIntegration("Lobatto", 1, 2, NIP)
     ops.geomTransf("Linear", 1)
     ops.element("forceBeamColumn", 1, 1, 2, 1, 1)
@@ -308,8 +307,8 @@ def test_failed_tangent_uses_initial_stiffness():
 
 
 @pytest.mark.parametrize("ndm", [2, 3])
-def test_no_codes_fails_all_rows(ndm):
-    # no codes: every response of the wrapped section fails (incl. T in 3D)
+def test_fails_all_rows(ndm):
+    # every response of the wrapped section fails (incl. T in 3D)
     ops.wipe()
     if ndm == 2:
         ops.model("basic", "-ndm", 2, "-ndf", 3)
@@ -381,15 +380,15 @@ def test_save_restore_keeps_failure(tmp_path):
     assert abs(force_restored) < 1.0e-3
 
 
-def test_unknown_code_is_rejected():
+def test_dofs_are_rejected():
+    # the section always fails all responses; listing dofs is an error
     ops.wipe()
     ops.model("basic", "-ndm", 2, "-ndf", 3)
     ops.section("Elastic", 1, E, A, I)
-    # a 2D elastic section without shear has no Vy response
     with pytest.raises(Exception):
-        ops.section("Fatigue", 2, 1, "Vy", "-manual")
+        ops.section("Fatigue", 2, 1, "P", "-manual")
     with pytest.raises(Exception):
-        ops.section("Fatigue", 3, 1, "Vy")
+        ops.section("Fatigue", 3, 1, "Mz")
 
 
 # ----------------------------------------------------------------------
@@ -430,7 +429,7 @@ def impose_history(node, dof, values):
     ops.analysis("Static")
 
 
-def build_cm_bar(history, options=(), k=1.0, codes=("P",)):
+def build_cm_bar(history, options=(), k=1.0):
     """Straight forceBeamColumn bar whose node 2 follows dbar = history."""
     ops.wipe()
     ops.model("basic", "-ndm", 2, "-ndf", 3)
@@ -439,7 +438,7 @@ def build_cm_bar(history, options=(), k=1.0, codes=("P",)):
     ops.fix(1, 1, 1, 1)
     ops.fix(2, 0, 1, 1)
     ops.section("Elastic", 1, E, A, I)
-    ops.section("Fatigue", 2, 1, *codes, *options)   # Coffin-Manson is the default
+    ops.section("Fatigue", 2, 1, *options)   # Coffin-Manson is the default
     ops.beamIntegration("Lobatto", 1, 2, NIP)
     ops.geomTransf("Linear", 1)
     ops.element("forceBeamColumn", 1, 1, 2, 1, 1)
@@ -530,24 +529,74 @@ def test_coffin_manson_constant_amplitude_life():
     assert abs(axial_force()) < 1.0e-6 * E * A * amplitude
 
 
-def test_no_codes_default_mode():
-    # without codes the damage is counted the same way, and on failure the
-    # moment goes as well as the axial force
-    amplitude = 0.005
-    history = path_history([amplitude, -amplitude] * 30, 0.0005)
+def test_deformation_counted_once_per_step():
+    # only the first deformation update after each converged step counts;
+    # a repeated update must not add a false reversal
+    history = path_history(VARIABLE_PEAKS, 0.0005, offset=0.00013)
 
-    build_cm_bar(history, codes=("P", "Mz"))
-    _, damage_codes, failed_codes = run_cm_bar(len(history))
+    build_cm_bar(history)
+    _, damage_once, failed_once = run_cm_bar(len(history))
 
-    build_cm_bar(history, codes=())
-    _, damage_all, failed_all = run_cm_bar(len(history))
+    build_cm_bar(history)
+    L0 = distance_between_nodes(1, 2)
+    damage_twice, failed_twice = [], []
+    for _ in range(len(damage_once)):
+        assert ops.analyze(1) == 0
+        d = (distance_between_nodes(1, 2) - L0) / L0
+        ops.updateParameter(2, d)
+        ops.updateParameter(2, 0.5 * d)        # ignored
+        damage_twice.append(ops.eleResponse(1, "section", 1, "damage")[0])
+        failed_twice.append(section_failed(1, 1))
 
-    assert damage_all == pytest.approx(damage_codes, rel=1e-12, abs=1e-15)
-    assert failed_all == failed_codes
-    assert failed_all[-1] == 1.0
-    k = section_stiffness(1, 1, 2)
-    assert k[0][0] == pytest.approx(RESIDUAL * E * A, rel=1e-12)
-    assert k[1][1] == pytest.approx(RESIDUAL * E * I, rel=1e-12)
+    assert damage_twice == pytest.approx(damage_once, rel=1e-12, abs=1e-15)
+    assert failed_twice == failed_once
+
+
+def sensitivity_bar(use_fatigue):
+    """Elastic fiber bar under an axial load; DDM on the fiber E."""
+    ops.wipe()
+    ops.model("basic", "-ndm", 2, "-ndf", 3)
+    ops.node(1, 0.0, 0.0)
+    ops.node(2, L, 0.0)
+    ops.fix(1, 1, 1, 1)
+    ops.fix(2, 0, 1, 1)
+    ops.uniaxialMaterial("Elastic", 1, E)
+    ops.section("Fiber", 1)
+    ops.patch("rect", 1, 10, 1, -0.5, -5.0, 0.5, 5.0)   # area = A
+    if use_fatigue:
+        ops.section("Fatigue", 2, 1)
+    ops.beamIntegration("Lobatto", 1, 2 if use_fatigue else 1, NIP)
+    ops.geomTransf("Linear", 1)
+    ops.element("forceBeamColumn", 1, 1, 2, 1, 1)
+    ops.parameter(1, "element", 1, "material", 1, "E")
+
+    ops.timeSeries("Linear", 1)
+    ops.pattern("Plain", 1, 1)
+    ops.load(2, 100.0, 0.0, 0.0)
+    ops.constraints("Plain")
+    ops.numberer("RCM")
+    ops.system("BandGeneral")
+    ops.test("NormDispIncr", 1.0e-12, 50)
+    ops.algorithm("Newton")
+    ops.integrator("LoadControl", 0.1)
+    ops.analysis("Static")
+    ops.sensitivityAlgorithm("-computeAtEachStep")
+
+    sens = []
+    for _ in range(10):
+        assert ops.analyze(1) == 0
+        sens.append(ops.sensNodeDisp(2, 1, 1))
+    return ops.nodeDisp(2, 1), sens
+
+
+def test_sensitivity_forwarded():
+    u_ref, sens_ref = sensitivity_bar(False)
+    u, sens = sensitivity_bar(True)
+
+    assert u == pytest.approx(u_ref, rel=1e-12)
+    # du/dE = -u/E for u = P*L/(E*A)
+    assert sens[-1] == pytest.approx(-u / E, rel=1e-8)
+    assert sens == pytest.approx(sens_ref, rel=1e-10)
 
 
 def test_coffin_manson_monotonic_and_limits():
@@ -613,9 +662,9 @@ def test_coffin_manson_needs_axial_response():
     ops.section("Uniaxial", 1, 1, "Mz")      # bending only, no P
     # the default (Coffin-Manson) needs P for its tension check ...
     with pytest.raises(Exception):
-        ops.section("Fatigue", 2, 1, "Mz")
+        ops.section("Fatigue", 2, 1)
     # ... -manual does not
-    ops.section("Fatigue", 3, 1, "Mz", "-manual")
+    ops.section("Fatigue", 3, 1, "-manual")
 
 
 def test_manual_rejects_damage_options():
@@ -623,7 +672,7 @@ def test_manual_rejects_damage_options():
     ops.model("basic", "-ndm", 2, "-ndf", 3)
     ops.section("Elastic", 1, E, A, I)
     with pytest.raises(Exception):
-        ops.section("Fatigue", 2, 1, "P", "-manual", "-E0", 0.05)
+        ops.section("Fatigue", 2, 1, "-manual", "-E0", 0.05)
 
 
 def test_deformation_parameter_needs_default_mode():

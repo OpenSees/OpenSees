@@ -55,10 +55,9 @@ OPS_FatigueSection(void)
 {
   if (OPS_GetNumRemainingInputArgs() < 2) {
     opserr << "WARNING insufficient arguments\n";
-    opserr << "Want: section Fatigue tag? secTag? <code1? code2? ...>"
+    opserr << "Want: section Fatigue tag? secTag?"
            << " <-E0 E0?> <-m m?> <-Dmax Dmax?> <-min min?> <-max max?>\n"
-           << "  or: section Fatigue tag? secTag? <code1? code2? ...> -manual\n"
-           << "  (no codes: all responses of secTag fail)"
+           << "  or: section Fatigue tag? secTag? -manual"
            << endln;
     return 0;
   }
@@ -89,7 +88,6 @@ OPS_FatigueSection(void)
   double minDef = -1.0e16;
   double maxDef = 1.0e16;
 
-  ID codes(0, 6);
   while (OPS_GetNumRemainingInputArgs() > 0) {
     const char *type = OPS_GetString();
 
@@ -126,34 +124,10 @@ OPS_FatigueSection(void)
       continue;
     }
 
-    int code;
-    if (strcmp(type, "Mz") == 0)
-      code = SECTION_RESPONSE_MZ;
-    else if (strcmp(type, "P") == 0)
-      code = SECTION_RESPONSE_P;
-    else if (strcmp(type, "Vy") == 0)
-      code = SECTION_RESPONSE_VY;
-    else if (strcmp(type, "My") == 0)
-      code = SECTION_RESPONSE_MY;
-    else if (strcmp(type, "Vz") == 0)
-      code = SECTION_RESPONSE_VZ;
-    else if (strcmp(type, "T") == 0)
-      code = SECTION_RESPONSE_T;
-    else {
-      opserr << "WARNING invalid code " << type
-             << " (want P, Mz, Vy, My, Vz, or T)\n";
-      opserr << "section Fatigue: " << tag << endln;
-      return 0;
-    }
-    codes[codes.Size()] = code;
-  }
-
-  // no codes given: every response of the wrapped section fails
-  if (codes.Size() == 0) {
-    const ID &type = theSec->getType();
-    int order = theSec->getOrder();
-    for (int i = 0; i < order; i++)
-      codes[i] = type(i);
+    opserr << "WARNING section Fatigue " << tag
+           << ": FatigueSection fails all responses of the wrapped section;"
+           << " remove \"" << type << "\"" << endln;
+    return 0;
   }
 
   if (manual && damageOption) {
@@ -162,7 +136,7 @@ OPS_FatigueSection(void)
     return 0;
   }
 
-  FatigueSection *theSection = new FatigueSection(tag, *theSec, codes, manual,
+  FatigueSection *theSection = new FatigueSection(tag, *theSec, manual,
                                                   E0, m, Dmax, minDef, maxDef);
   if (theSection->getOrder() == 0) {
     // constructor reported the problem
@@ -174,12 +148,12 @@ OPS_FatigueSection(void)
 }
 
 FatigueSection::FatigueSection(int tag, SectionForceDeformation &theSec,
-                               const ID &codes, bool isManual,
+                               bool isManual,
                                double e0, double slope_m, double dmax,
                                double defMin, double defMax)
   : SectionForceDeformation(tag, SEC_TAG_FatigueSection),
-    theSection(0), failCodes(codes), failedRow(0), failed(false),
-    manual(isManual), E0(e0), m(slope_m), Dmax(dmax),
+    theSection(0), failed(false), manual(isManual), counted(false),
+    E0(e0), m(slope_m), Dmax(dmax),
     minDef(defMin), maxDef(defMax),
     s(0), ks(0), otherDbTag(0)
 {
@@ -198,11 +172,7 @@ FatigueSection::FatigueSection(int tag, SectionForceDeformation &theSec,
     return;
   }
 
-  if (this->setFailedRows() < 0) {
-    delete theSection;
-    theSection = 0;
-    return;
-  }
+  this->allocate();
 
   // the pseudo-peak check of the damage counting needs the axial force
   if (!manual && this->axialRow() < 0) {
@@ -217,8 +187,8 @@ FatigueSection::FatigueSection(int tag, SectionForceDeformation &theSec,
 
 FatigueSection::FatigueSection()
   : SectionForceDeformation(0, SEC_TAG_FatigueSection),
-    theSection(0), failCodes(0), failedRow(0), failed(false),
-    manual(false), E0(0.0307), m(-0.481), Dmax(1.0),
+    theSection(0), failed(false), manual(false), counted(false),
+    E0(0.0307), m(-0.481), Dmax(1.0),
     minDef(-1.0e16), maxDef(1.0e16),
     s(0), ks(0), otherDbTag(0)
 {
@@ -235,42 +205,17 @@ FatigueSection::~FatigueSection()
     delete ks;
 }
 
-// Mark which rows of the wrapped section response fail, and size the
-// work storage. Returns -1 if a code is not in the wrapped section.
-int
-FatigueSection::setFailedRows(void)
+// Size the work storage to the order of the wrapped section
+void
+FatigueSection::allocate(void)
 {
-  const ID &type = theSection->getType();
   int order = theSection->getOrder();
-
-  failedRow.resize(order);
-  failedRow.Zero();
-
-  for (int j = 0; j < failCodes.Size(); j++) {
-    bool found = false;
-    for (int i = 0; i < order; i++) {
-      if (type(i) == failCodes(j)) {
-        failedRow(i) = 1;
-        found = true;
-      }
-    }
-    if (!found) {
-      opserr << "FatigueSection::FatigueSection -- section "
-             << theSection->getTag() << " has no response with code " << failCodes(j)
-             << " (1 Mz, 2 P, 3 Vy, 4 My, 5 Vz, 6 T); section Fatigue: "
-             << this->getTag() << endln;
-      return -1;
-    }
-  }
-
   if (s == 0 || s->Size() != order) {
     if (s != 0) delete s;
     if (ks != 0) delete ks;
     s = new Vector(order);
     ks = new Matrix(order, order);
   }
-
-  return 0;
 }
 
 // Row of the axial force P in the wrapped section response, or -1
@@ -283,19 +228,6 @@ FatigueSection::axialRow(void)
     if (type(i) == SECTION_RESPONSE_P)
       return i;
   return -1;
-}
-
-// Scale the failed rows of a wrapped-section matrix by 1e-8
-const Matrix &
-FatigueSection::scaleRows(const Matrix &k)
-{
-  *ks = k;
-  int order = ks->noRows();
-  for (int i = 0; i < order; i++)
-    if (failedRow(i) == 1)
-      for (int j = 0; j < order; j++)
-        (*ks)(i, j) *= 1.0e-8;
-  return *ks;
 }
 
 void
@@ -647,10 +579,7 @@ FatigueSection::getStressResultant(void)
     return sWrapped;
 
   *s = sWrapped;
-  int order = s->Size();
-  for (int i = 0; i < order; i++)
-    if (failedRow(i) == 1)
-      (*s)(i) *= 1.0e-8;
+  *s *= 1.0e-8;
   return *s;
 }
 
@@ -661,21 +590,33 @@ FatigueSection::getSectionTangent(void)
     return theSection->getSectionTangent();
   // as FatigueMaterial: once failed, the residual is a fraction of the
   // initial tangent, so it does not depend on the state at failure
-  return this->scaleRows(theSection->getInitialTangent());
+  *ks = theSection->getInitialTangent();
+  *ks *= 1.0e-8;
+  return *ks;
 }
 
 const Matrix &
 FatigueSection::getInitialTangent(void)
 {
-  const Matrix &kWrapped = theSection->getInitialTangent();
   if (!failed)
-    return kWrapped;
-  return this->scaleRows(kWrapped);
+    return theSection->getInitialTangent();
+  *ks = theSection->getInitialTangent();
+  *ks *= 1.0e-8;
+  return *ks;
+}
+
+// the mass is kept after failure
+double
+FatigueSection::getRho(void)
+{
+  return theSection->getRho();
 }
 
 int
 FatigueSection::commitState(void)
 {
+  // a new converged step: the next deformation may be counted
+  counted = false;
   return theSection->commitState();
 }
 
@@ -690,6 +631,7 @@ int
 FatigueSection::revertToStart(void)
 {
   failed = false;
+  counted = false;
   this->resetDamage();
   return theSection->revertToStart();
 }
@@ -698,9 +640,10 @@ SectionForceDeformation *
 FatigueSection::getCopy(void)
 {
   FatigueSection *theCopy = new FatigueSection(this->getTag(), *theSection,
-                                               failCodes, manual,
+                                               manual,
                                                E0, m, Dmax, minDef, maxDef);
   theCopy->failed = failed;
+  theCopy->counted = counted;
 
   static Vector state(damageStateSize);
   this->getDamageState(state);
@@ -761,8 +704,23 @@ FatigueSection::updateParameter(int parameterID, Information &info)
   }
 
   if (parameterID == 2 && !manual) {
-    // one converged step of the deformation history; failure between
-    // peaks is only allowed while the wrapped section is in tension
+    // one converged step of the deformation history: count only the
+    // first update after each commit, so that a repeated update, or an
+    // update after a step that did not converge, adds no false reversal
+    if (counted) {
+      static bool warned = false;
+      if (!warned) {
+        opserr << "WARNING FatigueSection: section " << this->getTag()
+               << " - deformation already passed since the last converged"
+               << " step; ignored (warned once)\n";
+        warned = true;
+      }
+      return 0;
+    }
+    counted = true;
+
+    // failure between peaks is only allowed while the wrapped section is
+    // in tension
     bool wasFailed = failed;
     bool tension = theSection->getStressResultant()(this->axialRow()) > 0.0;
     this->countDamage(info.theDouble, tension);
@@ -773,6 +731,59 @@ FatigueSection::updateParameter(int parameterID, Information &info)
   }
 
   return -1;
+}
+
+// Sensitivity (DDM): passed through to the wrapped section and, once
+// failed, reduced the same way as the force and the tangent. The damage
+// itself is not differentiated.
+const Vector &
+FatigueSection::getStressResultantSensitivity(int gradIndex, bool conditional)
+{
+  const Vector &dsdh = theSection->getStressResultantSensitivity(gradIndex, conditional);
+  if (!failed)
+    return dsdh;
+  *s = dsdh;
+  *s *= 1.0e-8;
+  return *s;
+}
+
+const Vector &
+FatigueSection::getSectionDeformationSensitivity(int gradIndex)
+{
+  return theSection->getSectionDeformationSensitivity(gradIndex);
+}
+
+const Matrix &
+FatigueSection::getSectionTangentSensitivity(int gradIndex)
+{
+  if (!failed)
+    return theSection->getSectionTangentSensitivity(gradIndex);
+  *ks = theSection->getInitialTangentSensitivity(gradIndex);
+  *ks *= 1.0e-8;
+  return *ks;
+}
+
+const Matrix &
+FatigueSection::getInitialTangentSensitivity(int gradIndex)
+{
+  if (!failed)
+    return theSection->getInitialTangentSensitivity(gradIndex);
+  *ks = theSection->getInitialTangentSensitivity(gradIndex);
+  *ks *= 1.0e-8;
+  return *ks;
+}
+
+double
+FatigueSection::getRhoSensitivity(int gradIndex)
+{
+  return theSection->getRhoSensitivity(gradIndex);
+}
+
+int
+FatigueSection::commitSensitivity(const Vector &defGrad, int gradIndex,
+                                  int numGrads)
+{
+  return theSection->commitSensitivity(defGrad, gradIndex, numGrads);
 }
 
 Response *
@@ -849,12 +860,10 @@ FatigueSection::sendSelf(int cTag, Channel &theChannel)
   if (otherDbTag == 0)
     otherDbTag = theChannel.getDbTag();
 
-  int numCodes = failCodes.Size();
-
   static ID data(7);
   data(0) = this->getTag();
   data(1) = otherDbTag;
-  data(2) = numCodes;
+  data(2) = counted ? 1 : 0;
   data(3) = failed ? 1 : 0;
   data(4) = theSection->getClassTag();
   data(6) = manual ? 1 : 0;
@@ -870,12 +879,6 @@ FatigueSection::sendSelf(int cTag, Channel &theChannel)
   res += theChannel.sendID(this->getDbTag(), cTag, data);
   if (res < 0) {
     opserr << "FatigueSection::sendSelf -- could not send data ID\n";
-    return res;
-  }
-
-  res += theChannel.sendID(otherDbTag, cTag, failCodes);
-  if (res < 0) {
-    opserr << "FatigueSection::sendSelf -- could not send codes\n";
     return res;
   }
 
@@ -913,17 +916,10 @@ FatigueSection::recvSelf(int cTag, Channel &theChannel,
 
   this->setTag(data(0));
   otherDbTag = data(1);
-  int numCodes = data(2);
+  counted = (data(2) == 1);
   failed = (data(3) == 1);
   int secClassTag = data(4);
   manual = (data(6) == 1);
-
-  failCodes.resize(numCodes);
-  res += theChannel.recvID(otherDbTag, cTag, failCodes);
-  if (res < 0) {
-    opserr << "FatigueSection::recvSelf -- could not receive codes\n";
-    return res;
-  }
 
   if (!manual) {
     static Vector state(damageStateSize);
@@ -955,8 +951,7 @@ FatigueSection::recvSelf(int cTag, Channel &theChannel,
     return res;
   }
 
-  if (this->setFailedRows() < 0)
-    return -1;
+  this->allocate();
 
   return res;
 }
@@ -969,26 +964,6 @@ FatigueSection::Print(OPS_Stream &s, int flag)
     s << "\"name\": \"" << this->getTag() << "\", ";
     s << "\"type\": \"FatigueSection\", ";
     s << "\"section\": \"" << theSection->getTag() << "\", ";
-    s << "\"dof\": [";
-    for (int i = 0; i < failCodes.Size(); i++) {
-      if (failCodes(i) == 2)
-        s << "\"P\"";
-      else if (failCodes(i) == 3)
-        s << "\"Vy\"";
-      else if (failCodes(i) == 5)
-        s << "\"Vz\"";
-      else if (failCodes(i) == 6)
-        s << "\"T\"";
-      else if (failCodes(i) == 4)
-        s << "\"My\"";
-      else if (failCodes(i) == 1)
-        s << "\"Mz\"";
-      else
-        s << "\"" << failCodes(i) << "\"";
-      if (i < failCodes.Size() - 1)
-        s << ", ";
-    }
-    s << "], ";
     if (manual) {
       s << "\"manual\": 1, ";
     } else {
@@ -1008,7 +983,6 @@ FatigueSection::Print(OPS_Stream &s, int flag)
 
   s << "\nFatigueSection, tag: " << this->getTag() << endln;
   s << "\tSection, tag: " << theSection->getTag() << endln;
-  s << "\tFail codes (1 Mz, 2 P, 3 Vy, 4 My, 5 Vz, 6 T): " << failCodes;
   if (manual) {
     s << "\tFailure: manual (fail parameter)" << endln;
   } else {
