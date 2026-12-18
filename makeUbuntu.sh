@@ -137,6 +137,8 @@ CMAKE_OPTS+=(-DCMAKE_TOOLCHAIN_FILE="$(pwd)/${BUILD_DIR}/build/Release/generator
 # LD_LIBRARY_PATH; static MKL has the kernels built in and needs no libiomp5
 if [[ -n "$MKLROOT" && -d "$MKLROOT" ]]; then
     CMAKE_OPTS+=(-DMKL_LINK=static -DMKL_INTERFACE_FULL=intel_lp64 -DMKL_THREADING=sequential)
+    # find_package(LAPACK) also picks MKL when MKLROOT is set, shared + threaded by default
+    CMAKE_OPTS+=(-DBLA_STATIC=ON -DBLA_VENDOR=Intel10_64lp_seq)
     # BLACS for the parallel build must match the MPI (MKL's default is Intel MPI)
     mpicc --showme:version >/dev/null 2>&1 && CMAKE_OPTS+=(-DMKL_MPI=openmpi)
 fi
