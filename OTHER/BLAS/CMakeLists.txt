@@ -1,7 +1,12 @@
 add_library(BLAS OBJECT)
 
+# sgemm, cgemm, zgemm: reference BLAS (Reference-LAPACK v3.12.0), only for the
+# MUMPS low-rank code (lr_common), which references them, when OpenSees uses
+# these bundled BLAS/LAPACK instead of a system library
+
 target_sources(BLAS
     PRIVATE
+        cgemm.f
         dasum.f
         daxpy.f
         dcopy.f
@@ -28,6 +33,8 @@ target_sources(BLAS
         dtrmv.f
         dtrsm.f
         dtrsv.f
+        sgemm.f
+        zgemm.f
         dtrtrs.f
         dzasum.f
         dznrm2.f

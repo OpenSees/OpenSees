@@ -33,12 +33,24 @@ jobs:
           pip install conan
           conan profile detect --force
           gcc --version | head -1; gfortran --version | head -1; cmake --version | head -1
+      - name: Cache MUMPS
+        uses: actions/cache@v4
+        with:
+          path: build_deps
+          key: mumps-manylinux_2_28-${{ hashFiles('makeUbuntuDEPS.sh') }}
+      - name: MUMPS (sequential)
+        run: |
+          # the system LAPACK is only needed to configure MUMPS; OpenSees itself keeps
+          # its bundled BLAS/LAPACK (CMAKE_DISABLE_FIND_PACKAGE_LAPACK below), so the
+          # binaries do not depend on a LAPACK library
+          dnf install -y lapack-devel blas-devel
+          ./makeUbuntuDEPS.sh --no-parallel --jobs 8 || { tail -100 build_deps/mumps-seq.log; exit 1; }
       - name: build OpenSees & OpenSeesPy
         run: |
           export CMAKE_POLICY_VERSION_MINIMUM=3.5
           conan install . --build=missing
           PY=/usr/bin/python3.11
-          cmake -S . -B build/Release -DCMAKE_TOOLCHAIN_FILE=build/Release/generators/conan_toolchain.cmake -DCMAKE_BUILD_TYPE=Release -DPython_EXECUTABLE=$PY -DPython3_EXECUTABLE=$PY
+          cmake -S . -B build/Release -DCMAKE_TOOLCHAIN_FILE=build/Release/generators/conan_toolchain.cmake -DCMAKE_BUILD_TYPE=Release -DPython_EXECUTABLE=$PY -DPython3_EXECUTABLE=$PY -DMUMPS_SEQ_DIR=$PWD/build_deps/mumps-seq/install -DCMAKE_DISABLE_FIND_PACKAGE_LAPACK=ON
           cd build/Release
           cmake --build . --target OpenSees -j8
           cmake --build . --target OpenSeesPy -j8
@@ -75,6 +87,10 @@ jobs:
           if ldd OpenSees_Ubuntu/bin/OpenSees | grep -E "libgfortran|libquadmath|libstdc\+\+|libgcc_s"; then
             echo "FAIL: OpenSees still links a gcc runtime library dynamically"; exit 1
           fi
+          # nor a BLAS/LAPACK library (bundled ones are compiled in)
+          if ldd OpenSees_Ubuntu/bin/OpenSees OpenSees_Ubuntu/bin/opensees.so | grep -E "liblapack|libblas|libopenblas"; then
+            echo "FAIL: OpenSees links a BLAS/LAPACK library dynamically"; exit 1
+          fi
       - name: Upload Artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -98,13 +114,22 @@ jobs:
         run: |
           pip install conan
           conan profile detect --force	  
+      - name: Cache MUMPS
+        uses: actions/cache@v4
+        with:
+          path: build_deps
+          key: mumps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('makeMacDEPS.sh') }}
+      - name: MUMPS (sequential)
+        run: |
+          export FC=/opt/homebrew/bin/gfortran-13
+          ./makeMacDEPS.sh --no-parallel --jobs 3 || { tail -100 build_deps/mumps-seq.log; exit 1; }
       - name: 2.3.2. Building the OpenSees Applications and Python module
         run: |
           export FC=/opt/homebrew/bin/gfortran-13
           export CMAKE_POLICY_VERSION_MINIMUM=3.5
           conan install . --build=missing
           # libgfortran is linked statically by CMakeLists.txt (no LDFLAGS needed)
-          cmake -S . -B build/Release -DCMAKE_TOOLCHAIN_FILE=build/Release/generators/conan_toolchain.cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=$HOME/bin
+          cmake -S . -B build/Release -DCMAKE_TOOLCHAIN_FILE=build/Release/generators/conan_toolchain.cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=$HOME/bin -DMUMPS_SEQ_DIR=$PWD/build_deps/mumps-seq/install
           cd build/Release
           cmake --build . --target OpenSees -j8
           cmake --build . --target OpenSeesPy -j8
@@ -115,6 +140,12 @@ jobs:
           export PYTHONPATH="./build/Release"
           python3 -c "import sys; print(sys.path)"
           python3 ./EXAMPLES/ExamplePython/example_variable_analysis.py
+      - name: Run pytest in tests/ folder
+        run: |
+          python3 -m pip install pytest
+          cp build/Release/opensees.so tests/
+          cd tests
+          pytest -v
       - name: Install (same layout as makeMac.sh)
         run: |
           # bin/OpenSees, bin/opensees.so, library/init.tcl
@@ -160,15 +191,17 @@ jobs:
         run: |
           pip install conan
           conan profile detect --force	  
-      - name: MUMPS
+      - name: Cache MUMPS
+        uses: actions/cache@v4
+        with:
+          path: build_deps
+          key: mumps-${{ runner.os }}-${{ hashFiles('makeWINDEPS.bat') }}
+      - name: MUMPS (sequential)
         shell: cmd
         run: |
-          git clone https://github.com/OpenSees/mumps.git
-          cd mumps
           call "C:\Program Files (x86)\Intel\oneAPI\setvars.bat" intel64 mod
-          cmake -S . -B build -G Ninja -Darith=d -DCMAKE_MSVC_RUNTIME_LIBRARY="MultiThreaded" -DCMAKE_EXE_LINKER_FLAGS="/link /FORCE:MULTIPLE"  -DCMAKE_SHARED_LINKER_FLAGS="/link /FORCE:MULTIPLE"	  
-          cd build
-          cmake --build . --config Release
+          call makeWINDEPS.bat --no-parallel
+          if errorlevel 1 ( type build_deps\mumps-seq.log & exit /b 1 )
       - name: 2.2.2. Building the OpenSees Applications and Python module
         shell: cmd
         run: |
@@ -176,7 +209,7 @@ jobs:
           conan install . -s arch=x86_64 -s compiler.runtime=static --build=missing -c tools.cmake.cmaketoolchain:generator=Ninja
           if errorlevel 1 exit /b 1
           call "C:\Program Files (x86)\Intel\oneAPI\setvars.bat" intel64 mod
-          cmake.exe -S . -B build/Release -G "Ninja"  -DCMAKE_TOOLCHAIN_FILE=build/Release/generators/conan_toolchain.cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_MSVC_RUNTIME_LIBRARY="MultiThreaded" -DCMAKE_Fortran_COMPILER="ifx" -DBLA_STATIC=ON  -DMKL_LINK=static -DMKL_INTERFACE_FULL=intel_lp64  -DMUMPS_DIR="..\..\mumps\build" -DCMAKE_EXE_LINKER_FLAGS="/FORCE:MULTIPLE" -DCMAKE_SHARED_LINKER_FLAGS="/FORCE:MULTIPLE" -DCMAKE_NINJA_FORCE_RESPONSE_FILE=ON
+          cmake.exe -S . -B build/Release -G "Ninja"  -DCMAKE_TOOLCHAIN_FILE=build/Release/generators/conan_toolchain.cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_MSVC_RUNTIME_LIBRARY="MultiThreaded" -DCMAKE_Fortran_COMPILER="ifx" -DBLA_STATIC=ON  -DMKL_LINK=static -DMKL_INTERFACE_FULL=intel_lp64  -DMUMPS_SEQ_DIR="%CD%\build_deps\mumps-seq\install" -DCMAKE_EXE_LINKER_FLAGS="/FORCE:MULTIPLE" -DCMAKE_SHARED_LINKER_FLAGS="/FORCE:MULTIPLE" -DCMAKE_NINJA_FORCE_RESPONSE_FILE=ON
           if errorlevel 1 exit /b 1
           cd build/Release
           cmake --build . --config Release --target OpenSees -j8
@@ -204,7 +237,7 @@ jobs:
           element truss 1 1 2 1.0 1
           timeSeries Linear 1
           pattern Plain 1 1 { load 2 10 0 }
-          system UmfPack
+          system SparseDirect
           numberer RCM
           constraints Plain
           integrator LoadControl 1
@@ -223,6 +256,14 @@ jobs:
           $env:PYTHONPATH = "./install/bin/"
           python -c "import sys; print(sys.path)"
           python ./EXAMPLES/ExamplePython/example_variable_analysis.py
+      - name: Run pytest in tests/ folder
+        shell: pwsh
+        run: |
+          python -m pip install pytest
+          $env:PYTHONPATH = "$PWD/install/bin"
+          cd tests
+          python -m pytest -v
+          if ($LASTEXITCODE -ne 0) { exit 1 }
       - name: Upload Artifacts
         uses: actions/upload-artifact@v4
         with:
