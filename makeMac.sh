@@ -3,7 +3,7 @@
 # Build OpenSees, OpenSeesPy (and OpenSeesSP/OpenSeesMP if MUMPS given) on MacOS.
 #
 # Usage: makeMac.sh [--arch arm64|x86_64] [--mumps <mumps dir>] [--no-deps]
-#                   [--prefix <install dir>] [--jobs <n>] [--no-clean]
+#                   [--prefix <install dir>] [--jobs <n>] [--no-clean] [--no-parallel]
 #
 #   --arch     build for a specific architecture using conan profile
 #              macos-arm64 or macos-x86_64-gcc (must exist in ~/.conan2/profiles).
@@ -11,6 +11,8 @@
 #   --mumps    parallel MUMPS build or install folder for OpenSeesSP & OpenSeesMP
 #              (needs MPI). Default: the one makeMacDEPS.sh builds, if MPI found.
 #   --no-deps  do not run makeMacDEPS.sh (sequential & parallel MUMPS).
+#   --no-parallel  do not build OpenSeesSP & OpenSeesMP (nor the parallel MUMPS),
+#              even if MPI is installed.
 #   --prefix   install folder. Default: $HOME/bin/OpenSeesLatest[_<arch>]
 #   --jobs     parallel compile jobs. Default: number of cores.
 #   --no-clean keep the existing build folders (faster rebuilds).
@@ -26,7 +28,7 @@
 #           brew install libomp
 
 usage() {
-    sed -n '5,21p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '5,23p' "$0" | sed 's/^# \{0,1\}//'
     exit 1
 }
 
@@ -52,6 +54,7 @@ OUTPUT_DIR=""
 ARCH=""
 MUMPS_DIR=""
 DEPS=1
+PARALLEL=1
 JOBS="$(sysctl -n hw.ncpu 2>/dev/null || echo 4)"
 CLEAN=1
 
@@ -84,6 +87,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         --no-deps)
             DEPS=0
+            shift
+            ;;
+        --no-parallel)
+            PARALLEL=0
             shift
             ;;
         --prefix|-p)
@@ -133,12 +140,16 @@ SCALAPACK_LIBRARIES=""
 if [[ $DEPS -eq 1 ]]; then
     DEPS_ARGS=(--jobs "$JOBS")
     [[ -n "$ARCH" ]] && DEPS_ARGS+=(--arch "$ARCH")
+    [[ $PARALLEL -eq 0 ]] && DEPS_ARGS+=(--no-parallel)
     ./makeMacDEPS.sh "${DEPS_ARGS[@]}" || die "makeMacDEPS.sh failed."
     MUMPS_PAR_DIR=""
     source "build_deps${ARCH:+_$ARCH}/deps.env" || die "no deps.env from makeMacDEPS.sh"
     # an explicit --mumps wins over the parallel MUMPS built by makeMacDEPS.sh
     [[ -z "$MUMPS_DIR" ]] && MUMPS_DIR="$MUMPS_PAR_DIR"
 fi
+
+# --no-parallel: no OpenSeesSP/MP (also ignores --mumps and an older parallel MUMPS)
+[[ $PARALLEL -eq 0 ]] && MUMPS_DIR=""
 
 # OpenSeesSP/MP share OpenSees' object libraries, so with the sequential MUMPS
 # they get their own build folder

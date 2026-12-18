@@ -3,11 +3,13 @@
 # Build OpenSees, OpenSeesPy (and OpenSeesSP/OpenSeesMP if MUMPS given) on Ubuntu.
 #
 # Usage: makeUbuntu.sh [--mumps <mumps dir>] [--no-deps] [--prefix <install dir>]
-#                      [--jobs <n>] [--no-clean]
+#                      [--jobs <n>] [--no-clean] [--no-parallel]
 #
 #   --mumps    parallel MUMPS build or install folder for OpenSeesSP & OpenSeesMP
 #              (needs MPI). Default: the one makeUbuntuDEPS.sh builds, if MPI found.
 #   --no-deps  do not run makeUbuntuDEPS.sh (sequential & parallel MUMPS).
+#   --no-parallel  do not build OpenSeesSP & OpenSeesMP (nor the parallel MUMPS),
+#              even if MPI is installed.
 #   --prefix   install folder. Default: $HOME/bin/OpenSees
 #   --jobs     parallel compile jobs. Default: number of cores.
 #   --no-clean keep the existing build folders (faster rebuilds).
@@ -22,7 +24,7 @@
 # see OpenSeesAWS-Ubuntu22.04.sh for a full machine setup.
 
 usage() {
-    sed -n '5,18p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '5,20p' "$0" | sed 's/^# \{0,1\}//'
     exit 1
 }
 
@@ -45,6 +47,7 @@ BUILD_DIR="build"
 OUTPUT_DIR="$HOME/bin/OpenSees"
 MUMPS_DIR=""
 DEPS=1
+PARALLEL=1
 JOBS="$(nproc 2>/dev/null || echo 4)"
 CLEAN=1
 
@@ -57,6 +60,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         --no-deps)
             DEPS=0
+            shift
+            ;;
+        --no-parallel)
+            PARALLEL=0
             shift
             ;;
         --prefix|-p)
@@ -95,12 +102,17 @@ conan profile detect --exist-ok || die "conan profile detect failed"
 MUMPS_SEQ_DIR=""
 SCALAPACK_LIBRARIES=""
 if [[ $DEPS -eq 1 ]]; then
-    ./makeUbuntuDEPS.sh --jobs "$JOBS" || die "makeUbuntuDEPS.sh failed."
+    DEPS_ARGS=(--jobs "$JOBS")
+    [[ $PARALLEL -eq 0 ]] && DEPS_ARGS+=(--no-parallel)
+    ./makeUbuntuDEPS.sh "${DEPS_ARGS[@]}" || die "makeUbuntuDEPS.sh failed."
     MUMPS_PAR_DIR=""
     source build_deps/deps.env || die "no build_deps/deps.env from makeUbuntuDEPS.sh"
     # an explicit --mumps wins over the parallel MUMPS built by makeUbuntuDEPS.sh
     [[ -z "$MUMPS_DIR" ]] && MUMPS_DIR="$MUMPS_PAR_DIR"
 fi
+
+# --no-parallel: no OpenSeesSP/MP (also ignores --mumps and an older parallel MUMPS)
+[[ $PARALLEL -eq 0 ]] && MUMPS_DIR=""
 
 # OpenSeesSP/MP share OpenSees' object libraries, so with the sequential MUMPS
 # they get their own build folder
