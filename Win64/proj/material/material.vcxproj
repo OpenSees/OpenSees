@@ -625,6 +625,7 @@
     <ClCompile Include="..\..\..\SRC\material\section\NDFiberSection3d.cpp" />
     <ClCompile Include="..\..\..\SRC\material\section\ParallelSection.cpp" />
     <ClCompile Include="..\..\..\SRC\material\section\SectionAggregator.cpp" />
+    <ClCompile Include="..\..\..\SRC\material\section\FatigueSection.cpp" />
     <ClCompile Include="..\..\..\SRC\material\section\SectionForceDeformation.cpp" />
     <ClCompile Include="..\..\..\SRC\material\section\TclModelBuilderSectionCommand.cpp" />
     <ClCompile Include="..\..\..\SRC\material\section\repres\cell\Cell.cpp" />
@@ -1064,6 +1065,7 @@
     <ClInclude Include="..\..\..\SRC\material\section\NDFiberSection3d.h" />
     <ClInclude Include="..\..\..\SRC\material\section\ParallelSection.h" />
     <ClInclude Include="..\..\..\SRC\material\section\SectionAggregator.h" />
+    <ClInclude Include="..\..\..\SRC\material\section\FatigueSection.h" />
     <ClInclude Include="..\..\..\SRC\material\section\SectionForceDeformation.h" />
     <ClInclude Include="..\..\..\SRC\material\section\repres\cell\Cell.h" />
     <ClInclude Include="..\..\..\SRC\material\section\repres\cell\CircSectionCell.h" />

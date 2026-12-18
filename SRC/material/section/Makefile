@@ -9,6 +9,7 @@ OBJS       = SectionForceDeformation.o \
 	ElasticTubeSection3d.o \
 	GenericSection1d.o \
 	SectionAggregator.o \
+	FatigueSection.o \
 	ParallelSection.o \
 	PipeSection.o \
 	ElasticPlateSection.o \
