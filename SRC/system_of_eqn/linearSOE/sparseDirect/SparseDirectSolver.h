@@ -37,7 +37,12 @@
 // triangle is passed to the back end; the solver checks at each
 // factorization that the matrix really is symmetric and warns once if not.
 //
+// With -reuse the matrix values are compared with those of the last
+// factorization and, if identical, the factorization is reused (no extra
+// memory: the backend copy of the values is compared while it is filled).
+//
 //   system SparseDirect <-unsymm | -symm | -spd> <-backend accelerate|pardiso|mumps|superlu>
+//                       <-reuse>
 
 #include <SparseGenColLinSolver.h>
 #include <vector>
@@ -49,7 +54,7 @@ class SparseDirectSolver : public SparseGenColLinSolver
   public:
     enum Backend { Auto = 0, Accelerate = 1, Pardiso = 2, Mumps = 3 };
 
-    SparseDirectSolver(int backend = Auto, int matType = 0);
+    SparseDirectSolver(int backend = Auto, int matType = 0, bool reuse = false);
     ~SparseDirectSolver();
 
     int solve(void);
@@ -67,6 +72,8 @@ class SparseDirectSolver : public SparseGenColLinSolver
 
     int backendType;
     int matType;
+    bool reuse;           // skip factorization if the values are unchanged
+    bool haveFactor;      // backend holds a factorization of 'values'
     SparseDirectBackend *theBackend;
 
     // backend storage: CSC, sorted rows, full or lower triangle; entry p of

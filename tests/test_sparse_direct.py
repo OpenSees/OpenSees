@@ -81,6 +81,8 @@ def test_linear_matches_bandgeneral(args):
 @pytest.mark.parametrize("args", [
     ("SparseDirect", "-unsymm"),
     ("SparseDirect", "-symm"),
+    ("SparseDirect", "-unsymm", "-reuse"),
+    ("SparseDirect", "-symm", "-reuse"),
 ])
 def test_nonlinear_matches_bandgeneral(args):
     # J2 plasticity: values change every iteration, pattern does not, so this
@@ -251,3 +253,34 @@ def test_mumps_option_needs_value():
     _quad_mesh()
     with pytest.raises(Exception):
         ops.system("Mumps", "-ICNTL14")
+
+
+# -reuse: refactor only when the matrix values change
+
+def _transient(system_args, steps=20):
+    # linear elastic, constant dt: the effective stiffness never changes
+    tip = _quad_mesh()
+    for n in range(1, 13*9 + 1):
+        ops.mass(n, 1.0e-3, 1.0e-3)
+    ops.constraints("Plain")
+    ops.numberer("RCM")
+    ops.system(*system_args)
+    ops.test("NormDispIncr", 1.0e-10, 10, 0)
+    ops.algorithm("Newton")
+    ops.integrator("Newmark", 0.5, 0.25)
+    ops.analysis("Transient")
+    out = []
+    for _ in range(steps):
+        assert ops.analyze(1, 0.01) == 0
+        out.append(ops.nodeDisp(tip[0], 2))
+    return out
+
+
+@pytest.mark.parametrize("args", [
+    ("SparseDirect", "-reuse"),
+    ("SparseDirect", "-spd", "-reuse"),
+    ("SparseDirect", "-symm", "-reuse"),
+])
+def test_reuse_transient_matches_bandgeneral(args):
+    ref = _transient(("BandGeneral",))
+    _close(_transient(args), ref)

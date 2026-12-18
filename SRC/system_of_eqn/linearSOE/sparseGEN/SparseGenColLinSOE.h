@@ -36,6 +36,7 @@
 //
 // What: "@(#) SparseGenColLinSOE.h, revA"
 
+#include <vector>
 #include <LinearSOE.h>
 #include <Vector.h>
 
@@ -103,7 +104,9 @@ class SparseGenColLinSOE : public LinearSOE
     bool factored;
     
   private:
-
+    // addA() work array: position in A of each row of the column being
+    // assembled, -1 otherwise (see SPARSEGENCOL_MARKER_ASSEMBLY in the .cpp)
+    std::vector<int> rowPos;
 };
 
 

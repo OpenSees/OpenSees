@@ -45,6 +45,7 @@ OPS_SparseDirectSolver(void)
 {
   int matType = SparseDirectBackend::Unsymmetric;
   int backend = SparseDirectSolver::Auto;
+  bool reuse = false;
 
   while (OPS_GetNumRemainingInputArgs() > 0) {
     std::string arg = OPS_GetString();
@@ -54,6 +55,8 @@ OPS_SparseDirectSolver(void)
       matType = SparseDirectBackend::Symmetric;
     } else if (arg == "-spd" || arg == "-SPD") {
       matType = SparseDirectBackend::SPD;
+    } else if (arg == "-reuse") {
+      reuse = true;
     } else if (arg == "-backend") {
       if (OPS_GetNumRemainingInputArgs() < 1) {
 	opserr << "WARNING system SparseDirect -backend needs a name: accelerate, pardiso, mumps or superlu\n";
@@ -93,7 +96,7 @@ OPS_SparseDirectSolver(void)
 
   SparseGenColLinSolver *theSolver = 0;
   if (backend >= 0 && SparseDirectSolver::isAvailable(backend)) {
-    theSolver = new SparseDirectSolver(backend, matType);
+    theSolver = new SparseDirectSolver(backend, matType, reuse);
   } else {
     if (backend == SparseDirectSolver::Auto && !sparseDirectFallbackReported) {
       opserr << "system SparseDirect - no Accelerate, PARDISO or MUMPS in this build, using SuperLU\n";
@@ -132,9 +135,10 @@ SparseDirectSolver::isAvailable(int backend)
 }
 
 
-SparseDirectSolver::SparseDirectSolver(int backend, int type)
+SparseDirectSolver::SparseDirectSolver(int backend, int type, bool reuseFactor)
   :SparseGenColLinSolver(SOLVER_TAGS_SparseDirectSolver),
-   backendType(backend), matType(type), theBackend(0),
+   backendType(backend), matType(type), reuse(reuseFactor), haveFactor(false),
+   theBackend(0),
    symmetryWarned(false)
 {
 
@@ -264,6 +268,7 @@ SparseDirectSolver::setSize(void)
   }
 
   values.resize(rowIndex.size());
+  haveFactor = false;
   symmetryWarned = false;
 
   if (theBackend->analyze(n, colStart.data(), rowIndex.data()) < 0) {
@@ -320,14 +325,30 @@ SparseDirectSolver::solve(void)
     return 0;
 
   if (theSOE->factored == false) {
-    this->checkSymmetry();
-
     const double *A = theSOE->A;
-    for (size_t p = 0; p < soePos.size(); p++)
-      values[p] = A[soePos[p]];
+    bool same = reuse && haveFactor;
+    if (same) {
+      // compare with the values last factored while copying; exact
+      // comparison (a NaN always counts as a change)
+      for (size_t p = 0; p < soePos.size(); p++) {
+	double a = A[soePos[p]];
+	if (a != values[p]) {
+	  same = false;
+	  values[p] = a;
+	}
+      }
+    } else {
+      for (size_t p = 0; p < soePos.size(); p++)
+	values[p] = A[soePos[p]];
+    }
 
-    if (theBackend->factor(values.data()) < 0)
-      return -2;
+    if (!same) {
+      this->checkSymmetry();
+      haveFactor = false;
+      if (theBackend->factor(values.data()) < 0)
+	return -2;
+      haveFactor = true;
+    }
     theSOE->factored = true;
   }
 
@@ -341,9 +362,10 @@ SparseDirectSolver::solve(void)
 int
 SparseDirectSolver::sendSelf(int commitTag, Channel &theChannel)
 {
-  static ID data(2);
+  static ID data(3);
   data(0) = backendType;
   data(1) = matType;
+  data(2) = reuse ? 1 : 0;
   return theChannel.sendID(0, commitTag, data);
 }
 
@@ -352,11 +374,13 @@ int
 SparseDirectSolver::recvSelf(int commitTag, Channel &theChannel,
 			     FEM_ObjectBroker &theBroker)
 {
-  static ID data(2);
+  static ID data(3);
   if (theChannel.recvID(0, commitTag, data) < 0)
     return -1;
   backendType = data(0);
   matType = data(1);
+  reuse = (data(2) != 0);
+  haveFactor = false;
   if (theBackend != 0) {
     delete theBackend;
     theBackend = 0;
