@@ -179,8 +179,15 @@ fi
 
 cmake -S . -B "${BUILD_DIR}" "${MAIN_OPTS[@]}" || die "CMake configure failed."
 
-cmake --build "${BUILD_DIR}" --parallel "${JOBS}" || die "CMake build failed."
+# OpenSees is EXCLUDE_FROM_ALL in CMakeLists.txt, so it must be named as a target
+cmake --build "${BUILD_DIR}" --target OpenSees --parallel "${JOBS}" || die "OpenSees build failed."
 cmake --build "${BUILD_DIR}" --target OpenSeesPy --parallel "${JOBS}" || die "OpenSeesPy build failed."
+
+# --no-deps --mumps: OpenSeesSP & OpenSeesMP in this build folder, as before
+if [[ -n "$MUMPS_DIR" && -z "$MPI_BUILD_DIR" ]]; then
+    cmake --build "${BUILD_DIR}" --target OpenSeesSP OpenSeesMP --parallel "${JOBS}" \
+        || die "OpenSeesSP/OpenSeesMP build failed."
+fi
 
 cmake --install "${BUILD_DIR}" --prefix "${OUTPUT_DIR}" || die "CMake install failed."
 
