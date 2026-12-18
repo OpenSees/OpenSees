@@ -530,7 +530,7 @@ int PFEMSolver_Mumps::setSize()
 
     // analysis
     sid.n = M->n;
-    sid.nz = M->nzmax;
+    sid.nz = M->p[M->n];   // entries stored, not the capacity nzmax
     sid.a = M->x;
     if(sid.irn != 0) delete [] sid.irn;
     if(sid.jcn != 0) delete [] sid.jcn;

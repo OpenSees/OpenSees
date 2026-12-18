@@ -90,6 +90,7 @@ class SparseGenColLinSOE : public LinearSOE
 #endif
 #endif
     friend class PFEMSolver;
+    friend class SparseDirectSolver;
 
   protected:
     int size;            // order of A

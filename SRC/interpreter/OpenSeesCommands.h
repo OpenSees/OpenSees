@@ -494,6 +494,7 @@ void* OPS_TimeSeriesIntegrator();
 void* OPS_BandGenLinLapack();
 void* OPS_BandSPDLinLapack();
 void* OPS_SuperLUSolver();
+void* OPS_SparseDirectSolver();
 void* OPS_ProfileSPDLinDirectSolver();
 void* OPS_UmfpackGenLinSolver();
 void* OPS_DiagonalDirectSolver();

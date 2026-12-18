@@ -203,6 +203,7 @@ extern void *OPS_MillerNewton(void);
 extern void *OPS_SecantNewton(void);
 extern void *OPS_PeriodicNewton(void);
 extern void *OPS_LinearAlgorithm(void);
+extern void *OPS_SparseDirectSolver(void);
 extern void *OPS_Broyden(void);
 extern void *OPS_BFGS(void);
 extern void *OPS_NewtonLineSearch(void);
@@ -310,7 +311,10 @@ extern void OPS_SetReliabilityDomain(ReliabilityDomain *);
 #include <PFEMCompressibleLinSOE.h>
 #ifdef _MUMPS
 #include <PFEMSolver_Mumps.h>
+// uses MPI_Bcast, so only in the MPI builds (sequential MUMPS has no MPI)
+#if defined(_PARALLEL_PROCESSING) || defined(_PARALLEL_INTERPRETERS)
 #include <PFEMCompressibleSolver_Mumps.h>
+#endif
 #endif
 
 #ifdef _THREADS
@@ -3338,7 +3342,7 @@ specifySOE(ClientData clientData, Tcl_Interp *interp, int argc, TCL_Char **argv)
 
       } else if (strcmp(argv[2],"-quasi-mumps")==0) {
 
-#ifdef _MUMPS
+#if defined(_MUMPS) && (defined(_PARALLEL_PROCESSING) || defined(_PARALLEL_INTERPRETERS))
 	  int relax = 20;
 	  if (argc > 3) {
 	      if (Tcl_GetInt(interp, argv[3], &relax) != TCL_OK) {
@@ -3348,7 +3352,10 @@ specifySOE(ClientData clientData, Tcl_Interp *interp, int argc, TCL_Char **argv)
 	  }
 	  PFEMCompressibleSolver_Mumps* theSolver = new PFEMCompressibleSolver_Mumps(relax,0,0);
           theSOE = new PFEMCompressibleLinSOE(*theSolver);
-#endif // _MUMPS
+#else
+	  opserr << "WARNING system PFEM -quasi-mumps needs a parallel (MPI) build\n";
+	  return TCL_ERROR;
+#endif
       }
   }
 
@@ -3505,6 +3512,14 @@ specifySOE(ClientData clientData, Tcl_Interp *interp, int argc, TCL_Char **argv)
 
   }
 #endif
+
+  // platform sparse direct solver: Accelerate, PARDISO, else SuperLU
+  else if (strcmp(argv[1],"SparseDirect") == 0) {
+    OPS_ResetInputNoBuilder(clientData, interp, 2, argc, argv, &theDomain);
+    theSOE = (LinearSOE *)OPS_SparseDirectSolver();
+    if (theSOE == 0)
+      return TCL_ERROR;
+  }
 
   // SPARSE GENERAL SOE * SOLVER
   else if ((strcmp(argv[1],"SparseGeneral") == 0) || (strcmp(argv[1],"SuperLU") == 0) ||
@@ -3779,7 +3794,7 @@ specifySOE(ClientData clientData, Tcl_Interp *interp, int argc, TCL_Char **argv)
 
 #ifdef _PARALLEL_PROCESSING
     MumpsParallelSolver *theSolver = new MumpsParallelSolver(icntl7, icntl14);
-    theSOE = new MumpsParallelSOE(*theSolver);
+    theSOE = new MumpsParallelSOE(*theSolver, matType);
 #elif _PARALLEL_INTERPRETERS
     MumpsParallelSolver *theSolver = new MumpsParallelSolver(icntl7, icntl14);
     MumpsParallelSOE *theParallelSOE = new MumpsParallelSOE(*theSolver, matType);

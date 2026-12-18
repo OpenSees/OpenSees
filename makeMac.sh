@@ -2,16 +2,22 @@
 #
 # Build OpenSees, OpenSeesPy (and OpenSeesSP/OpenSeesMP if MUMPS given) on MacOS.
 #
-# Usage: makeMac.sh [--arch arm64|x86_64] [--mumps <mumps build dir>]
+# Usage: makeMac.sh [--arch arm64|x86_64] [--mumps <mumps dir>] [--no-deps]
 #                   [--prefix <install dir>] [--jobs <n>] [--no-clean]
 #
 #   --arch     build for a specific architecture using conan profile
 #              macos-arm64 or macos-x86_64-gcc (must exist in ~/.conan2/profiles).
 #              Default: the native arch, using the conan "default" profile.
-#   --mumps    MUMPS build folder; needed (with MPI) for OpenSeesSP & OpenSeesMP.
+#   --mumps    parallel MUMPS build or install folder for OpenSeesSP & OpenSeesMP
+#              (needs MPI). Default: the one makeMacDEPS.sh builds, if MPI found.
+#   --no-deps  do not run makeMacDEPS.sh (sequential & parallel MUMPS).
 #   --prefix   install folder. Default: $HOME/bin/OpenSeesLatest[_<arch>]
 #   --jobs     parallel compile jobs. Default: number of cores.
-#   --no-clean keep the existing build folder (faster rebuilds).
+#   --no-clean keep the existing build folders (faster rebuilds).
+#
+# With the MUMPS from makeMacDEPS.sh, OpenSees & OpenSeesPy use the sequential
+# MUMPS (no MPI needed to run them) and OpenSeesSP & OpenSeesMP, which use the
+# parallel MUMPS, are built in a second build folder, <build folder>_mpi.
 #
 # Requires: conan >= 2, cmake, Xcode command line tools, gfortran (brew install gcc).
 #
@@ -20,7 +26,7 @@
 #           brew install libomp
 
 usage() {
-    sed -n '5,14p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '5,21p' "$0" | sed 's/^# \{0,1\}//'
     exit 1
 }
 
@@ -45,6 +51,7 @@ BUILD_DIR="build"
 OUTPUT_DIR=""
 ARCH=""
 MUMPS_DIR=""
+DEPS=1
 JOBS="$(sysctl -n hw.ncpu 2>/dev/null || echo 4)"
 CLEAN=1
 
@@ -74,6 +81,10 @@ while [[ $# -gt 0 ]]; do
             [[ -d "$2" ]] || die "MUMPS folder '$2' does not exist"
             MUMPS_DIR="$(cd "$2" && pwd)"   # must be absolute
             shift 2
+            ;;
+        --no-deps)
+            DEPS=0
+            shift
             ;;
         --prefix|-p)
             OUTPUT_DIR="$2"
@@ -113,12 +124,34 @@ else
         || die "conan profile '$CONAN_PROFILE' not found in ~/.conan2/profiles"
 fi
 
-echo "OpenSees build: arch=${ARCH:-native} profile=$CONAN_PROFILE build=$BUILD_DIR"
-echo "                install=$OUTPUT_DIR jobs=$JOBS mumps=${MUMPS_DIR:-none}"
+#
+# solver libraries: sequential MUMPS and, if MPI found, parallel MUMPS
+#
+
+MUMPS_SEQ_DIR=""
+SCALAPACK_LIBRARIES=""
+if [[ $DEPS -eq 1 ]]; then
+    DEPS_ARGS=(--jobs "$JOBS")
+    [[ -n "$ARCH" ]] && DEPS_ARGS+=(--arch "$ARCH")
+    ./makeMacDEPS.sh "${DEPS_ARGS[@]}" || die "makeMacDEPS.sh failed."
+    MUMPS_PAR_DIR=""
+    source "build_deps${ARCH:+_$ARCH}/deps.env" || die "no deps.env from makeMacDEPS.sh"
+    # an explicit --mumps wins over the parallel MUMPS built by makeMacDEPS.sh
+    [[ -z "$MUMPS_DIR" ]] && MUMPS_DIR="$MUMPS_PAR_DIR"
+fi
+
+# OpenSeesSP/MP share OpenSees' object libraries, so with the sequential MUMPS
+# they get their own build folder
+MPI_BUILD_DIR=""
+[[ -n "$MUMPS_SEQ_DIR" && -n "$MUMPS_DIR" ]] && MPI_BUILD_DIR="${BUILD_DIR}_mpi"
+
+echo "OpenSees build: arch=${ARCH:-native} profile=$CONAN_PROFILE build=$BUILD_DIR ${MPI_BUILD_DIR}"
+echo "                install=$OUTPUT_DIR jobs=$JOBS"
+echo "                mumps sequential=${MUMPS_SEQ_DIR:-none} parallel=${MUMPS_DIR:-none}"
 
 if [[ $CLEAN -eq 1 ]]; then
     echo "Cleaning up old build directory..."
-    rm -rf "${BUILD_DIR}"
+    rm -rf "${BUILD_DIR}" "${BUILD_DIR}_mpi"
 fi
 
 #
@@ -135,13 +168,33 @@ conan install . --output-folder="${BUILD_DIR}" --build=missing -s build_type=Rel
 CMAKE_OPTS=(-DCMAKE_BUILD_TYPE=Release)
 CMAKE_OPTS+=(-DCMAKE_TOOLCHAIN_FILE="${BUILD_DIR}/build/Release/generators/conan_toolchain.cmake")
 [[ -n "$ARCH" ]]      && CMAKE_OPTS+=(-DCMAKE_OSX_ARCHITECTURES="${ARCH}")
-[[ -n "$MUMPS_DIR" ]] && CMAKE_OPTS+=(-DMUMPS_DIR="${MUMPS_DIR}")
+[[ -n "$SCALAPACK_LIBRARIES" ]] && CMAKE_OPTS+=(-DSCALAPACK_LIBRARIES="${SCALAPACK_LIBRARIES}")
 
-cmake -S . -B "${BUILD_DIR}" "${CMAKE_OPTS[@]}" || die "CMake configure failed."
+MAIN_OPTS=("${CMAKE_OPTS[@]}")
+if [[ -n "$MUMPS_SEQ_DIR" ]]; then
+    MAIN_OPTS+=(-DMUMPS_SEQ_DIR="${MUMPS_SEQ_DIR}")
+elif [[ -n "$MUMPS_DIR" ]]; then
+    MAIN_OPTS+=(-DMUMPS_DIR="${MUMPS_DIR}")     # as before: OpenSeesSP/MP in this folder
+fi
+
+cmake -S . -B "${BUILD_DIR}" "${MAIN_OPTS[@]}" || die "CMake configure failed."
 
 cmake --build "${BUILD_DIR}" --parallel "${JOBS}" || die "CMake build failed."
 cmake --build "${BUILD_DIR}" --target OpenSeesPy --parallel "${JOBS}" || die "OpenSeesPy build failed."
 
 cmake --install "${BUILD_DIR}" --prefix "${OUTPUT_DIR}" || die "CMake install failed."
+
+#
+# OpenSeesSP & OpenSeesMP with the parallel MUMPS, in their own build folder
+#
+
+if [[ -n "$MPI_BUILD_DIR" ]]; then
+    cmake -S . -B "${MPI_BUILD_DIR}" "${CMAKE_OPTS[@]}" -DMUMPS_DIR="${MUMPS_DIR}" \
+        || die "CMake configure of ${MPI_BUILD_DIR} failed."
+    cmake --build "${MPI_BUILD_DIR}" --target OpenSeesSP OpenSeesMP --parallel "${JOBS}" \
+        || die "OpenSeesSP/OpenSeesMP build failed."
+    cp "${MPI_BUILD_DIR}/OpenSeesSP" "${MPI_BUILD_DIR}/OpenSeesMP" "${OUTPUT_DIR}/bin/" \
+        || die "copy of OpenSeesSP/OpenSeesMP failed."
+fi
 
 echo "Done. Installed to ${OUTPUT_DIR}/bin"

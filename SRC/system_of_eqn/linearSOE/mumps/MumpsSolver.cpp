@@ -48,42 +48,46 @@
 #endif
 
 #ifndef OPENSEES_INCLUDED_MPI
-#include <libseq\mpi.h>
+// sequential MUMPS: mpi.h from the MUMPS install's libseq stubs (include/mumps_seq)
+#include <mpi.h>
 #endif
+
+#define MUMPS_USE_COMM_WORLD -987654
 
 MumpsSolver::MumpsSolver(int ICNTL7, int ICNTL14)
   :LinearSOESolver(SOLVER_TAGS_MumpsSolver),
    theMumpsSOE(0)
 {
-
-  std::cerr << "MumpsSOlver - constructor\n";
-
   memset(&id, 0, sizeof(id));
 
   init = false;
   id.job=-1; 
   id.par=1; 
 
+#ifdef OPENSEES_INCLUDED_MPI
 #ifdef _OPENMPI
   //  id.comm_fortran=-987654;
   id.comm_fortran=0;
 #else
   id.comm_fortran=MPI_Comm_c2f(MPI_COMM_WORLD);
 #endif
+#else
+  id.comm_fortran=MUMPS_USE_COMM_WORLD;
+#endif
 
-  id.ICNTL(14) = ICNTL14;
-  id.ICNTL(7)=ICNTL7;;
+  // applied after the JOB=-1 initialization, which resets ICNTL to defaults
+  icntl7 = ICNTL7;
+  icntl14 = ICNTL14;
 
   needsSetSize = false;
 }
 
 MumpsSolver::~MumpsSolver()
 {
-  std::cerr << "MumpsSOlver - destructor\n";
-  opserr << "MumpsParallelSOlver::DESTRUCTOR - start\n";
-  id.job=-2; 
-  dmumps_c(&id); /* Terminate instance */
-  opserr << "MumpsParallelSOlver::DESTRUCTOR - end\n";
+  if (init == true) {
+    id.job=-2; 
+    dmumps_c(&id); /* Terminate instance */
+  }
 }
 
 int 
@@ -95,11 +99,13 @@ MumpsSolver::initializeMumps(void)
   else {
     
     if (init == false) {
-      std::cerr << "MumpsSOlver - initMumps\n";
       id.sym = theMumpsSOE->matType;
       id.job=-1; 
       dmumps_c(&id);
       init = true;
+
+      id.ICNTL(7) = icntl7;
+      id.ICNTL(14) = icntl14;
     }
     
     int nnz = theMumpsSOE->nnz;
@@ -133,12 +139,14 @@ MumpsSolver::initializeMumps(void)
       colA[i]--;
     }
 
+    // INFOG(1) < 0 is an error, > 0 only a warning
     int info = id.infog[0];
-    if (info != 0) {
+    if (info < 0) {
       opserr << "WARNING MumpsSolver::setSize(void)- ";
-      opserr << " Error " << info << " returned in substitution dmumps()\n";
+      opserr << " Error " << info << " returned in analysis dmumps()\n";
       return info;
     }
+    info = 0;
     
     needsSetSize = false;
     
@@ -211,25 +219,28 @@ MumpsSolver::solveAfterInitialization(void)
     colA[i]--;
   }
 
+  // INFOG(1) < 0 is an error, > 0 only a warning
   info = id.infog[0];
-  if (info != 0) {	
+  if (info < 0) {	
     opserr << "WARNING MumpsSolver::solve(void)- ";
-    opserr << " Error " << info << " returned in substitution dmumps()\n";
+    opserr << " Error " << info << " returned in dmumps()\n";
 	switch(info) {
 	  case -5:
-		opserr << " out of memory allocation error\n";
-      case -6:  
-		opserr << " cause: Matrix is Singular in Structure: check your model\n";
 	  case -7:
 		opserr << " out of memory allocation error\n";
+		break;
+	  case -6:  
+		opserr << " cause: Matrix is Singular in Structure: check your model\n";
+		break;
 	  case -8:
-		opserr << "Work array too small; use -ICNTL14 option, the default is -ICNTL 20 make 20 larger\n";
 	  case -9:
 		opserr << "Work array too small; use -ICNTL14 option, the default is -ICNTL 20 make 20 larger\n";
+		break;
 	  case -10:  
 		opserr << " cause: Matrix is Singular Numerically\n";
+		break;
 	  default:
-		  ;
+		break;
 	}
     return info;
   }

@@ -502,11 +502,36 @@ if(MPI_FOUND)
      set (MUMPS_LIBRARIES "")
   else()
      set (MUMPS_FLAG -D_MUMPS)
-     if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
-       set (MUMPS_LIBRARIES "${MUMPS_DIR}/dmumps.lib;${MUMPS_DIR}/mumps_common.lib;${MUMPS_DIR}/pord.lib")
-     else()
-       set (MUMPS_LIBRARIES "${MUMPS_DIR}/libdmumps.a;${MUMPS_DIR}/libmumps_common.a;${MUMPS_DIR}/libpord.a")
+
+     # MUMPS_DIR is either an install prefix (cmake --install: include/, lib/) or,
+     # as before, the build directory of the scivision MUMPS CMake build, with the
+     # libraries at its top and the headers in _deps/mumps-src (older builds) or
+     # _deps/mumps_upstream-src (mumps-superbuild)
+     set (MUMPS_INCLUDE_DIR "")
+     foreach(_dir "${MUMPS_DIR}/include" "${MUMPS_DIR}/_deps/mumps-src/include" "${MUMPS_DIR}/_deps/mumps_upstream-src/include")
+       if(NOT MUMPS_INCLUDE_DIR AND EXISTS "${_dir}/dmumps_c.h")
+         set (MUMPS_INCLUDE_DIR "${_dir}")
+       endif()
+     endforeach()
+     if(NOT MUMPS_INCLUDE_DIR)
+       message(WARNING "MUMPS_DIR=${MUMPS_DIR}: dmumps_c.h not found in include/ or _deps/mumps-src/include")
+       set (MUMPS_INCLUDE_DIR "${MUMPS_DIR}/_deps/mumps-src/include")
      endif()
+
+     set (MUMPS_LIBRARIES "")
+     foreach(_lib dmumps mumps_common pord)
+       find_library(MUMPS_${_lib}_LIBRARY NAMES ${_lib} lib${_lib}
+                    PATHS "${MUMPS_DIR}/lib" "${MUMPS_DIR}/lib64" "${MUMPS_DIR}" NO_DEFAULT_PATH)
+       if(MUMPS_${_lib}_LIBRARY)
+         list(APPEND MUMPS_LIBRARIES ${MUMPS_${_lib}_LIBRARY})
+       elseif(CMAKE_SYSTEM_NAME STREQUAL "Windows")
+         list(APPEND MUMPS_LIBRARIES "${MUMPS_DIR}/${_lib}.lib")
+       else()
+         list(APPEND MUMPS_LIBRARIES "${MUMPS_DIR}/lib${_lib}.a")
+       endif()
+     endforeach()
+     message(STATUS "MUMPS (parallel) include: ${MUMPS_INCLUDE_DIR}")
+     message(STATUS "MUMPS (parallel) libraries: ${MUMPS_LIBRARIES}")
 
   endif()
 
@@ -522,6 +547,48 @@ if(MPI_FOUND AND DEFINED MUMPS_DIR)
 else()
   set(OPS_BUILD_PARALLEL FALSE)
   message(STATUS "MPI or MUMPS_DIR missing .. OpenSeesSP and OpenSeesMP will not be built")
+endif()
+
+#
+# Sequential MUMPS (no MPI) for OpenSees and OpenSeesPy:
+#   -DMUMPS_SEQ_DIR=<install prefix of a MUMPS build with MUMPS_parallel=off>
+#   (e.g. github.com/scivision/mumps-superbuild, cmake --install)
+# OpenSeesSP/MP link the same OpenSees object libraries against MPI and the
+# parallel MUMPS (-DMUMPS_DIR), so they are built in a separate build directory.
+#
+
+set(OPS_MUMPS_SEQ FALSE)
+if(DEFINED MUMPS_SEQ_DIR)
+  if(OPS_BUILD_PARALLEL)
+    message(WARNING "MUMPS_SEQ_DIR is set: OpenSeesSP and OpenSeesMP are not built in this build directory, configure another one with -DMUMPS_DIR for them")
+    set(OPS_BUILD_PARALLEL FALSE)
+  endif()
+
+  set(MUMPS_SEQ_LIBRARIES "")
+  # link order matters for static libraries
+  foreach(_lib dmumps mumps_common pord metis GKlib mpiseq_fortran mpiseq_c)
+    find_library(MUMPS_SEQ_${_lib}_LIBRARY NAMES ${_lib} lib${_lib}
+                 PATHS "${MUMPS_SEQ_DIR}/lib" "${MUMPS_SEQ_DIR}/lib64" NO_DEFAULT_PATH)
+    if(MUMPS_SEQ_${_lib}_LIBRARY)
+      list(APPEND MUMPS_SEQ_LIBRARIES ${MUMPS_SEQ_${_lib}_LIBRARY})
+    elseif(_lib MATCHES "^(dmumps|mumps_common|mpiseq_c|mpiseq_fortran)$")
+      message(FATAL_ERROR "MUMPS_SEQ_DIR=${MUMPS_SEQ_DIR}: lib${_lib} not found, is this a sequential (MUMPS_parallel=off) install?")
+    endif()
+  endforeach()
+
+  if(NOT EXISTS "${MUMPS_SEQ_DIR}/include/dmumps_c.h" OR NOT EXISTS "${MUMPS_SEQ_DIR}/include/mumps_seq/mpi.h")
+    message(FATAL_ERROR "MUMPS_SEQ_DIR=${MUMPS_SEQ_DIR}: include/dmumps_c.h or include/mumps_seq/mpi.h not found")
+  endif()
+
+  # usage requirements for the code that calls MUMPS; kept off the global include
+  # path as the MUMPS include dir also holds METIS 5 headers and a stub mpi.h
+  add_library(OPS_MumpsSeq INTERFACE)
+  target_include_directories(OPS_MumpsSeq INTERFACE
+    "${MUMPS_SEQ_DIR}/include" "${MUMPS_SEQ_DIR}/include/mumps_seq")
+  target_compile_definitions(OPS_MumpsSeq INTERFACE _MUMPS _MUMPS_SEQ)
+
+  set(OPS_MUMPS_SEQ TRUE)
+  message(STATUS "Sequential MUMPS: ${MUMPS_SEQ_DIR}")
 endif()
 
 
@@ -551,6 +618,44 @@ endif()
 
 message(STATUS "SCALAPACK_LIBRARIES=${SCALAPACK_LIBRARIES}")
 
+#
+# Platform sparse direct solvers used by "system SparseDirect"
+#   macOS          : Apple Accelerate (on by default)
+#   x86-64 with MKL: Intel oneMKL PARDISO (on if MKL was found above)
+# with neither, system SparseDirect falls back to SuperLU
+#
+
+set(OPS_SPARSE_DIRECT_LIBRARIES "")
+set(OPS_SPARSE_DIRECT_DEFINITIONS "")
+
+if(APPLE)
+  option(OPS_USE_ACCELERATE "Use Apple Accelerate sparse solvers for system SparseDirect" ON)
+  # Apple's Sparse solver headers declare their API only for clang (they need its
+  # overloadable attribute): with gcc (e.g. makeMac.sh --arch x86_64) SparseDirect
+  # uses MUMPS or SuperLU instead
+  if(OPS_USE_ACCELERATE AND NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    message(STATUS "SparseDirect: Apple Accelerate needs clang, not ${CMAKE_CXX_COMPILER_ID}: not used")
+  elseif(OPS_USE_ACCELERATE)
+    find_library(ACCELERATE_FRAMEWORK Accelerate)
+    if(ACCELERATE_FRAMEWORK)
+      list(APPEND OPS_SPARSE_DIRECT_LIBRARIES ${ACCELERATE_FRAMEWORK})
+      list(APPEND OPS_SPARSE_DIRECT_DEFINITIONS _ACCELERATE_SPARSE)
+      message(STATUS "SparseDirect: Apple Accelerate enabled")
+    endif()
+  endif()
+endif()
+
+option(OPS_USE_PARDISO "Use Intel oneMKL PARDISO for system SparseDirect when MKL is found" ON)
+if(OPS_USE_PARDISO AND MKL_FOUND AND TARGET MKL::MKL)
+  list(APPEND OPS_SPARSE_DIRECT_LIBRARIES MKL::MKL)
+  list(APPEND OPS_SPARSE_DIRECT_DEFINITIONS _PARDISO)
+  message(STATUS "SparseDirect: Intel oneMKL PARDISO enabled")
+endif()
+
+if(NOT OPS_SPARSE_DIRECT_DEFINITIONS)
+  message(STATUS "SparseDirect: no Accelerate or PARDISO, system SparseDirect will use SuperLU")
+endif()
+
 #get_cmake_property(_variableNames VARIABLES)
 #list (SORT _variableNames)
 #foreach (_variableName ${_variableNames})
@@ -570,8 +675,10 @@ target_link_libraries(OPS_Numerics INTERFACE
        ${TRIANGLE_LIBRARIES}
        ${AMD_LIBRARIES}
        ${ITPACK_LIBRARIES}
+       ${MUMPS_SEQ_LIBRARIES}
        ${LAPACK_LIBRARIES}
        ${EIGENAPI_LIBRARIES}
+       ${OPS_SPARSE_DIRECT_LIBRARIES}
 )
 
 set(TCL_LIBRARIES ${TCL_LIBRARY})
@@ -592,6 +699,10 @@ add_library(OPS_Utilities          OBJECT)
 add_library(OPS_ModelBuilder       OBJECT)
 add_library(OPS_Domain             OBJECT)
 add_library(OPS_SysOfEqn           OBJECT)
+target_compile_definitions(OPS_SysOfEqn PRIVATE ${OPS_SPARSE_DIRECT_DEFINITIONS})
+if(TARGET MKL::MKL AND "_PARDISO" IN_LIST OPS_SPARSE_DIRECT_DEFINITIONS)
+  target_link_libraries(OPS_SysOfEqn PRIVATE MKL::MKL)   # mkl.h and MKL_INT definitions
+endif()
 add_library(OPS_SysOfEqnPython     OBJECT)
 #add_library(OPS_SysOfEqnSP        OBJECT)
 add_library(OPS_Analysis           OBJECT)
@@ -809,7 +920,7 @@ if(OPS_BUILD_PARALLEL)
     )
 
 
-    target_include_directories(OpenSeesSP PRIVATE ${MUMPS_DIR}/_deps/mumps-src/include ${MPI_CXX_INCLUDE_DIRS})
+    target_include_directories(OpenSeesSP PRIVATE ${MUMPS_INCLUDE_DIR} ${MPI_CXX_INCLUDE_DIRS})
     target_compile_options(OpenSeesSP PRIVATE ${MPI_CXX_COMPILE_FLAGS})
 
     if (DEFINED OPENMPI)
@@ -869,7 +980,7 @@ if(OPS_BUILD_PARALLEL)
       ${OPS_SRC_DIR}/domain/subdomain/ShadowSubdomain.cpp
     )
 
-    target_include_directories(OpenSeesMP PRIVATE ${MUMPS_DIR}/_deps/mumps-src/include ${MPI_CXX_INCLUDE_DIRS})
+    target_include_directories(OpenSeesMP PRIVATE ${MUMPS_INCLUDE_DIR} ${MPI_CXX_INCLUDE_DIRS})
 
     target_compile_options(OpenSeesMP PRIVATE ${MPI_CXX_COMPILE_FLAGS})
 
@@ -935,6 +1046,15 @@ if (OPS_PYTHON_STABLE_ABI)
   target_link_libraries(OpenSeesPy Python::SABIModule)
 else()
   target_link_libraries(OpenSeesPy ${Python_LIBRARIES})
+endif()
+
+# sequential MUMPS headers and _MUMPS for the code calling it (libraries come via OPS_Numerics)
+if(OPS_MUMPS_SEQ)
+  foreach(_target OPS_SysOfEqn OPS_PFEM OPS_INTERPRETER OPS_InterpTcl)
+    target_link_libraries(${_target} PRIVATE OPS_MumpsSeq)
+  endforeach()
+  target_link_libraries(OpenSees OPS_MumpsSeq)
+  target_link_libraries(OpenSeesPy OPS_MumpsSeq)
 endif()
 
 

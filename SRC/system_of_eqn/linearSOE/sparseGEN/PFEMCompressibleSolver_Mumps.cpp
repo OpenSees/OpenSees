@@ -180,7 +180,7 @@ PFEMCompressibleSolver_Mumps::solve()
 
 	// lhs
 	sid.n = H->n;
-	sid.nz = H->nzmax;
+	sid.nz = H->p[H->n];   // entries stored, not the capacity nzmax
 	sid.a = H->x;
 	sid.irn = new int[sid.nz];
 	sid.jcn = new int[sid.nz];

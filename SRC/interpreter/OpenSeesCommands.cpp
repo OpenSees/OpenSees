@@ -1523,6 +1523,10 @@ int OPS_System()
 	theSOE = (LinearSOE*)OPS_SuperLUSolver();
 
 
+    } else if (strcmp(type,"SparseDirect") == 0) {
+	// platform sparse direct solver: Accelerate, PARDISO, else SuperLU
+	theSOE = (LinearSOE*)OPS_SparseDirectSolver();
+
     } else if ((strcmp(type,"SparseSPD") == 0) || (strcmp(type,"SparseSYM") == 0)) {
 	// now must determine the type of solver to create from rest of args
 	theSOE = (LinearSOE*)OPS_SymSparseLinSolver();
@@ -1548,6 +1552,11 @@ int OPS_System()
     } else {
     	opserr<<"WARNING unknown system type "<<type<<"\n";
     	return -1;
+    }
+
+    if (theSOE == 0) {
+	opserr<<"WARNING system "<<type<<" - failed to create the system\n";
+	return -1;
     }
 
     // set soe
