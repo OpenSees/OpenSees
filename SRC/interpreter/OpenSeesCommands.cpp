@@ -3520,28 +3520,37 @@ void* OPS_MumpsSolver() {
     int icntl14 = 20;
     int icntl7 = 7;
     int matType = 0; // 0: unsymmetric, 1: symmetric positive definite, 2: symmetric general
-    while (OPS_GetNumRemainingInputArgs() >= 2) {
+    // -unsymm (default), -symm, -spd or -matrixType 0|1|2; -ICNTL7 <n>, -ICNTL14 <n>
+    while (OPS_GetNumRemainingInputArgs() > 0) {
         const char* opt = OPS_GetString();
         int num = 1;
-        if (strcmp(opt, "-ICNTL14") == 0) {
-            if (OPS_GetIntInput(&num, &icntl14) < 0) {
-                opserr << "WARNING: failed to get icntl14\n";
+        if (strcmp(opt, "-unsymm") == 0 || strcmp(opt, "-unsym") == 0 || strcmp(opt, "-unsymmetric") == 0) {
+            matType = 0;
+        } else if (strcmp(opt, "-symm") == 0 || strcmp(opt, "-sym") == 0 || strcmp(opt, "-symmetric") == 0) {
+            matType = 2;
+        } else if (strcmp(opt, "-spd") == 0 || strcmp(opt, "-SPD") == 0) {
+            matType = 1;
+        } else if (strcmp(opt, "-ICNTL14") == 0) {
+            if (OPS_GetNumRemainingInputArgs() < 1 || OPS_GetIntInput(&num, &icntl14) < 0) {
+                opserr << "WARNING system Mumps -ICNTL14 needs an integer value\n";
                 return 0;
             }
         } else if (strcmp(opt, "-ICNTL7") == 0) {
-            if (OPS_GetIntInput(&num, &icntl7) < 0) {
-                opserr << "WARNING: failed to get icntl7\n";
+            if (OPS_GetNumRemainingInputArgs() < 1 || OPS_GetIntInput(&num, &icntl7) < 0) {
+                opserr << "WARNING system Mumps -ICNTL7 needs an integer value\n";
                 return 0;
             }
         } else if (strcmp(opt, "-matrixType") == 0) {
-            if (OPS_GetIntInput(&num, &matType) < 0) {
-                opserr << "WARNING: failed to get -matrixType. Unsymmetric matrix assumed\n";
+            if (OPS_GetNumRemainingInputArgs() < 1 || OPS_GetIntInput(&num, &matType) < 0) {
+                opserr << "WARNING system Mumps -matrixType needs an integer value\n";
                 return 0;
             }
             if (matType < 0 || matType > 2) {
                 opserr << "Mumps Warning: wrong -matrixType value (" << matType << "). Unsymmetric matrix assumed\n";
                 matType = 0;
             }
+        } else {
+            opserr << "WARNING system Mumps - unknown option " << opt << ", ignored\n";
         }
     }
 

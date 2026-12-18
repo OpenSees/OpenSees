@@ -3768,28 +3768,39 @@ specifySOE(ClientData clientData, Tcl_Interp *interp, int argc, TCL_Char **argv)
     int icntl7 = 7;
     int matType = 0; // 0: unsymmetric, 1: symmetric positive definite, 2: symmetric general
 
+    // -unsymm (default), -symm, -spd or -matrixType 0|1|2; -ICNTL7 <n>, -ICNTL14 <n>
     int currentArg = 2;
     while (currentArg < argc) {
-      if (argc > 2) {
-	if (strcmp(argv[currentArg],"-ICNTL14") == 0) {
-	  if (Tcl_GetInt(interp, argv[currentArg+1], &icntl14) != TCL_OK)	
-	    ;
-	  currentArg += 2;
-	} else  if (strcmp(argv[currentArg],"-ICNTL7") == 0) {
-	  if (Tcl_GetInt(interp, argv[currentArg+1], &icntl7) != TCL_OK)	
-	    ;
-	  currentArg += 2;
-	} else  if (strcmp(argv[currentArg],"-matrixType") == 0) {
-	  if (Tcl_GetInt(interp, argv[currentArg+1], &matType) != TCL_OK)
-		  opserr << "Mumps Warning: failed to get -matrixType. Unsymmetric matrix assumed\n";
-	  if (matType < 0 || matType > 2) {
-		  opserr << "Mumps Warning: wrong -matrixType value (" << matType << "). Unsymmetric matrix assumed\n";
-		  matType = 0;
-	  }
-	  currentArg += 2;
-	} else 
-	  currentArg++;
-      }    
+      const char *opt = argv[currentArg];
+      bool hasValue = (currentArg + 1 < argc);
+      if (strcmp(opt,"-unsymm") == 0 || strcmp(opt,"-unsym") == 0 || strcmp(opt,"-unsymmetric") == 0) {
+	matType = 0;
+	currentArg++;
+      } else if (strcmp(opt,"-symm") == 0 || strcmp(opt,"-sym") == 0 || strcmp(opt,"-symmetric") == 0) {
+	matType = 2;
+	currentArg++;
+      } else if (strcmp(opt,"-spd") == 0 || strcmp(opt,"-SPD") == 0) {
+	matType = 1;
+	currentArg++;
+      } else if (strcmp(opt,"-ICNTL14") == 0 || strcmp(opt,"-ICNTL7") == 0 || strcmp(opt,"-matrixType") == 0) {
+	int value = 0;
+	if (!hasValue || Tcl_GetInt(interp, argv[currentArg+1], &value) != TCL_OK) {
+	  opserr << "WARNING system Mumps " << opt << " needs an integer value\n";
+	  return TCL_ERROR;
+	}
+	if (strcmp(opt,"-ICNTL14") == 0)
+	  icntl14 = value;
+	else if (strcmp(opt,"-ICNTL7") == 0)
+	  icntl7 = value;
+	else if (value < 0 || value > 2)
+	  opserr << "Mumps Warning: wrong -matrixType value (" << value << "). Unsymmetric matrix assumed\n";
+	else
+	  matType = value;
+	currentArg += 2;
+      } else {
+	opserr << "WARNING system Mumps - unknown option " << opt << ", ignored\n";
+	currentArg++;
+      }
     }
 
 #ifdef _PARALLEL_PROCESSING

@@ -181,7 +181,11 @@ def _have_mumps():
     ("SparseDirect", "-backend", "mumps", "-spd"),
     ("Mumps",),
     ("Mumps", "-matrixType", 2),
+    ("Mumps", "-unsymm"),
+    ("Mumps", "-symm"),
+    ("Mumps", "-spd"),
     ("Mumps", "-ICNTL7", 5, "-ICNTL14", 40),
+    ("Mumps", "-ICNTL7", 5, "-symm"),
 ])
 def test_mumps_matches_bandgeneral(args):
     if not _have_mumps():
@@ -193,9 +197,57 @@ def test_mumps_matches_bandgeneral(args):
 @pytest.mark.parametrize("args", [
     ("SparseDirect", "-backend", "mumps"),
     ("Mumps",),
+    ("Mumps", "-unsymm"),
 ])
 def test_mumps_unsymmetric_matches_bandgeneral(args):
     if not _have_mumps():
         pytest.skip("not built with sequential MUMPS")
     ref = _sliding_blocks(("BandGeneral",))
     _close(_sliding_blocks(args), ref, rtol=1.0e-10)
+
+
+def _lagrange_truss(system_args):
+    # constraints Lagrange: symmetric, zeros on the diagonal; fine with a pivoting
+    # (unsymmetric or general symmetric) solve, fails without pivoting (SPD)
+    ops.wipe()
+    ops.model("basic", "-ndm", 2, "-ndf", 2)
+    ops.node(1, 0.0, 0.0); ops.node(2, 1.0, 0.0); ops.node(3, 2.0, 0.0)
+    ops.fix(1, 1, 1); ops.fix(2, 0, 1); ops.fix(3, 0, 1)
+    ops.uniaxialMaterial("Elastic", 1, 100.0)
+    ops.element("truss", 1, 1, 2, 1.0, 1)
+    ops.element("truss", 2, 2, 3, 1.0, 1)
+    ops.equalDOF(2, 3, 1)
+    ops.timeSeries("Linear", 1)
+    ops.pattern("Plain", 1, 1)
+    ops.load(3, 10.0, 0.0)
+    ops.constraints("Lagrange")
+    ops.numberer("Plain")
+    ops.system(*system_args)
+    ops.algorithm("Linear")
+    ops.integrator("LoadControl", 1.0)
+    ops.analysis("Static")
+    return ops.analyze(1)
+
+
+@pytest.mark.parametrize("args, ok", [
+    (("Mumps",), True),
+    (("Mumps", "-unsymm"), True),
+    (("Mumps", "-symm"), True),
+    (("Mumps", "-spd"), False),       # an ignored flag would solve fine
+    (("Mumps", "-matrixType", 1), False),
+    (("Mumps", "-ICNTL14", 30, "-spd"), False),
+])
+def test_mumps_matrix_type_flag_used(args, ok):
+    if not _have_mumps():
+        pytest.skip("not built with sequential MUMPS")
+    assert (_lagrange_truss(args) == 0) == ok
+    if ok:
+        assert abs(ops.nodeDisp(3, 1) - 0.1) < 1.0e-12
+
+
+def test_mumps_option_needs_value():
+    if not _have_mumps():
+        pytest.skip("not built with sequential MUMPS")
+    _quad_mesh()
+    with pytest.raises(Exception):
+        ops.system("Mumps", "-ICNTL14")
