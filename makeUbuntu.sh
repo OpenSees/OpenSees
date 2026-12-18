@@ -130,6 +130,17 @@ CMAKE_OPTS=(-DCMAKE_BUILD_TYPE=Release)
 CMAKE_OPTS+=(-DCMAKE_TOOLCHAIN_FILE="$(pwd)/${BUILD_DIR}/build/Release/generators/conan_toolchain.cmake")
 [[ -n "$SCALAPACK_LIBRARIES" ]] && CMAKE_OPTS+=(-DSCALAPACK_LIBRARIES="${SCALAPACK_LIBRARIES}")
 
+# MKL (oneAPI setvars.sh sets MKLROOT): link it statically and sequential, as on Windows.
+# MKL's default on Linux is shared + intel_thread, and then at run time MKL dlopens its
+# CPU-specific kernels (libmkl_avx2.so, libmkl_def.so, ...), which fails with
+# "MKL FATAL ERROR: cannot load libmkl_avx2.so" unless the MKL lib folder is on
+# LD_LIBRARY_PATH; static MKL has the kernels built in and needs no libiomp5
+if [[ -n "$MKLROOT" && -d "$MKLROOT" ]]; then
+    CMAKE_OPTS+=(-DMKL_LINK=static -DMKL_INTERFACE_FULL=intel_lp64 -DMKL_THREADING=sequential)
+    # BLACS for the parallel build must match the MPI (MKL's default is Intel MPI)
+    mpicc --showme:version >/dev/null 2>&1 && CMAKE_OPTS+=(-DMKL_MPI=openmpi)
+fi
+
 MAIN_OPTS=("${CMAKE_OPTS[@]}")
 if [[ -n "$MUMPS_SEQ_DIR" ]]; then
     MAIN_OPTS+=(-DMUMPS_SEQ_DIR="${MUMPS_SEQ_DIR}")
