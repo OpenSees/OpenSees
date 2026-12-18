@@ -163,6 +163,26 @@ target_sources(LAPACK PUBLIC
   dsytrd.f
   dlatrd.f
   dsytd2.f
+
+  # dgesvd (needed by MUMPS when OpenSees uses these bundled BLAS/LAPACK) and the
+  # routines it calls that were not here: Reference-LAPACK v3.12.0 (dgesvd.f was
+  # already in this folder, version 3.4.1)
+  dgesvd.f
+  dbdsqr.f
+  dgebd2.f
+  dgebrd.f
+  dlabrd.f
+  dlas2.f
+  dlasq1.f
+  dlasq2.f
+  dlasq3.f
+  dlasq4.f
+  dlasq5.f
+  dlasq6.f
+  dorgbr.f
+  dorgl2.f
+  dorglq.f
+  dormbr.f
 )  
 
 add_library(LAPACK_C)
