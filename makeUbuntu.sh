@@ -90,7 +90,32 @@ done
 
 # check tools & conan profile
 command -v conan >/dev/null || die "conan not found (pip install conan; may need \$HOME/.local/bin in PATH)"
-command -v cmake >/dev/null || die "cmake not found (sudo apt install cmake)"
+
+# cmake >= 3.26 (MUMPS superbuild; OpenSeesPy stable ABI). If the one on PATH is missing
+# or older (Ubuntu 22.04: 3.22), download Kitware's into build_deps/cmake once and put it
+# first on PATH, so makeUbuntuDEPS.sh, conan and OpenSees all use it
+CMAKE_MIN=3.26
+CMAKE_GET=3.31.8
+cmake_ok() {
+    local v; v=$(cmake --version 2>/dev/null | head -1 | awk '{print $3}')
+    [[ -n "$v" && "$(printf '%s\n' "$CMAKE_MIN" "$v" | sort -V | head -1)" == "$CMAKE_MIN" ]]
+}
+LOCAL_CMAKE="$(pwd)/build_deps/cmake"
+[[ -x "$LOCAL_CMAKE/bin/cmake" ]] && ! cmake_ok && export PATH="$LOCAL_CMAKE/bin:$PATH"
+if ! cmake_ok; then
+    echo "cmake $(cmake --version 2>/dev/null | head -1 | awk '{print $3}') missing or older than $CMAKE_MIN: downloading cmake $CMAKE_GET into $LOCAL_CMAKE"
+    url="https://github.com/Kitware/CMake/releases/download/v$CMAKE_GET/cmake-$CMAKE_GET-linux-$(uname -m).tar.gz"
+    mkdir -p "$LOCAL_CMAKE"
+    if command -v curl >/dev/null; then
+        curl -fsSL "$url" | tar -xz -C "$LOCAL_CMAKE" --strip-components=1
+    else
+        wget -qO- "$url" | tar -xz -C "$LOCAL_CMAKE" --strip-components=1
+    fi
+    export PATH="$LOCAL_CMAKE/bin:$PATH"
+    cmake_ok || die "could not get cmake >= $CMAKE_MIN from $url (pip install cmake)"
+fi
+hash -r
+echo "cmake: $(command -v cmake) ($(cmake --version | head -1))"
 command -v "$FC"  >/dev/null || die "fortran compiler '$FC' not found (sudo apt install gfortran)"
 
 conan profile detect --exist-ok || die "conan profile detect failed"

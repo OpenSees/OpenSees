@@ -92,29 +92,12 @@ done
 mkdir -p "$DEPS_DIR" || die "cannot create $DEPS_DIR"
 DEPS_DIR="$(cd "$DEPS_DIR" && pwd)"   # must be absolute
 
-# the MUMPS superbuild needs CMake >= 3.26 (Ubuntu 22.04's apt cmake is 3.22): if the
-# cmake on PATH is missing or older, use Kitware's prebuilt cmake, downloaded once into
-# $DEPS_DIR/cmake (OpenSees itself only needs 3.16, so makeUbuntu.sh keeps the system one)
+# the MUMPS superbuild needs CMake >= 3.26 (makeUbuntu.sh downloads one if needed)
 CMAKE_MIN=3.26
-CMAKE_GET=3.31.8
-CMAKE=cmake
-ver_ok() { [[ "$(printf '%s\n' "$CMAKE_MIN" "$1" | sort -V | head -1)" == "$CMAKE_MIN" ]]; }
 have_ver=$(cmake --version 2>/dev/null | head -1 | awk '{print $3}')
-if [[ -z "$have_ver" ]] || ! ver_ok "$have_ver"; then
-    CMAKE="$DEPS_DIR/cmake/bin/cmake"
-    if [[ ! -x "$CMAKE" ]]; then
-        echo "cmake ${have_ver:-not found} is older than $CMAKE_MIN: downloading cmake $CMAKE_GET into $DEPS_DIR/cmake"
-        url="https://github.com/Kitware/CMake/releases/download/v$CMAKE_GET/cmake-$CMAKE_GET-linux-$(uname -m).tar.gz"
-        mkdir -p "$DEPS_DIR/cmake"
-        if command -v curl >/dev/null; then
-            curl -fsSL "$url" | tar -xz -C "$DEPS_DIR/cmake" --strip-components=1
-        else
-            wget -qO- "$url" | tar -xz -C "$DEPS_DIR/cmake" --strip-components=1
-        fi
-        [[ -x "$CMAKE" ]] || die "could not download cmake from $url (or: pip install cmake)"
-    fi
-    echo "using $CMAKE ($("$CMAKE" --version | head -1))"
-fi
+[[ -n "$have_ver" ]] || die "cmake not found (pip install cmake)"
+[[ "$(printf '%s\n' "$CMAKE_MIN" "$have_ver" | sort -V | head -1)" == "$CMAKE_MIN" ]] \
+    || die "cmake $have_ver is older than $CMAKE_MIN (pip install cmake, or run makeUbuntu.sh, which downloads one)"
 command -v git   >/dev/null || die "git not found (sudo apt install git)"
 command -v "$CC" >/dev/null || die "C compiler '$CC' not found (sudo apt install gcc)"
 command -v "$FC" >/dev/null || die "fortran compiler '$FC' not found (sudo apt install gfortran)"
@@ -209,12 +192,12 @@ build_mumps() {
     )
 
     echo "$name: configuring"
-    "$CMAKE" -S "$SB_SRC" -B "$build" "${opts[@]}" "$@" > "$DEPS_DIR/$name.log" 2>&1 \
+    cmake -S "$SB_SRC" -B "$build" "${opts[@]}" "$@" > "$DEPS_DIR/$name.log" 2>&1 \
         || die "$name: configure failed, see $DEPS_DIR/$name.log"
     echo "$name: building"
-    "$CMAKE" --build "$build" --parallel "$JOBS" >> "$DEPS_DIR/$name.log" 2>&1 \
+    cmake --build "$build" --parallel "$JOBS" >> "$DEPS_DIR/$name.log" 2>&1 \
         || die "$name: build failed, see $DEPS_DIR/$name.log"
-    "$CMAKE" --install "$build" >> "$DEPS_DIR/$name.log" 2>&1 \
+    cmake --install "$build" >> "$DEPS_DIR/$name.log" 2>&1 \
         || die "$name: install failed, see $DEPS_DIR/$name.log"
     echo "$stamp" > "$install/opensees_deps.txt"
     echo "$name: installed in $install"
