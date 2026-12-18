@@ -565,8 +565,9 @@ if(DEFINED MUMPS_SEQ_DIR)
   endif()
 
   set(MUMPS_SEQ_LIBRARIES "")
-  # link order matters for static libraries
-  foreach(_lib dmumps mumps_common pord metis GKlib mpiseq_fortran mpiseq_c)
+  # link order matters for static libraries; GKlib_vendor (MSVC only) has the
+  # regex functions GKlib uses
+  foreach(_lib dmumps mumps_common pord metis GKlib GKlib_vendor mpiseq_fortran mpiseq_c)
     find_library(MUMPS_SEQ_${_lib}_LIBRARY NAMES ${_lib} lib${_lib}
                  PATHS "${MUMPS_SEQ_DIR}/lib" "${MUMPS_SEQ_DIR}/lib64" NO_DEFAULT_PATH)
     if(MUMPS_SEQ_${_lib}_LIBRARY)

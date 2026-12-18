@@ -123,6 +123,9 @@ set "COMMON_OPTS=%COMMON_OPTS% -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded"
 set "COMMON_OPTS=%COMMON_OPTS% -DMUMPS_BUILD_SINGLE=off -DMUMPS_BUILD_DOUBLE=on -DMUMPS_BUILD_TESTING=off"
 set "COMMON_OPTS=%COMMON_OPTS% -DMUMPS_openmp=off -DMUMPS_pord=on"
 set "COMMON_OPTS=%COMMON_OPTS% -DLAPACK_VENDOR=MKL -DMUMPS_find_static=on"
+REM the superbuild's LAPACK version probe links $<LINK_ONLY:MKL::MKL>, a target
+REM try_run cannot see, so the configure fails on Windows; the version is not needed
+set "COMMON_OPTS=%COMMON_OPTS% -DLAPACK_DETERMINE_LIBRARY_VERSION=off"
 set "COMMON_OPTS=%COMMON_OPTS% "-D_mumps_cecill=SPDX_LICENSE;CECILL-C""
 
 REM
