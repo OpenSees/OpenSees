@@ -136,7 +136,6 @@ MPIDiagonalSolver::solve(void)
 	 delete [] theSOE->myActualNeighborsBsToSend[i];
 	 theSOE->myActualNeighborsBsToSend[i]= new double[myNeighborsSizes[i]];
 	 intersectionsAB(myDOFs, (theSOE->myActualNeighborsSharedDOFs).find(i)->second, size, myNeighborsSizes[i], A, maxSharedA, B, maxSharedB,data,i);
-	 delete [] data;  // intersectionsAB does not use or keep it
        }
     }
     //
