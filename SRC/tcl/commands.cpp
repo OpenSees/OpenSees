@@ -5754,7 +5754,21 @@ eigenAnalysis(ClientData clientData, Tcl_Interp *interp, int argc,
 	theEigenSOE = new ArpackSOE(shift);
 
       }
-      
+
+#ifdef _PARALLEL_INTERPRETERS
+      // OpenSeesMP: ArpackSOE sizes M from the global number of equations and merges
+      // M*v across processes only when it knows its rank & channels. Give them to it
+      // when the analysis LinearSOE is a parallel one (lost in 36586f2d5); with a serial
+      // LinearSOE each process stays independent, as before.
+      if (theEigenSOE->getClassTag() == EigenSOE_TAGS_ArpackSOE && theSOE != 0 &&
+	  (theSOE->getClassTag() == LinSOE_TAGS_MumpsParallelSOE ||
+	   theSOE->getClassTag() == LinSOE_TAGS_DistributedProfileSPDLinSOE)) {
+	ArpackSOE *theArpackSOE = (ArpackSOE *)theEigenSOE;
+	theArpackSOE->setProcessID(OPS_rank);
+	theArpackSOE->setChannels(numChannels, theChannels);
+      }
+#endif
+
       //
       // set the eigen soe in the system
       //
