@@ -462,7 +462,7 @@ def run_cm_bar(nsteps, k=1.0):
     return dbar, damage, failed
 
 
-def fatigue_material_damage(history):
+def fatigue_material_damage(history, options=("-E0", E0_SS, "-m", M_SS)):
     """Damage history of FatigueMaterial in a truss with strain = history."""
     ops.wipe()
     ops.model("basic", "-ndm", 2, "-ndf", 2)
@@ -471,7 +471,7 @@ def fatigue_material_damage(history):
     ops.fix(1, 1, 1)
     ops.fix(2, 0, 1)
     ops.uniaxialMaterial("Elastic", 1, E)
-    ops.uniaxialMaterial("Fatigue", 2, 1, "-E0", E0_SS, "-m", M_SS)
+    ops.uniaxialMaterial("Fatigue", 2, 1, *options)
     ops.element("Truss", 1, 1, 2, A, 2)
     impose_history(2, 1, [L * d for d in history])
 
@@ -509,6 +509,30 @@ def test_coffin_manson_matches_fatigue_material():
     assert damage == pytest.approx(expected, rel=1e-9, abs=1e-15)
     assert failed[-1] == 1.0
     assert damage[-1] >= 1.0
+
+
+def test_coffin_manson_user_parameters():
+    # Example: the default (Coffin-Manson) mode with user-given E0, m and
+    # Dmax, i.e. without -manual:
+    #   section Fatigue 2 1 -E0 0.05 -m -0.6 -Dmax 0.5
+    # The damage must match FatigueMaterial with the same options, and
+    # differ from the run with the default E0 and m (options are used).
+    history = path_history(VARIABLE_PEAKS, 0.0005, offset=0.00013)
+    options = ("-E0", 0.05, "-m", -0.6, "-Dmax", 0.5)
+
+    expected = fatigue_material_damage(history, options)
+
+    build_cm_bar(history, options=options)
+    _, damage, failed = run_cm_bar(len(history))
+
+    assert len(damage) == len(expected)
+    assert damage == pytest.approx(expected, rel=1e-9, abs=1e-15)
+    assert failed[-1] == 1.0
+    assert 0.5 <= damage[-1] < 1.0          # failed at Dmax = 0.5, not 1
+
+    build_cm_bar(history)                   # default E0 and m
+    _, damage_default, _ = run_cm_bar(len(damage))
+    assert damage_default != pytest.approx(damage, rel=1e-3)
 
 
 def test_coffin_manson_constant_amplitude_life():
@@ -617,6 +641,14 @@ def test_coffin_manson_monotonic_and_limits():
     assert failed[-1] == 1.0
     assert dbar[-1] >= 0.02
     assert dbar[-2] < 0.02
+
+    # -min deformation limit fails the section at once in compression
+    history = path_history([-0.03], 0.0005)
+    build_cm_bar(history, options=("-min", -0.02))
+    dbar, damage, failed = run_cm_bar(len(history))
+    assert failed[-1] == 1.0
+    assert dbar[-1] <= -0.02
+    assert dbar[-2] > -0.02
 
 
 @pytest.mark.parametrize("sign, fails", [(1.0, True), (-1.0, False)],
