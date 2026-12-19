@@ -2005,7 +2005,7 @@ int OPS_partition() {
             }
         } else if (strcmp(opt, "-ufactor") == 0) {
             if (OPS_GetNumRemainingInputArgs() > 0 &&
-                OPS_GetIntInput(&num, &ncuts) < 0) {
+                OPS_GetIntInput(&num, &ufactor) < 0) {
                 opserr << "WARNING: failed to get ufactor\n";
                 return -1;
             }
@@ -2034,6 +2034,8 @@ int OPS_partition() {
     }
 
     // number of nodes
+    static_assert(sizeof(idx_t) == sizeof(int),
+                  "OPS_partition requires 32-bit METIS idx_t to match MPI_INT");
     idx_t nn = (idx_t)nind.size();
 
     // check if all processors have same number
