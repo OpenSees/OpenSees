@@ -4,7 +4,8 @@ REM Build OpenSees, OpenSeesSP and OpenSeesMP on Windows from a clean clone, the
 REM the binaries (runtime/ABI) and verify results at 1, 2 and 4 MPI ranks.
 REM
 REM Usage: makeWinMPI.bat [--clean] [--mumps-src <path to OpenSees/mumps clone>]
-REM                        [--jobs <n>] [--stages versions,hello,mumps,conan,opensees,package,abi,deploykit,verify]
+REM                        [--metis-src <KarypisLab/METIS clone>] [--gklib-src <KarypisLab/GKlib clone>]
+REM                        [--jobs <n>] [--stages versions,hello,mumps,metis,conan,opensees,package,abi,deploykit,verify]
 REM   After running build-mpi\deploy\deploy-test.wsb (or the kit on a clean PC):
 REM     cmd /c .\makeWinMPI.bat --stages deploycheck
 REM

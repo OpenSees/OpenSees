@@ -108,6 +108,24 @@ but not fixed.
 1. **OpenSeesMP: `eigen` with more than one rank.** `eigen` creates `ArpackSOE(shift)` (`SRC/tcl/commands.cpp:5754`) and never gives it a process id or channels. `ArpackSOE` has no `setProcessID`/`setChannels`; those calls were dropped from the eigen command in commit 36586f2d5 (2013, "fixing Arpack SOE options"). So each rank sizes the eigen problem from its local graph (27 equations on rank 0 here), while `MumpsParallelSOE` has the global size (30). `ArpackSolver` then calls `setB` with the wrong length, and rank 1 dies with heap corruption (`c0000374`). The modal analysis failed in OpenSeesMP at 2 and 4 ranks and worked at 1 rank. **Fixed** (fix 1).
 2. **OpenSeesSP: `reactions` skips subdomains.** `PartitionedDomain::calculateNodalReactions` has its loop over subdomains commented out (since commit 95574db2e, 2012). The signature also doesn't match `Domain::calculateNodalReactions(int)` (`bool` vs `int`), so it doesn't override it. Reactions at nodes whose elements were moved into subdomains come back as 0. Seen as `frame.static.baseM = 0` at 2 and 4 subdomains. The cantilever base moment was right in the same runs, because its base element stayed on P0. **Fixed** (fix 2).
 
+## gpmetis.exe (stage `metis`)
+
+The package also ships METIS 5's `gpmetis.exe` in `bin\`. OpenSeesMP partitions nothing itself: every rank runs the whole script, so whatever writes that script needs a partition first, and `gpmetis` on a `.graph` file is the plain way to get one. The METIS 4 in `OTHER\METIS` (used by OpenSeesSP) has no `gpmetis`, no volume objective and no seed.
+
+The stage needs two more checkouts next to this one (or `--metis-src` / `--gklib-src`): `KarypisLab/METIS` and `KarypisLab/GKlib`. Verified with METIS `f86e4e1` (5.2.1 plus 44 commits) and GKlib `a4aeab5`. It builds from a copy under `build-mpi\metis\src`, so the checkouts stay untouched.
+
+Upstream does not build or run under MSVC as it is. The stage applies these, and fails with the reason if a patch no longer matches:
+
+1. **`programs/gpmetis.c` calls `getrusage`**, which is Unix-only (C2079). The block is guarded for `_WIN32`.
+2. **The programs link `m`** (LNK1181, no `m.lib`). Dropped.
+3. **`conf/gkbuild.cmake` blanks `__thread`** when its thread-local check fails, and that check (a bare `__thread`) always fails under MSVC. GKlib's own CMake keeps `__declspec(thread)`. The two then read GKlib's globals differently and every partition call dies with an access violation (`c0000005`). The blanking line is removed.
+4. **Stack.** With the Windows default 1 MB stack the partitioner overflows (`c00000fd`) even on a 1600-vertex graph. The exe is linked with `/STACK:8388608` (the Linux default); a 490,000-vertex graph ran with that. What uses the stack was not tracked down.
+5. **`/MT`**, like the OpenSees exes, since the package has no VC runtime DLLs. The `abi` stage fails if `gpmetis.exe` imports any CRT, Fortran or MPI DLL.
+
+The stage then runs `gpmetis` on a 40x40 grid with two vertex weights (`-objtype=vol -contig -seed`): the same seed must give the same partition, another seed a different one, the first weight must balance within 5%, and a graph with an out-of-range edge must be refused.
+
+Licences: METIS is Apache-2.0. GKlib is Apache-2.0 but includes LGPL-2.1-or-later files from glibc (`getopt.c`, `gk_mksort.h`, and under MSVC `gkregex.c`) and a BSD-3-Clause Mersenne Twister. The `package` stage copies the licence texts and a `SOURCE.txt` (commits, the changes above) to `package\licenses\metis\`.
+
 ## Deployment test (step 6)
 
 The `deploykit` stage (it runs by default, after `abi`) writes these files to `build-mpi\deploy\`:

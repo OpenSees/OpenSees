@@ -5,9 +5,10 @@ Stages (all by default, in order):
   versions  record toolchain versions and the MKL Link Line Advisor (mkl_link_tool) line
   hello     MPI hello world under mpiexec -n 4 with I_MPI_DEBUG=5
   mumps     configure/build MUMPS, run its test drivers at 1, 2 and 4 ranks
+  metis     build METIS 5's gpmetis.exe (graph partitioner for OpenSeesMP front ends), smoke-test it
   conan     isolated conan (own venv + CONAN_HOME) for tcl, hdf5, zlib, eigen with /MT
   opensees  cmake --preset win-oneapi-mpi, build OpenSees, OpenSeesSP, OpenSeesMP
-  package   copy exes + every non-OS runtime DLL + MPI launcher + Tcl library to build-mpi/package
+  package   copy exes (incl. gpmetis) + every non-OS runtime DLL + MPI launcher + Tcl library to build-mpi/package
   abi       per-image CRT / Fortran runtime / MPI check (dumpbin + /VERBOSE:LIB link logs)
   verify    tests/windows_parallel/verify.py on the packaged binaries
 Everything goes under <repo>/build-mpi; logs in build-mpi/logs. Any failed check stops the run.
@@ -25,7 +26,7 @@ OUT = ROOT / "build-mpi"
 LOGS = OUT / "logs"
 PKG = OUT / "package"
 TESTS = ROOT / "tests" / "windows_parallel"
-STAGES = ["versions", "hello", "mumps", "conan", "opensees", "package", "abi", "deploykit", "verify"]
+STAGES = ["versions", "hello", "mumps", "metis", "conan", "opensees", "package", "abi", "deploykit", "verify"]
 # Not in the default list: needs results from the clean machine first.
 EXTRA_STAGES = ["deploycheck"]
 MPIEXEC_ARGS = os.environ.get("OPS_MPIEXEC_ARGS", "").split()
@@ -176,6 +177,133 @@ def stage_mumps(a):
             log(f"mumps {exe} np={n}: OK")
 
 
+# METIS 5 gpmetis.exe, the graph partitioner a front end runs to split a model for OpenSeesMP.
+# (OpenSeesSP partitions with the METIS 4 in OTHER/METIS; that copy has no gpmetis, no
+# objtype and no seed.) The upstream sources do not build or run under MSVC as they are.
+# Each entry: (file, text that must occur exactly once, replacement, what goes wrong without it).
+METIS_PATCHES = [
+    ("programs/gpmetis.c",
+     "#ifndef MACOS\n  {\n    struct rusage usage;",
+     "#if !defined(MACOS) && !defined(_WIN32)\n  {\n    struct rusage usage;",
+     "getrusage() is Unix-only: C2079 'usage' uses undefined struct 'rusage'"),
+    ("programs/CMakeLists.txt",
+     "target_link_libraries(${prog} metis GKlib m)",
+     "target_link_libraries(${prog} metis GKlib)",
+     "there is no m.lib on Windows: LNK1181"),
+    ("conf/gkbuild.cmake",
+     '    set(GK_COPTIONS "${GK_COPTIONS} -D__thread=")\n',
+     "",
+     "METIS' thread-local check (a bare __thread) always fails under MSVC, so METIS compiles "
+     "with __thread blanked while GKlib keeps __declspec(thread); the shared GKlib globals are "
+     "then read two ways and every partition call dies with an access violation"),
+]
+# The Windows default 1 MB stack overflows inside the partitioner even on a 1600-vertex
+# graph (c00000fd); 8 MB is the Linux default METIS is developed against.
+METIS_STACK = 8 * 1024 * 1024
+
+
+def metis_graph(path, n):
+    """n x n grid in METIS graph format with two vertex weights (fmt 010, ncon 2)."""
+    rows, edges = [], 0
+    for j in range(n):
+        for i in range(n):
+            nb = [(i + di) + n * (j + dj) + 1 for di, dj in ((1, 0), (-1, 0), (0, 1), (0, -1))
+                  if 0 <= i + di < n and 0 <= j + dj < n]
+            edges += len(nb)
+            rows.append(f"{5 if i < n // 3 else 1} 1 " + " ".join(map(str, nb)))
+    path.write_text(f"{n * n} {edges // 2} 010 2\n" + "\n".join(rows) + "\n")
+
+
+def stage_metis(a):
+    for src, flag, repo in ((a.metis_src, "--metis-src", "KarypisLab/METIS"), (a.gklib_src, "--gklib-src", "KarypisLab/GKlib")):
+        if not (src / "CMakeLists.txt").exists():
+            sys.exit(f"FAIL: {src} is not a {repo} checkout. Clone https://github.com/{repo} there or pass {flag}.")
+    top = OUT / "metis"
+    if top.exists():
+        shutil.rmtree(top)
+    # Build from a copy: the checkouts stay untouched and the patches below are applied here.
+    skip = shutil.ignore_patterns(".git", "build")
+    metis, gklib = top / "src" / "METIS", top / "src" / "GKlib"
+    shutil.copytree(a.metis_src, metis, ignore=skip)
+    shutil.copytree(a.gklib_src, gklib, ignore=skip)
+    for rel, old, new, why in METIS_PATCHES:
+        f = metis / rel
+        text = f.read_bytes().decode("utf-8").replace("\r\n", "\n")
+        if text.count(old) != 1:
+            sys.exit(f"FAIL: METIS patch for {rel} no longer applies (needed because: {why}). "
+                     "The METIS checkout differs from the one this stage was written for; see BUILD_NOTES.md.")
+        f.write_bytes(text.replace(old, new).encode("utf-8"))
+    # what the upstream Makefile's "config" step does: metis.h with the widths chosen (32-bit)
+    xinc = metis / "build" / "xinclude"
+    xinc.mkdir(parents=True)
+    header = (metis / "include" / "metis.h").read_text(encoding="utf-8")
+    (xinc / "metis.h").write_text("#define IDXTYPEWIDTH 32\n#define REALTYPEWIDTH 32\n" + header, encoding="utf-8")
+    shutil.copy2(metis / "include" / "CMakeLists.txt", xinc / "CMakeLists.txt")
+
+    prefix = top / "prefix"
+    # /MT like every other exe in the package (the package ships no VC runtime DLLs);
+    # CMP0091 makes CMAKE_MSVC_RUNTIME_LIBRARY effective for these old cmake_minimum_required.
+    common = ["-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_C_COMPILER=cl",
+              "-DCMAKE_POLICY_DEFAULT_CMP0091=NEW", "-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded",
+              f"-DCMAKE_INSTALL_PREFIX={prefix}"]
+    sh(["cmake", "-S", gklib, "-B", top / "b-gklib", *common, "-DGKLIB_BUILD_APPS=OFF"], "metis-configure.log")
+    sh(["cmake", "--build", top / "b-gklib", "--target", "install", "--parallel", str(a.jobs)], "metis-build.log")
+    sh(["cmake", "-S", metis, "-B", top / "b-metis", *common, f"-DGKLIB_PATH={prefix}",
+        f"-DCMAKE_EXE_LINKER_FLAGS=/STACK:{METIS_STACK}"], "metis-configure.log")
+    sh(["cmake", "--build", top / "b-metis", "--target", "gpmetis", "--parallel", str(a.jobs)], "metis-build.log")
+    exe = top / "gpmetis.exe"
+    shutil.copy2(top / "b-metis" / "programs" / "gpmetis.exe", exe)
+
+    crt = [d for d in dependents(exe) if CRT_DYNAMIC.match(d)]
+    if crt:
+        sys.exit(f"FAIL: gpmetis.exe imports a DLL CRT {crt}; expected /MT")
+    # Smoke test: two vertex weights, volume objective, contiguous parts and a seed are what
+    # a caller needs; the same seed must give the same partition, another seed a different one.
+    work = top / "test"
+    work.mkdir()
+    graph = work / "grid40.graph"
+    metis_graph(graph, 40)
+
+    def partition(seed):
+        out = Path(f"{graph}.part.4")
+        out.unlink(missing_ok=True)
+        sh([exe, "-objtype=vol", "-contig", f"-seed={seed}", graph, "4"], "metis-test.log")
+        if not out.exists():
+            sys.exit(f"FAIL: gpmetis wrote no {out.name}. See logs/metis-test.log")
+        return out.read_text().split()
+    first, again, other = partition(7), partition(7), partition(8)
+    if len(first) != 1600 or set(first) != {"0", "1", "2", "3"}:
+        sys.exit("FAIL: gpmetis partition is not 1600 vertices in parts 0..3")
+    if first != again:
+        sys.exit("FAIL: gpmetis gave two different partitions for the same seed")
+    if first == other:
+        sys.exit("FAIL: gpmetis ignored -seed (seeds 7 and 8 gave the same partition)")
+    weight = [0, 0, 0, 0]
+    for v, p in enumerate(first):
+        weight[int(p)] += 5 if v % 40 < 13 else 1
+    imbalance = max(weight) / (sum(weight) / 4)
+    if imbalance > 1.05:
+        sys.exit(f"FAIL: gpmetis first-weight imbalance {imbalance:.3f} (limit asked for: 1.03)")
+    bad = work / "bad.graph"
+    bad.write_text("3 2\n2\n1 9\n2\n")
+    p = sh([exe, bad, "2"], "metis-test.log", check=False)
+    if p.returncode == 0 or Path(f"{bad}.part.2").exists():
+        sys.exit("FAIL: gpmetis accepted a graph with an out-of-range edge")
+
+    def commit(src):
+        r = subprocess.run(["git", "-C", str(src), "rev-parse", "HEAD"], capture_output=True, text=True)
+        return r.stdout.strip() if r.returncode == 0 else "unknown (not a git checkout)"
+    (top / "SOURCE.txt").write_text(
+        "gpmetis.exe, built by OpenSees' cmake/windows/build_win_mpi.py (stage metis).\n"
+        f"METIS: https://github.com/KarypisLab/METIS at {commit(a.metis_src)}\n"
+        f"GKlib: https://github.com/KarypisLab/GKlib at {commit(a.gklib_src)}\n"
+        "32-bit idx_t and real_t, static C runtime, 8 MB stack. Changes to the METIS source:\n"
+        + "".join(f"- {rel}: {why}\n" for rel, _, _, why in METIS_PATCHES)
+        + "GKlib is linked statically and includes LGPL-2.1-or-later files (see GKlib-LICENSES.md);\n"
+        "the sources and this build script are all that is needed to relink it.\n")
+    log(f"metis: gpmetis.exe OK (same-seed repeatable, imbalance {imbalance:.3f}, static CRT)")
+
+
 def conan_env():
     env = dict(os.environ, CONAN_HOME=str(OUT / "conan_home"))
     return env
@@ -275,6 +403,10 @@ def stage_package(a):
     impi_bin = Path(os.environ["I_MPI_ROOT"]) / "bin"
     roots = [OUT / "opensees" / f"{e}.exe" for e in ("OpenSees", "OpenSeesSP", "OpenSeesMP")]
     roots += [impi_bin / f for f in ("mpiexec.exe", "hydra_bstrap_proxy.exe", "hydra_pmi_proxy.exe")]
+    gpmetis = OUT / "metis" / "gpmetis.exe"
+    if not gpmetis.exists():
+        sys.exit("FAIL: no gpmetis.exe; run the metis stage first")
+    roots.append(gpmetis)
     todo, seen, report = list(roots), set(), []
     while todo:
         pe = todo.pop()
@@ -314,6 +446,15 @@ def stage_package(a):
         sys.exit("FAIL: TCL_INIT_FILE not found in CMakeCache; cannot package the Tcl library")
     shutil.copytree(tcl_init.parent, PKG / "lib" / tcl_init.parent.name)
     report.append(f"lib/{tcl_init.parent.name}/  <- {tcl_init.parent}")
+    # gpmetis.exe is third-party code under its own licences (GKlib has LGPL parts)
+    lic, msrc = PKG / "licenses" / "metis", OUT / "metis" / "src"
+    lic.mkdir(parents=True)
+    shutil.copy2(OUT / "metis" / "SOURCE.txt", lic / "SOURCE.txt")
+    shutil.copy2(msrc / "METIS" / "LICENSE", lic / "METIS-LICENSE.txt")
+    shutil.copy2(msrc / "GKlib" / "LICENSE.txt", lic / "GKlib-LICENSE.txt")
+    shutil.copy2(msrc / "GKlib" / "LICENSES.md", lic / "GKlib-LICENSES.md")
+    shutil.copytree(msrc / "GKlib" / "LICENSES", lic / "GKlib-LICENSES")
+    report.append(f"licenses/metis/  <- {msrc} (METIS and GKlib licence texts, source commits)")
     (OUT / "package-manifest.txt").write_text("\n".join(report) + "\n")
     log("packaged:\n  " + "\n  ".join(report))
 
@@ -338,6 +479,8 @@ def stage_abi(a):
                 bad.append(f"{pe.name} MPI imports {mpi}, expected exactly ['impi.dll']")
             if pe.name == "OpenSees.exe" and mpi:
                 bad.append(f"OpenSees.exe (serial) imports MPI {mpi}")
+        if pe.name == "gpmetis.exe" and (crt or fort or mpi):
+            bad.append(f"gpmetis.exe imports {crt + fort + mpi}; expected a static CRT and nothing else")
         if any(d.lower() == "python3.dll" or re.match(r"python3\d+\.dll", d, re.I) for d in deps):
             bad.append(f"{pe.name} depends on Python")
     # Link-time view from the linker maps (/MAP): the "lib:object" column names the library
@@ -466,6 +609,8 @@ def stage_deploycheck(a):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--mumps-src", type=Path, default=ROOT.parent / "mumps")
+    ap.add_argument("--metis-src", type=Path, default=ROOT.parent / "METIS")
+    ap.add_argument("--gklib-src", type=Path, default=ROOT.parent / "GKlib")
     ap.add_argument("--jobs", type=int, default=os.cpu_count())
     ap.add_argument("--stages", default=",".join(STAGES))
     ap.add_argument("--clean", action="store_true", help="delete build-mpi first")
