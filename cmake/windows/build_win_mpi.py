@@ -464,7 +464,10 @@ def main():
     ap.add_argument("--stages", default=",".join(STAGES))
     ap.add_argument("--clean", action="store_true", help="delete build-mpi first")
     a = ap.parse_args()
-    need_env()
+    # deploycheck only reads results and runs verify.py --collect, so it also works on a
+    # machine without oneAPI (the clean CI runner in windows_mpi_package.yml).
+    if set(a.stages.split(",")) - {"deploycheck"}:
+        need_env()
     if a.clean and OUT.exists():
         locked = []
         shutil.rmtree(OUT, onexc=lambda fn, path, exc: locked.append(path))

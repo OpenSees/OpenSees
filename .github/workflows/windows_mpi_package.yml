@@ -1,0 +1,167 @@
+name: Windows MPI deploy package
+
+# Builds OpenSees, OpenSeesSP and OpenSeesMP with MSVC + Intel oneAPI (ifx, MKL, Intel MPI)
+# through makeWinMPI.bat / cmake/windows/build_win_mpi.py (every stage: versions, hello,
+# mumps, conan, opensees, package, abi, deploykit, verify), uploads the deployment kit,
+# then runs the kit on a second, fresh runner that never had oneAPI installed
+# (tests/windows_parallel/deploy_check.ps1 + the deploycheck stage).
+# A pushed tag matching mpi-v* also attaches the kit zip to a GitHub release.
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["mpi-v*"]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # Intel oneAPI offline installers (same versions the CMake Build workflow uses).
+  # To move to a newer oneAPI, replace the URLs; the component ids stay the same.
+  WINDOWS_BASEKIT_URL: https://registrationcenter-download.intel.com/akdlm/IRC_NAS/7dff44ba-e3af-4448-841c-0d616c8da6e7/w_BaseKit_p_2024.1.0.595_offline.exe
+  WINDOWS_BASEKIT_COMPONENTS: intel.oneapi.win.mkl.devel
+  WINDOWS_HPCKIT_URL: https://registrationcenter-download.intel.com/akdlm/IRC_NAS/c95a3b26-fc45-496c-833b-df08b10297b9/w_HPCKit_p_2024.1.0.561_offline.exe
+  WINDOWS_HPCKIT_COMPONENTS: "intel.oneapi.win.mpi.devel:intel.oneapi.win.ifort-compiler"
+  # OpenSees/mumps CMake wrapper, pinned to the commit the local build was verified with
+  MUMPS_REF: ec5f340acabb29dc71c6ffde93b58bdcd04af083
+
+jobs:
+  build:
+    name: Build + verify (oneAPI)
+    runs-on: windows-2022
+    timeout-minutes: 240
+    steps:
+      - name: Checkout OpenSees
+        uses: actions/checkout@v4
+        with:
+          path: OpenSees
+
+      - name: Checkout MUMPS (OpenSees/mumps)
+        uses: actions/checkout@v4
+        with:
+          repository: OpenSees/mumps
+          ref: ${{ env.MUMPS_REF }}
+          path: mumps
+
+      - name: Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Visual Studio developer environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Install Intel oneAPI (MKL, Intel MPI, ifx)
+        shell: pwsh
+        working-directory: ${{ github.workspace }}\OpenSees\.github\workflows
+        run: |
+          ./install_fortran.bat $env:WINDOWS_BASEKIT_URL $env:WINDOWS_BASEKIT_COMPONENTS
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./install_fortran.bat $env:WINDOWS_HPCKIT_URL $env:WINDOWS_HPCKIT_COMPONENTS
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Restore conan cache (Tcl, HDF5, zlib, Eigen built with /MT)
+        uses: actions/cache@v4
+        with:
+          path: OpenSees/build-mpi/conan_home
+          key: conan-win-mpi-${{ runner.os }}-${{ hashFiles('OpenSees/conanfile.py', 'OpenSees/cmake/windows/build_win_mpi.py') }}
+          restore-keys: conan-win-mpi-${{ runner.os }}-
+
+      - name: Build, package, check ABI, verify at 1/2/4 ranks
+        shell: cmd
+        working-directory: OpenSees
+        run: cmd /c .\makeWinMPI.bat --mumps-src "%GITHUB_WORKSPACE%\mumps" --jobs %NUMBER_OF_PROCESSORS%
+
+      - name: Upload deployment kit
+        uses: actions/upload-artifact@v4
+        with:
+          name: opensees-mpi-win64-kit
+          path: OpenSees/build-mpi/deploy/kit
+          if-no-files-found: error
+
+      - name: Upload build reports and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-reports
+          path: |
+            OpenSees/build-mpi/versions.txt
+            OpenSees/build-mpi/abi-check.txt
+            OpenSees/build-mpi/package-manifest.txt
+            OpenSees/build-mpi/verify
+            OpenSees/build-mpi/logs
+          if-no-files-found: warn
+
+  deploy-check:
+    name: Run the kit on a clean runner (no oneAPI)
+    needs: build
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - name: Download deployment kit
+        uses: actions/download-artifact@v4
+        with:
+          name: opensees-mpi-win64-kit
+          path: kit
+
+      # Windows PowerShell 5.1 on purpose, as on a user's PC: no PATH or I_MPI_* changes.
+      - name: Run deploy_check.ps1
+        shell: powershell
+        run: powershell -ExecutionPolicy Bypass -File kit\deploy_check.ps1 -Kit "$PWD\kit" -Out "$PWD\results"
+
+      - name: Checkout OpenSees (checker scripts only)
+        uses: actions/checkout@v4
+        with:
+          path: OpenSees
+
+      - name: Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Check results (same tolerances as the build machine)
+        shell: pwsh
+        env:
+          OPS_DEPLOY_RESULTS: ${{ github.workspace }}\results
+        run: python -I OpenSees/cmake/windows/build_win_mpi.py --stages deploycheck
+
+      - name: Upload deployment results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: deploy-check-results
+          path: results
+
+  release:
+    name: Attach kit to release
+    if: startsWith(github.ref, 'refs/tags/mpi-v')
+    needs: [build, deploy-check]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download deployment kit
+        uses: actions/download-artifact@v4
+        with:
+          name: opensees-mpi-win64-kit
+          path: kit
+
+      - name: Zip and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          zip_name="opensees-mpi-win64-kit-${TAG}.zip"
+          (cd kit && zip -r "../${zip_name}" .)
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$zip_name" --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" "$zip_name" --repo "$GITHUB_REPOSITORY" \
+              --title "OpenSees MPI Windows kit $TAG" --generate-notes
+          fi
