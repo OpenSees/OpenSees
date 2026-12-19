@@ -4,10 +4,15 @@ Entry point: `makeWinMPI.bat` (repo root) → `cmake/windows/build_win_mpi.py`.
 Preset: `CMakePresets.json` → `win-oneapi-mpi`. MUMPS toolchain: `cmake/windows/mumps-oneapi-mt.cmake`.
 Tests: `tests/windows_parallel/` (`hello_mpi.c`, `models.tcl`, `verify.py`).
 
-> **Status (2026-12-18): written, not yet run.** Running anything inside the oneAPI
-> environment was blocked by this session's permission policy, so every check below is
-> still **NOT RUN**. The pitfalls listed below were found by reading the CMake sources and
-> are handled in the scripts, but a build has not confirmed any of them yet.
+> **Status (2026-12-18): built and verified.** Every check in the table under "Checks"
+> passes:
+> - a clean-state run of `makeWinMPI.bat --clean` through every stage;
+> - the model verification at 1, 2 and 4 ranks;
+> - the deployment test on a machine without oneAPI.
+>
+> The source fixes found on the way are in the companion source-fix pull request (fixes 1 to 5). Fixes 3 to 5 came
+> after the clean-state run and the deployment test. They were checked by incremental builds
+> and `verify.py` (all 7 runs pass), and fix 5 also by `tests/windows_parallel/eigen_reuse.tcl`.
 
 ## Toolchain (from file metadata; the script records each tool's own `--version` output in `build-mpi/versions.txt`)
 
@@ -37,9 +42,12 @@ Tests: `tests/windows_parallel/` (`hello_mpi.c`, `models.tcl`, `verify.py`).
 `mkl_scalapack_lp64.lib mkl_intel_lp64.lib mkl_sequential.lib mkl_core.lib mkl_blacs_intelmpi_lp64.lib impi.lib`.
 This is identical to OpenSees' `SCALAPACK_LIBRARIES`. The `versions` stage re-derives it on every build and fails if the two diverge.
 
-**What "one CRT" means here.** Intel MPI ships only as `impi.dll`. The `abi` check therefore proves exactly one CRT, one Fortran runtime and one MPI **per image**, using `dumpbin /dependents`. It also uses `/VERBOSE:LIB` link logs, which show both a static and a DLL CRT if any object was built with the other one, and it checks for LNK4098/4217/4286. The OpenSees exes carry a static CRT, while `impi.dll` brings whatever CRT it imports. That is safe as long as no CRT object crosses the MPI API, and none does. Please confirm that this per-image meaning is acceptable.
+**What "one CRT" means here.** Intel MPI ships only as `impi.dll`. The `abi` check therefore proves exactly one CRT, one Fortran runtime and one MPI **per image**, using `dumpbin /dependents`. It also reads the linker maps (`/MAP`; see pitfall 19 for why not `/VERBOSE:LIB`), whose `lib:object` column shows a DLL CRT import library if any object was built with the other runtime. The OpenSees exes carry a static CRT, while `impi.dll` brings whatever CRT it imports. That is safe as long as no CRT object crosses the MPI API, and none does. `impi.dll` and the hydra launcher import no CRT DLL either (check 4), so no CRT DLL is loaded anywhere in the process.
 
-## Pitfalls found in the sources, and the fixes in the scripts (not yet confirmed by a build)
+## Pitfalls found, and the fixes in the scripts
+
+Some were found by reading the CMake sources and the rest while running the build. The
+clean-state run below shows the scripts handle all of them.
 
 1. **MUMPS compiles with `/QxHost`** (`mumps/cmake/compilers.cmake`) unless cross-compiling. The binaries would then only run on CPUs as new as the build machine. Fix: the toolchain sets `CMAKE_SYSTEM_NAME`, and the `mumps` stage fails if `/QxHost` appears in the verbose build log.
 2. **MUMPS only adds MKL to LAPACK/ScaLAPACK components when `intsize64` is ON** (`lapack.cmake`, `scalapack.cmake`). Fix: `-DLAPACK_COMPONENTS=MKL -DSCALAPACK_COMPONENTS=MKL`.
@@ -54,14 +62,14 @@ This is identical to OpenSees' `SCALAPACK_LIBRARIES`. The `versions` stage re-de
 12. **`setvars.bat` / `oneapi-vars.bat` load nothing when `NoDefaultCurrentDirectoryInExePath` is set.** Every component prints `'vars.bat' is not recognized` (and VS setup prints `'vswhere.exe' is not recognized`), yet the script still reports "oneAPI environment initialized". The cause: Intel's scripts `cd` into each component and run a bare `vars.bat`, and with this hardening setting cmd won't run programs from the current folder. Fix: `makeWinMPI.bat` clears the setting only around the `setvars.bat` call, restores it right after, and then stops if `ifx`, `MKLROOT` or `I_MPI_ROOT` is missing. The same setting means the script itself must be started with a path: `cmd /c .\makeWinMPI.bat`, not `cmd /c makeWinMPI.bat`.
 13. **A second, 32-bit `mpiexec.exe` is on PATH** (`Common Files\Intel\Shared Libraries\redist\ia32_win\mpirt`, from an old Intel MPI runtime). Inside the oneAPI environment, `2026.1\bin\mpiexec.exe` comes first. Outside it, a bare `mpiexec` would pick up the 32-bit launcher. `verify.py` always uses the `mpiexec.exe` packaged next to the exes.
 14. **My own bug in `makeWinMPI.bat`: variables set inside a `( ... )` block.** cmd expands `%VAR%` for a whole parenthesized block before running it. So `set "ONEAPI_ROOT=..."` followed by `call "%ONEAPI_ROOT%\setvars.bat"` in the same block ran `"\setvars.bat"`, and the save/restore of `NoDefaultCurrentDirectoryInExePath` was broken in the same way. Fix: that section now uses `goto` labels instead of a block.
-15. **`/VERBOSE:LIB` never reached the linker for MUMPS' test exes.** ifx links them and passes linker options on only after `/link` or through `/Qoption,link,…`, so a bare `/VERBOSE:LIB` in `CMAKE_EXE_LINKER_FLAGS` was silently dropped. Fix: MUMPS now gets `/Qoption,link,/VERBOSE:LIB` (takes effect from the next run). The OpenSees exes are linked by `link.exe` directly, so the plain flag works there.
+15. **`/VERBOSE:LIB` never reached the linker for MUMPS' test exes.** ifx links them and passes linker options on only after `/link` or through `/Qoption,link,…`, so a bare `/VERBOSE:LIB` in `CMAKE_EXE_LINKER_FLAGS` was silently dropped. Fix: MUMPS got `/Qoption,link,/VERBOSE:LIB`. Superseded by item 19: the check now uses `/MAP`.
 16. **Intel MPI runtime data files.** The hello run loads `opt\mpi\etc\tuning_skx_shm.dat`, and `I_MPI_OFI_LIBRARY_INTERNAL=1` means the bundled libfabric is used. Both live outside `bin`, so packaging has to carry them; the deployment test will show what is missing.
 17. **Conan fails TLS verification to `center2.conan.io`** (`CERTIFICATE_VERIFY_FAILED: unable to get local issuer certificate`). This is the network's TLS-inspecting proxy. pip worked because it trusts the Windows certificate store; Conan trusts only its bundled certifi list. Fix: set `OPS_CA_BUNDLE` to a PEM file with the organization's root CA, and the script writes `core.net.http:cacert_path` into the isolated `build-mpi/conan_home/global.conf`. Certificate verification is never turned off. With no CA file at hand, `OPS_CA_FROM_WINDOWS=1` exports the Windows ROOT store, the same trust pip used successfully, to `build-mpi/conan_home/windows-roots.pem` and uses that. It keeps only roots trusted for TLS server auth and fails if none are found. A first version used Windows PowerShell's `Cert:` drive; launched from a PowerShell 7 terminal, it silently exported 0 certificates (most likely the inherited PSModulePath). It now uses Python's `ssl.enum_certificates` instead.
 18. **Conan's Tcl 8.6.11 build fails with `rules.vc(1070) : fatal error U1023`.** It's `NoDefaultCurrentDirectoryInExePath` again: Tcl's `makefile.vc` builds `nmakehlp.exe` in its build folder and runs it by bare name, so every `nmakehlp` call comes back "not recognized" and the version variables are empty. Fix: the script clears the setting only in the environment of the `conan install` process.
 19. **`/VERBOSE:LIB` output never reaches the build log.** CMake's `vs_link_exe` wrapper throws away linker output when a link succeeds. The first ABI run therefore saw no library-search lines and passed that part vacuously (my bug). Fix: link with `/MAP` (via `/Qoption,link,/MAP` for MUMPS' ifx-linked tests). The check now reads each map's `lib:object` column and fails if the map is missing or shows no static CRT.
 20. **Packaging copied Windows system DLLs** (`NTDSAPI`, `WLDAP32`, `logoncli`, …), pulled in through the MPI launcher's imports, because my skip list was incomplete. Fix: anything that resolves under `%SystemRoot%` is never shipped. The package now mirrors Intel MPI's layout (`opt\mpi\libfabric\bin`, `opt\mpi\etc` tuning files), so the package root can serve as `I_MPI_ROOT`.
 21. **ARPACK `_saupd info = -9999` in my test model.** The cantilever had only 2 DOFs with mass while 2 modes were requested; serial, SP and MP all failed the same way. Fix: unit axial masses at every free node (closed-form first axial mode λ = (4k/m)·sin²(π/42)) and vertical floor masses in the frame (lateral eigenvalues unchanged). The serial build then matches every closed-form value within 2e-10.
-22. **OpenSeesMP at 2 and 4 ranks crashed in the old modal step.** It printed `MumpsParallelSOE::setB() - incompatible sizes 30 and 27`, then one rank died with heap corruption (`c0000374`). That run came after the ARPACK failure above, so it needs retesting with the fixed model. If it persists it is a real OpenSeesMP finding and will be reported, not worked around.
+22. **OpenSeesMP at 2 and 4 ranks crashed in the old modal step.** It printed `MumpsParallelSOE::setB() - incompatible sizes 30 and 27`, then one rank died with heap corruption (`c0000374`). It persisted with the fixed model: a real OpenSeesMP bug, fixed in the source (fix 1 of the source-fix pull request).
 11. **Conan recipes vs CMake 4.** The tcl and hdf5 recipes use `cmake_minimum_required` below 3.5. Fix: conan conf `extra_variables` sets `CMAKE_POLICY_VERSION_MINIMUM=3.5`.
 
 ## Checks
@@ -74,7 +82,7 @@ This is identical to OpenSees' `SCALAPACK_LIBRARIES`. The `versions` stage re-de
 | 2 | OpenSees, OpenSeesSP, OpenSeesMP build | **PASS** (2026-12-18; about 2,080 objects) |
 | 4 | per-image CRT / Fortran / MPI (`build-mpi/abi-check.txt`) | **Import side PASS**: all three exes and `impi.dll`/`mpiexec` import no CRT or Fortran DLL; SP/MP import exactly `impi.dll`; serial imports no MPI; no Python. **Link-map side PASS**: the maps for OpenSees, OpenSeesSP, OpenSeesMP and MUMPS `d_simple` contain only static CRT (`libcmt`, `libcpmt`, `libucrt`, `libvcruntime`) and static Fortran runtime (`libifcoremt`, `libmmt`), with no DLL CRT or Fortran import libs. MKL is LP64 sequential (+ `mkl_scalapack_lp64`, `mkl_blacs_intelmpi_lp64` in SP/MP), with no threaded or ILP64 layer. `impi.dll` and the hydra launcher also import no CRT DLL, so no CRT DLL is loaded anywhere in the process. |
 | 4 | runtime DLL list (`build-mpi/package-manifest.txt`) | **PASS**: `bin\` holds the 3 OpenSees exes, `impi.dll`, `mpiexec.exe`, `hydra_bstrap_proxy.exe`, `hydra_pmi_proxy.exe`; plus `opt\mpi\libfabric\bin` (runtime-loaded), `opt\mpi\etc` (tuning data) and `lib\tcl8.6`. No OS DLLs, no VC++ redistributable needed. |
-| 5 | models: serial vs SP vs MP at 1/2/4, and vs closed form (`build-mpi/verify/verification.md`) | **PASS** (2026-12-18, after the source fixes; MP nonlinear static uses `ParallelDisplacementControl`). All 7 runs pass every value vs closed form and vs serial. Wall clock (s): serial 0.10; SP 0.52 / 0.69 / 1.03; MP 0.56 / 0.70 / 0.96 at 1 / 2 / 4 ranks. Before the fixes, SP-2/4 gave frame base moment 0 and MP-2/4 crashed in `eigen`. |
+| 5 | models: serial vs SP vs MP at 1/2/4, and vs closed form (`build-mpi/verify/verification.md`) | **PASS** (2026-12-18, after source fixes 1 and 2; MP nonlinear static uses `ParallelDisplacementControl`). All 7 runs pass every value vs closed form and vs serial. Still PASS after fixes 3 and 4, with models C1 and C2 added, and after fix 5. Wall clock (s): serial 0.10; SP 0.52 / 0.69 / 1.03; MP 0.56 / 0.70 / 0.96 at 1 / 2 / 4 ranks. Before the fixes, SP-2/4 gave frame base moment 0 and MP-2/4 crashed in `eigen`. |
 | 6 | packaged binaries on a machine without oneAPI | **PASS** (2026-12-18, on VDI-ST-11V-012: Windows 11 Enterprise 10.0.26200, Xeon Gold 6144, 4 logical CPUs). Windows Sandbox is blocked by policy, so a separate PC was used. That machine has no oneAPI folder, no oneAPI/VS/Tcl variables, no compiler or Intel MPI on PATH, and no Intel Fortran or MPI DLLs in System32. All 7 runs pass every check, with the same tolerances as step 5. Wall clock (s): serial 0.81; SP 2.12 / 2.62 / 3.78; MP 1.35 / 1.97 / 3.88 at 1 / 2 / 4 ranks. That machine does have the VC++ redistributable, so this run alone does not show it is unnecessary; the import and map checks in step 4 show that. |
 
 Closed-form references used by `verify.py` (relative tolerance 1e-6 for the cantilever, 1e-5 for the frame, and 1e-8 for parallel vs serial):
@@ -91,10 +99,14 @@ Closed-form references used by `verify.py` (relative tolerance 1e-6 for the cant
 
 Expect the wall-clock times for these small models to be dominated by MPI start-up. They are a smoke test, not a speed-up measurement.
 
-## Known failures in OpenSees source (found by check 5, not worked around)
+## OpenSees source bugs found by check 5 (now fixed)
 
-1. **OpenSeesMP: `eigen` with more than one rank.** `eigen` creates `ArpackSOE(shift)` (`SRC/tcl/commands.cpp:5754`) and never gives it a process id or channels. `ArpackSOE` has no `setProcessID`/`setChannels`; those calls were dropped from the eigen command in commit 36586f2d5 (2013, "fixing Arpack SOE options"). So each rank sizes the eigen problem from its local graph (27 equations on rank 0 here), while `MumpsParallelSOE` has the global size (30). `ArpackSolver` then calls `setB` with the wrong length, and rank 1 dies with heap corruption (`c0000374`). The modal analysis fails in OpenSeesMP at 2 and 4 ranks; it works at 1 rank.
-2. **OpenSeesSP: `reactions` skips subdomains.** `PartitionedDomain::calculateNodalReactions` has its loop over subdomains commented out (since commit 95574db2e, 2012). The signature also doesn't match `Domain::calculateNodalReactions(int)` (`bool` vs `int`), so it doesn't override it. Reactions at nodes whose elements were moved into subdomains come back as 0. Seen as `frame.static.baseM = 0` at 2 and 4 subdomains. The cantilever base moment was right in the same runs; why it escapes this is not yet confirmed.
+Both are fixed in this branch; root causes and fixes are in the source-fix pull request (fixes 1 and 2).
+More bugs were found later (fixes 3 to 5), and that pull request also lists the problems found
+but not fixed.
+
+1. **OpenSeesMP: `eigen` with more than one rank.** `eigen` creates `ArpackSOE(shift)` (`SRC/tcl/commands.cpp:5754`) and never gives it a process id or channels. `ArpackSOE` has no `setProcessID`/`setChannels`; those calls were dropped from the eigen command in commit 36586f2d5 (2013, "fixing Arpack SOE options"). So each rank sizes the eigen problem from its local graph (27 equations on rank 0 here), while `MumpsParallelSOE` has the global size (30). `ArpackSolver` then calls `setB` with the wrong length, and rank 1 dies with heap corruption (`c0000374`). The modal analysis failed in OpenSeesMP at 2 and 4 ranks and worked at 1 rank. **Fixed** (fix 1).
+2. **OpenSeesSP: `reactions` skips subdomains.** `PartitionedDomain::calculateNodalReactions` has its loop over subdomains commented out (since commit 95574db2e, 2012). The signature also doesn't match `Domain::calculateNodalReactions(int)` (`bool` vs `int`), so it doesn't override it. Reactions at nodes whose elements were moved into subdomains come back as 0. Seen as `frame.static.baseM = 0` at 2 and 4 subdomains. The cantilever base moment was right in the same runs, because its base element stayed on P0. **Fixed** (fix 2).
 
 ## Deployment test (step 6)
 
@@ -144,4 +156,4 @@ On 2026-12-18 at 17:32, `$env:OPS_CA_FROM_WINDOWS='1'; cmd /c .\makeWinMPI.bat -
 - `deploykit`
 - `verify`: PASS, all 7 runs. Wall clock (s): serial 0.35; SP 0.94 / 0.88 / 1.18; MP 0.93 / 1.02 / 1.11 at 1 / 2 / 4 ranks.
 
-The deployment test (step 6) was run on the previous build. It came from the same source commit (`71315a5d5`) and the same scripts as this clean build.
+The deployment test (step 6) was run on the previous build. It came from the same source commit (`71315a5d5`) and the same scripts as this clean build. Source fixes 3 to 5 came later; they were built incrementally and checked with `verify.py` on the build machine, without a new clean-state run or deployment test.
