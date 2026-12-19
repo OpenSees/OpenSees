@@ -55,7 +55,13 @@ def sh(cmd, logname, cwd=None, env=None, check=True):
     LOGS.mkdir(parents=True, exist_ok=True)
     logfile = LOGS / logname
     log(f"$ {' '.join(map(str, cmd))}  (log: {logfile})")
-    p = subprocess.run([str(c) for c in cmd], cwd=cwd, env=env, capture_output=True, text=True, errors="replace")
+    try:
+        p = subprocess.run([str(c) for c in cmd], cwd=cwd, env=env, capture_output=True, text=True, errors="replace")
+    except FileNotFoundError:
+        if check:
+            sys.exit(f"FAIL: {cmd[0]} not found on PATH")
+        # optional tool (e.g. icx, recorded by the versions stage but never used)
+        p = subprocess.CompletedProcess(cmd, 127, "", f"{cmd[0]}: not found on PATH")
     with open(logfile, "a", encoding="utf-8") as f:
         f.write(f"\n### CMD {' '.join(map(str, cmd))}\n### EXIT {p.returncode}\n{p.stdout}\n{p.stderr}\n")
     if check and p.returncode != 0:
