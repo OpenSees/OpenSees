@@ -65,7 +65,8 @@ SymSparseLinSOE::~SymSparseLinSOE()
     OFFDBLK *tempBlk;
     int curRow = -1;
 
-    while (1) {
+    // first is 0 if setSize was never called (system then wipe before analyze)
+    while (blkPtr != NULL) {
       if (blkPtr->next == blkPtr) {
 	if (blkPtr != NULL) {
 	  free(blkPtr);

@@ -1,12 +1,22 @@
-"""system SparseDirect <-unsymm|-symm|-spd> <-backend accelerate|pardiso|mumps|superlu>
+"""The linear system solvers (the system command) against BandGeneral.
 
-SparseDirect hands the system to the platform sparse direct solver (Apple
-Accelerate on macOS, Intel oneMKL PARDISO on x86-64 when built with MKL) and
-falls back to SuperLU. Every variant must give the same answer as BandGeneral:
-  - a plane-stress quad mesh: symmetric positive definite, solved with each
-    matrix type, statically and with a nonlinear (Newton) material;
+Every solver must give the same answer as BandGeneral on:
+  - a plane-stress quad mesh: symmetric positive definite, solved linearly and
+    with a nonlinear (J2, Newton) material, by every solver;
   - blocks sliding on frictional contact elements: the tangent is unsymmetric,
-    so -unsymm must match BandGeneral and -symm must warn.
+    solved by the solvers for general matrices;
+  - a truss with constraints Lagrange: symmetric with zeros on the diagonal,
+    solved by the solvers that pivot;
+  - a linear transient analysis (and an explicit one for Diagonal).
+
+Solvers not in the build (Mumps without MUMPS, UmfPack once removed, Itpack,
+which CMake does not build) are skipped. Not covered: PFEM, PythonSparse and
+the parallel solvers (Petsc, MPIDiagonal, ParallelProfileSPD; OpenSeesSP/MP).
+
+system SparseDirect <-unsymm|-symm|-spd> <-backend accelerate|pardiso|mumps|superlu> <-reuse>
+hands the system to the platform sparse direct solver (Apple Accelerate on macOS,
+Intel oneMKL PARDISO on x86-64 when built with MKL, sequential MUMPS) and falls
+back to SuperLU.
 """
 
 import pytest
@@ -15,6 +25,49 @@ try:
     import opensees as ops
 except ModuleNotFoundError:
     import openseespy.opensees as ops
+
+
+# solvers for symmetric positive definite matrices: every solver.
+# (args, rtol): SProfileSPD works in single precision, Itpack is iterative
+SPD_SOLVERS = [
+    (("BandSPD",), 1.0e-9),
+    (("ProfileSPD",), 1.0e-9),
+    (("SProfileSPD",), 1.0e-3),
+    (("SparseSYM",), 1.0e-9),
+    (("SparseSPD",), 1.0e-9),
+    (("SuperLU",), 1.0e-9),
+    (("SparseGeneral",), 1.0e-9),
+    (("UmfPack",), 1.0e-9),
+    (("FullGeneral",), 1.0e-9),
+    (("SparseDirect",), 1.0e-9),
+    (("SparseDirect", "-unsymm"), 1.0e-9),
+    (("SparseDirect", "-symm"), 1.0e-9),
+    (("SparseDirect", "-spd"), 1.0e-9),
+    (("SparseDirect", "-backend", "superlu"), 1.0e-9),
+    (("SparseDirect", "-backend", "mumps"), 1.0e-9),
+    (("SparseDirect", "-backend", "mumps", "-spd"), 1.0e-9),
+    (("Mumps",), 1.0e-9),
+    (("Mumps", "-symm"), 1.0e-9),
+    (("Mumps", "-spd"), 1.0e-9),
+    (("Itpack", 1, "-iter", 2000, "-zeta", 1.0e-12), 1.0e-6),
+]
+
+# solvers for general (unsymmetric) matrices
+GENERAL_SOLVERS = [
+    ("SuperLU",),
+    ("UmfPack",),
+    ("FullGeneral",),
+    ("SparseDirect",),
+    ("SparseDirect", "-unsymm"),
+    ("SparseDirect", "-backend", "superlu"),
+    ("SparseDirect", "-backend", "mumps"),
+    ("Mumps",),
+    ("Mumps", "-unsymm"),
+]
+
+
+def _ids(cases):
+    return [" ".join(str(a) for a in (c[0] if isinstance(c[0], tuple) else c)) for c in cases]
 
 
 def _quad_mesh(nx=12, ny=8, nonlinear=False):
@@ -46,13 +99,31 @@ def _quad_mesh(nx=12, ny=8, nonlinear=False):
     return tip
 
 
+def _available(args):
+    # a solver not in this build is an error in the system command
+    _quad_mesh()
+    try:
+        ops.system(*args)
+        return True
+    except Exception:
+        return False
+
+
+def _need(args):
+    if not _available(args):
+        pytest.skip(f"system {' '.join(str(a) for a in args)}: not in this build")
+
+
 def _static(system_args, nonlinear=False, steps=1):
     tip = _quad_mesh(nonlinear=nonlinear)
     ops.constraints("Plain")
     ops.numberer("RCM")
     ops.system(*system_args)
-    ops.test("NormDispIncr", 1.0e-10, 30, 0)
-    ops.algorithm("Newton")
+    if nonlinear:
+        ops.test("NormDispIncr", 1.0e-10, 30, 0)
+        ops.algorithm("Newton")
+    else:
+        ops.algorithm("Linear")
     ops.integrator("LoadControl", 1.0/steps)
     ops.analysis("Static")
     assert ops.analyze(steps) == 0
@@ -66,27 +137,25 @@ def _close(a, b, rtol=1.0e-9):
         assert abs(x - y) <= rtol*scale
 
 
-@pytest.mark.parametrize("args", [
-    ("SparseDirect",),
-    ("SparseDirect", "-unsymm"),
-    ("SparseDirect", "-symm"),
-    ("SparseDirect", "-spd"),
-    ("SparseDirect", "-backend", "superlu"),
-])
-def test_linear_matches_bandgeneral(args):
+# --- every solver on the symmetric positive definite quad mesh
+
+@pytest.mark.parametrize("args, rtol", SPD_SOLVERS, ids=_ids(SPD_SOLVERS))
+def test_linear_matches_bandgeneral(args, rtol):
+    _need(args)
     ref = _static(("BandGeneral",))
-    _close(_static(args), ref)
+    _close(_static(args), ref, rtol=rtol)
 
 
-@pytest.mark.parametrize("args", [
-    ("SparseDirect", "-unsymm"),
-    ("SparseDirect", "-symm"),
-    ("SparseDirect", "-unsymm", "-reuse"),
-    ("SparseDirect", "-symm", "-reuse"),
-])
-def test_nonlinear_matches_bandgeneral(args):
-    # J2 plasticity: values change every iteration, pattern does not, so this
-    # exercises refactoring with the same symbolic analysis
+@pytest.mark.parametrize("args, rtol",
+                         [c for c in SPD_SOLVERS if c[1] <= 1.0e-9] + [
+                             (("SparseDirect", "-unsymm", "-reuse"), 1.0e-9),
+                             (("SparseDirect", "-symm", "-reuse"), 1.0e-9),
+                         ],
+                         ids=_ids([c for c in SPD_SOLVERS if c[1] <= 1.0e-9]) +
+                             ["SparseDirect -unsymm -reuse", "SparseDirect -symm -reuse"])
+def test_nonlinear_matches_bandgeneral(args, rtol):
+    # (not the single precision and iterative solvers: Newton's 1e-10 test)
+    _need(args)
     ref = _static(("BandGeneral",), nonlinear=True, steps=10)
     _close(_static(args, nonlinear=True, steps=10), ref, rtol=1.0e-7)
 
@@ -97,7 +166,13 @@ def test_bad_backend_is_an_error():
         ops.system("SparseDirect", "-backend", "nosuchsolver")
 
 
-# frictional contact: once the blocks slide the tangent has mu*Kn in one
+def test_unknown_system_is_an_error():
+    _quad_mesh()
+    with pytest.raises(Exception):
+        ops.system("NoSuchSolver")
+
+
+# --- frictional contact: once the blocks slide the tangent has mu*Kn in one
 # triangle only, so the matrix is unsymmetric
 
 def _sliding_blocks(system_args, n=3):
@@ -137,10 +212,12 @@ def _sliding_blocks(system_args, n=3):
     return [ops.nodeDisp(11 + i, j) for i in range(n) for j in (1, 2)]
 
 
-def test_unsymmetric_matches_bandgeneral():
+@pytest.mark.parametrize("args", GENERAL_SOLVERS, ids=_ids(GENERAL_SOLVERS))
+def test_unsymmetric_matches_bandgeneral(args):
+    _need(args)
     ref = _sliding_blocks(("BandGeneral",))
     assert ref[0] > 0.1   # the blocks slid
-    _close(_sliding_blocks(("SparseDirect", "-unsymm")), ref, rtol=1.0e-10)
+    _close(_sliding_blocks(args), ref, rtol=1.0e-10)
 
 
 def _have_backend(name, capfd):
@@ -166,51 +243,10 @@ def test_symm_on_unsymmetric_matrix_warns(capfd):
     assert "declared symmetric is not" in capfd.readouterr().err
 
 
-# MUMPS: sequential build (-DMUMPS_SEQ_DIR), as a SparseDirect backend and as system Mumps
-
-def _have_mumps():
-    _quad_mesh()
-    try:
-        ops.system("Mumps")     # an error if not built with MUMPS
-        return True
-    except Exception:
-        return False
-
-
-@pytest.mark.parametrize("args", [
-    ("SparseDirect", "-backend", "mumps"),
-    ("SparseDirect", "-backend", "mumps", "-symm"),
-    ("SparseDirect", "-backend", "mumps", "-spd"),
-    ("Mumps",),
-    ("Mumps", "-matrixType", 2),
-    ("Mumps", "-unsymm"),
-    ("Mumps", "-symm"),
-    ("Mumps", "-spd"),
-    ("Mumps", "-ICNTL7", 5, "-ICNTL14", 40),
-    ("Mumps", "-ICNTL7", 5, "-symm"),
-])
-def test_mumps_matches_bandgeneral(args):
-    if not _have_mumps():
-        pytest.skip("not built with sequential MUMPS")
-    ref = _static(("BandGeneral",), nonlinear=True, steps=10)
-    _close(_static(args, nonlinear=True, steps=10), ref, rtol=1.0e-7)
-
-
-@pytest.mark.parametrize("args", [
-    ("SparseDirect", "-backend", "mumps"),
-    ("Mumps",),
-    ("Mumps", "-unsymm"),
-])
-def test_mumps_unsymmetric_matches_bandgeneral(args):
-    if not _have_mumps():
-        pytest.skip("not built with sequential MUMPS")
-    ref = _sliding_blocks(("BandGeneral",))
-    _close(_sliding_blocks(args), ref, rtol=1.0e-10)
-
+# --- constraints Lagrange: symmetric, zeros on the diagonal; fine with a pivoting
+# (general or symmetric indefinite) solve, fails without pivoting (SPD)
 
 def _lagrange_truss(system_args):
-    # constraints Lagrange: symmetric, zeros on the diagonal; fine with a pivoting
-    # (unsymmetric or general symmetric) solve, fails without pivoting (SPD)
     ops.wipe()
     ops.model("basic", "-ndm", 2, "-ndf", 2)
     ops.node(1, 0.0, 0.0); ops.node(2, 1.0, 0.0); ops.node(3, 2.0, 0.0)
@@ -231,34 +267,48 @@ def _lagrange_truss(system_args):
     return ops.analyze(1)
 
 
-@pytest.mark.parametrize("args, ok", [
-    (("Mumps",), True),
-    (("Mumps", "-unsymm"), True),
+LAGRANGE_SOLVERS = [(a, True) for a in [("BandGeneral",)] + GENERAL_SOLVERS] + [
+    (("SparseDirect", "-symm"), True),
     (("Mumps", "-symm"), True),
     (("Mumps", "-spd"), False),       # an ignored flag would solve fine
     (("Mumps", "-matrixType", 1), False),
     (("Mumps", "-ICNTL14", 30, "-spd"), False),
-])
-def test_mumps_matrix_type_flag_used(args, ok):
-    if not _have_mumps():
-        pytest.skip("not built with sequential MUMPS")
+]
+
+
+@pytest.mark.parametrize("args, ok", LAGRANGE_SOLVERS, ids=_ids(LAGRANGE_SOLVERS))
+def test_lagrange_indefinite(args, ok):
+    _need(args)
     assert (_lagrange_truss(args) == 0) == ok
     if ok:
         assert abs(ops.nodeDisp(3, 1) - 0.1) < 1.0e-12
 
 
+# --- system Mumps options
+
+@pytest.mark.parametrize("args", [
+    ("Mumps", "-matrixType", 2),
+    ("Mumps", "-unsymm"),
+    ("Mumps", "-ICNTL7", 5, "-ICNTL14", 40),
+    ("Mumps", "-ICNTL7", 5, "-symm"),
+])
+def test_mumps_options_match_bandgeneral(args):
+    _need(args)
+    ref = _static(("BandGeneral",), nonlinear=True, steps=10)
+    _close(_static(args, nonlinear=True, steps=10), ref, rtol=1.0e-7)
+
+
 def test_mumps_option_needs_value():
-    if not _have_mumps():
-        pytest.skip("not built with sequential MUMPS")
+    _need(("Mumps",))
     _quad_mesh()
     with pytest.raises(Exception):
         ops.system("Mumps", "-ICNTL14")
 
 
-# -reuse: refactor only when the matrix values change
+# --- transient: linear elastic, constant dt, so the effective stiffness never
+# changes (SparseDirect -reuse factors it once)
 
 def _transient(system_args, steps=20):
-    # linear elastic, constant dt: the effective stiffness never changes
     tip = _quad_mesh()
     for n in range(1, 13*9 + 1):
         ops.mass(n, 1.0e-3, 1.0e-3)
@@ -276,11 +326,42 @@ def _transient(system_args, steps=20):
     return out
 
 
-@pytest.mark.parametrize("args", [
+TRANSIENT_SOLVERS = [c[0] for c in SPD_SOLVERS if c[1] <= 1.0e-9] + [
     ("SparseDirect", "-reuse"),
     ("SparseDirect", "-spd", "-reuse"),
     ("SparseDirect", "-symm", "-reuse"),
-])
-def test_reuse_transient_matches_bandgeneral(args):
+]
+
+
+@pytest.mark.parametrize("args", TRANSIENT_SOLVERS, ids=_ids(TRANSIENT_SOLVERS))
+def test_transient_matches_bandgeneral(args):
+    _need(args)
     ref = _transient(("BandGeneral",))
     _close(_transient(args), ref)
+
+
+# --- explicit: lumped mass and central difference, so the system is diagonal
+
+def _explicit(system_args, steps=200):
+    tip = _quad_mesh()
+    for n in range(1, 13*9 + 1):
+        ops.mass(n, 1.0e-3, 1.0e-3)
+    ops.constraints("Plain")
+    ops.numberer("RCM")
+    ops.system(*system_args)
+    ops.algorithm("Linear")
+    ops.integrator("CentralDifference")
+    ops.analysis("Transient")
+    out = []
+    for _ in range(steps):
+        assert ops.analyze(1, 1.0e-5) == 0
+        out.append(ops.nodeDisp(tip[0], 2))
+    return out
+
+
+@pytest.mark.parametrize("args", [("Diagonal",), ("Diagonal", "-lumped")])
+def test_diagonal_explicit_matches_bandgeneral(args):
+    _need(args)
+    ref = _explicit(("BandGeneral",))
+    assert max(abs(x) for x in ref) > 0.0
+    _close(_explicit(args), ref)
