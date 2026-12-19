@@ -40,6 +40,42 @@
 
 static bool sparseDirectFallbackReported = false;
 
+// the SOE for a backend (Auto: best in the build) and matrix type; SuperLU when
+// none of the backends was compiled in, or -backend superlu (backend < 0)
+static SparseGenColLinSOE *
+makeSparseDirectSOE(int backend, int matType, bool reuse, bool quiet)
+{
+  SparseGenColLinSolver *theSolver = 0;
+  if (backend >= 0 && SparseDirectSolver::isAvailable(backend)) {
+    theSolver = new SparseDirectSolver(backend, matType, reuse);
+  } else {
+    if (backend == SparseDirectSolver::Auto && !quiet && !sparseDirectFallbackReported) {
+      opserr << "system SparseDirect - no Accelerate, PARDISO or MUMPS in this build, using SuperLU\n";
+      sparseDirectFallbackReported = true;
+    }
+    theSolver = new SuperLU(1, 0.0, 6, 6, 'N');
+  }
+  return new SparseGenColLinSOE(*theSolver);
+}
+
+LinearSOE *
+OPS_DefaultSparseDirectSOE(void)
+{
+  return makeSparseDirectSOE(SparseDirectSolver::Auto, SparseDirectBackend::Symmetric,
+			     false, true);
+}
+
+// the next argument as a string: OPS_GetString returns 0 past the end in the
+// Tcl interpreter; never construct a std::string from 0
+static std::string
+nextString(void)
+{
+  if (OPS_GetNumRemainingInputArgs() < 1)
+    return std::string();
+  const char *s = OPS_GetString();
+  return (s != 0) ? std::string(s) : std::string();
+}
+
 void *
 OPS_SparseDirectSolver(void)
 {
@@ -48,7 +84,7 @@ OPS_SparseDirectSolver(void)
   bool reuse = false;
 
   while (OPS_GetNumRemainingInputArgs() > 0) {
-    std::string arg = OPS_GetString();
+    std::string arg = nextString();
     if (arg == "-unsymm" || arg == "-unsym" || arg == "-unsymmetric") {
       matType = SparseDirectBackend::Unsymmetric;
     } else if (arg == "-symm" || arg == "-sym" || arg == "-symmetric") {
@@ -62,7 +98,7 @@ OPS_SparseDirectSolver(void)
 	opserr << "WARNING system SparseDirect -backend needs a name: accelerate, pardiso, mumps or superlu\n";
 	return 0;
       }
-      std::string name = OPS_GetString();
+      std::string name = nextString();
       std::transform(name.begin(), name.end(), name.begin(), ::tolower);
       if (name == "auto")
 	backend = SparseDirectSolver::Auto;
@@ -94,18 +130,7 @@ OPS_SparseDirectSolver(void)
     backend = SparseDirectSolver::Auto;
   }
 
-  SparseGenColLinSolver *theSolver = 0;
-  if (backend >= 0 && SparseDirectSolver::isAvailable(backend)) {
-    theSolver = new SparseDirectSolver(backend, matType, reuse);
-  } else {
-    if (backend == SparseDirectSolver::Auto && !sparseDirectFallbackReported) {
-      opserr << "system SparseDirect - no Accelerate, PARDISO or MUMPS in this build, using SuperLU\n";
-      sparseDirectFallbackReported = true;
-    }
-    theSolver = new SuperLU(1, 0.0, 6, 6, 'N');
-  }
-
-  return new SparseGenColLinSOE(*theSolver);
+  return makeSparseDirectSOE(backend, matType, reuse, false);
 }
 
 
@@ -302,7 +327,9 @@ SparseDirectSolver::checkSymmetry(void)
   if (maxDiff > 1.0e-8 * maxA) {
     opserr << "WARNING SparseDirectSolver - matrix declared symmetric is not: max |A(i,j)-A(j,i)| = "
 	   << maxDiff << ", max |A(i,j)| = " << maxA
-	   << "; only the lower triangle is used, use -unsymm\n";
+	   << "; only the lower triangle is used: for an unsymmetric model use"
+	   << " system SparseDirect -unsymm (the default system, when none is given,"
+	   << " is SparseDirect -symm)\n";
     symmetryWarned = true;
   }
 }

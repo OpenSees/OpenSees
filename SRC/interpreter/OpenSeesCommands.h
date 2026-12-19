@@ -495,6 +495,8 @@ void* OPS_BandGenLinLapack();
 void* OPS_BandSPDLinLapack();
 void* OPS_SuperLUSolver();
 void* OPS_SparseDirectSolver();
+void* OPS_AMGSolver();
+LinearSOE* OPS_DefaultSparseDirectSOE();
 void* OPS_ProfileSPDLinDirectSolver();
 void* OPS_UmfpackGenLinSolver();
 void* OPS_DiagonalDirectSolver();

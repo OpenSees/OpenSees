@@ -17,7 +17,8 @@ REM   <deps-dir>\mumps-seq\install  sequential MUMPS (no MPI) for OpenSees, Open
 REM                                 -^> cmake -DMUMPS_SEQ_DIR=
 REM   <deps-dir>\mumps-par\install  parallel MUMPS (Intel MPI) for OpenSeesSP, OpenSeesMP
 REM                                 -^> cmake -DMUMPS_DIR=     (only if MPI found)
-REM   <deps-dir>\deps.bat           sets MUMPS_SEQ_DIR and MUMPS_PAR_DIR; makeWIN.bat calls it
+REM   <deps-dir>\src\amgcl         AMGCL headers (release 1.5.1) for system AMG -^> cmake -DAMGCL_DIR=
+REM   <deps-dir>\deps.bat           sets MUMPS_SEQ_DIR, MUMPS_PAR_DIR and AMGCL_DIR; makeWIN.bat calls it
 REM
 REM MUMPS comes from https://github.com/scivision/mumps-superbuild, which downloads
 REM the MUMPS source (CeCILL-C licence) and, for the sequential build, METIS 5.
@@ -113,6 +114,25 @@ git checkout --quiet "%SUPERBUILD_REF%"
 if errorlevel 1 ( popd & echo FAIL: cannot check out mumps-superbuild %SUPERBUILD_REF% & exit /b 1 )
 popd
 
+REM
+REM AMGCL (header only, MIT licence) for system AMG: the release tag, cloned once
+REM
+
+set "AMGCL_REF=1.5.1"
+set "AMGCL_DIR=%DEPS_DIR%\src\amgcl"
+set "AMGCL_HAVE="
+if exist "%AMGCL_DIR%\.opensees_ref" set /p AMGCL_HAVE=<"%AMGCL_DIR%\.opensees_ref"
+if not "%AMGCL_HAVE%"=="%AMGCL_REF%" (
+    if exist "%AMGCL_DIR%" rmdir /s /q "%AMGCL_DIR%"
+    git -c advice.detachedHead=false clone --quiet --depth 1 --branch %AMGCL_REF% https://github.com/ddemidov/amgcl.git "%AMGCL_DIR%"
+    if exist "%AMGCL_DIR%\amgcl\amg.hpp" (
+        >"%AMGCL_DIR%\.opensees_ref" echo %AMGCL_REF%
+    ) else (
+        echo WARNING could not get AMGCL %AMGCL_REF%: system AMG will not be built
+        set "AMGCL_DIR="
+    )
+)
+
 REM options common to both builds. Static libraries and the static C runtime
 REM (/MT) to match OpenSees (conan compiler.runtime=static); MKL lp64 sequential.
 REM _mumps_cecill: mumps-superbuild sets this licence label for CMake >= 4.3 only
@@ -162,6 +182,7 @@ REM
     echo @REM written by makeWINDEPS.bat, called by makeWIN.bat
     echo set "MUMPS_SEQ_DIR=%MUMPS_SEQ_DIR%"
     echo set "MUMPS_PAR_DIR=%MUMPS_PAR_DIR%"
+    echo set "AMGCL_DIR=%AMGCL_DIR%"
 ) > "%DEPS_DIR%\deps.bat"
 
 echo Done. MUMPS_SEQ_DIR=%MUMPS_SEQ_DIR%

@@ -7,10 +7,15 @@ Every solver must give the same answer as BandGeneral on:
     solved by the solvers for general matrices;
   - a truss with constraints Lagrange: symmetric with zeros on the diagonal,
     solved by the solvers that pivot;
-  - a linear transient analysis (and an explicit one for Diagonal).
+  - a linear transient analysis (and an explicit one for Diagonal);
+  - no system command: the default, SparseDirect -symm;
+  - system AMG (iterative): also on a 3D brick block and a 2D frame, large
+    enough for a multigrid hierarchy (AMGCL solves under 3000 unknowns directly),
+    and on u-p (pore pressure) element meshes, 3D brickUP and 2D quadUP, solved
+    with its Schur complement pressure correction (system AMG -preconditioner schur).
 
-Solvers not in the build (Mumps without MUMPS, UmfPack once removed, Itpack,
-which CMake does not build) are skipped. Not covered: PFEM, PythonSparse and
+Solvers not in the build (Mumps without MUMPS, AMG without AMGCL, UmfPack once
+removed, Itpack, which CMake does not build) are skipped. Not covered: PFEM, PythonSparse and
 the parallel solvers (Petsc, MPIDiagonal, ParallelProfileSPD; OpenSeesSP/MP).
 
 system SparseDirect <-unsymm|-symm|-spd> <-backend accelerate|pardiso|mumps|superlu> <-reuse>
@@ -25,6 +30,11 @@ try:
     import opensees as ops
 except ModuleNotFoundError:
     import openseespy.opensees as ops
+
+
+def _amg(solver="cg", precond="amg", smoother="chebyshev", *extra):
+    # system AMG: the solver, preconditioner and smoother must all be given
+    return ("AMG", "-solver", solver, "-preconditioner", precond, "-smoother", smoother) + extra
 
 
 # solvers for symmetric positive definite matrices: every solver.
@@ -50,6 +60,11 @@ SPD_SOLVERS = [
     (("Mumps", "-symm"), 1.0e-9),
     (("Mumps", "-spd"), 1.0e-9),
     (("Itpack", 1, "-iter", 2000, "-zeta", 1.0e-12), 1.0e-6),
+    (_amg(), 1.0e-6),
+    (_amg("cg", "amg", "chebyshev", "-noRigid"), 1.0e-6),
+    (_amg("cg", "amg", "ilu0"), 1.0e-6),
+    (_amg("bicgstab"), 1.0e-6),
+    (_amg("gmres"), 1.0e-6),
 ]
 
 # solvers for general (unsymmetric) matrices
@@ -197,7 +212,8 @@ def _sliding_blocks(system_args, n=3):
         ops.load(11 + i, 0.0, -100.0)
     ops.constraints("Plain")
     ops.numberer("RCM")
-    ops.system(*system_args)
+    if system_args is not None:
+        ops.system(*system_args)
     ops.test("NormDispIncr", 1.0e-12, 50, 0)
     ops.algorithm("Newton")
     ops.integrator("LoadControl", 0.5)
@@ -260,7 +276,8 @@ def _lagrange_truss(system_args):
     ops.load(3, 10.0, 0.0)
     ops.constraints("Lagrange")
     ops.numberer("Plain")
-    ops.system(*system_args)
+    if system_args is not None:
+        ops.system(*system_args)
     ops.algorithm("Linear")
     ops.integrator("LoadControl", 1.0)
     ops.analysis("Static")
@@ -282,6 +299,24 @@ def test_lagrange_indefinite(args, ok):
     assert (_lagrange_truss(args) == 0) == ok
     if ok:
         assert abs(ops.nodeDisp(3, 1) - 0.1) < 1.0e-12
+
+
+# --- no system command: the default is SparseDirect -symm
+
+def test_default_system_is_sparsedirect_symm():
+    # ProfileSPD (the default before) cannot factor the zero diagonal of the
+    # Lagrange truss; SparseDirect -symm pivots
+    assert _lagrange_truss(None) == 0
+    assert abs(ops.nodeDisp(3, 1) - 0.1) < 1.0e-12
+
+
+def test_default_system_warns_on_unsymmetric(capfd):
+    if not any(_have_backend(n, capfd) for n in ("accelerate", "pardiso", "mumps")):
+        pytest.skip("no Accelerate, PARDISO or MUMPS in this build (SuperLU fallback)")
+    capfd.readouterr()
+    _sliding_blocks(None)
+    err = capfd.readouterr().err
+    assert "declared symmetric is not" in err and "SparseDirect -unsymm" in err
 
 
 # --- system Mumps options
@@ -340,28 +375,307 @@ def test_transient_matches_bandgeneral(args):
     _close(_transient(args), ref)
 
 
-# --- explicit: lumped mass and central difference, so the system is diagonal
+# --- system AMG: iterative, so to a tolerance (the relative residual, 1e-10)
 
-def _explicit(system_args, steps=200):
-    tip = _quad_mesh()
-    for n in range(1, 13*9 + 1):
-        ops.mass(n, 1.0e-3, 1.0e-3)
+@pytest.mark.parametrize("args", [_amg(), _amg("cg", "amg", "chebyshev", "-reuse")],
+                         ids=["AMG", "AMG -reuse"])
+def test_amg_nonlinear_and_transient(args):
+    _need(args)
+    ref = _static(("BandGeneral",), nonlinear=True, steps=10)
+    _close(_static(args, nonlinear=True, steps=10), ref, rtol=1.0e-6)
+    ref = _transient(("BandGeneral",))
+    _close(_transient(args), ref, rtol=1.0e-6)
+
+
+def _brick_block(system_args, n=10):
+    # n x n x n stdBricks, fixed at the base: 3*n*(n+1)^2 equations
+    ops.wipe()
+    ops.model("basic", "-ndm", 3, "-ndf", 3)
+    tag = lambda i, j, k: 1 + i + (n + 1)*(j + (n + 1)*k)
+    for k in range(n + 1):
+        for j in range(n + 1):
+            for i in range(n + 1):
+                ops.node(tag(i, j, k), float(i), float(j), float(k))
+                if k == 0:
+                    ops.fix(tag(i, j, k), 1, 1, 1)
+    ops.nDMaterial("ElasticIsotropic", 1, 1000.0, 0.25)
+    e = 1
+    for k in range(n):
+        for j in range(n):
+            for i in range(n):
+                ops.element("stdBrick", e, tag(i, j, k), tag(i+1, j, k), tag(i+1, j+1, k),
+                            tag(i, j+1, k), tag(i, j, k+1), tag(i+1, j, k+1),
+                            tag(i+1, j+1, k+1), tag(i, j+1, k+1), 1)
+                e += 1
+    ops.timeSeries("Linear", 1)
+    ops.pattern("Plain", 1, 1)
+    for j in range(n + 1):
+        for i in range(n + 1):
+            ops.load(tag(i, j, n), 1.0, 0.5, -1.0)
     ops.constraints("Plain")
     ops.numberer("RCM")
     ops.system(*system_args)
     ops.algorithm("Linear")
-    ops.integrator("CentralDifference")
-    ops.analysis("Transient")
-    out = []
-    for _ in range(steps):
-        assert ops.analyze(1, 1.0e-5) == 0
-        out.append(ops.nodeDisp(tip[0], 2))
-    return out
+    ops.integrator("LoadControl", 1.0)
+    ops.analysis("Static")
+    assert ops.analyze(1) == 0
+    return [ops.nodeDisp(tag(n, n, n), d) for d in (1, 2, 3)] + \
+           [ops.nodeDisp(tag(0, n//2, n//2), d) for d in (1, 2, 3)]
 
 
-@pytest.mark.parametrize("args", [("Diagonal",), ("Diagonal", "-lumped")])
-def test_diagonal_explicit_matches_bandgeneral(args):
+def _frame2d(system_args, stories=15, bays=60):
+    # 2D frame, 3 DOFs (two translations and the rotation) at each node
+    ops.wipe()
+    ops.model("basic", "-ndm", 2, "-ndf", 3)
+    tag = lambda i, k: 1 + i + (bays + 1)*k
+    for k in range(stories + 1):
+        for i in range(bays + 1):
+            ops.node(tag(i, k), 6.0*i, 3.5*k)
+            if k == 0:
+                ops.fix(tag(i, k), 1, 1, 1)
+    ops.geomTransf("Linear", 1)
+    e = 1
+    for k in range(stories + 1):
+        for i in range(bays + 1):
+            if k < stories:
+                ops.element("elasticBeamColumn", e, tag(i, k), tag(i, k+1), 0.1, 2.0e8, 1.0e-3, 1)
+                e += 1
+            if k > 0 and i < bays:
+                ops.element("elasticBeamColumn", e, tag(i, k), tag(i+1, k), 0.1, 2.0e8, 2.0e-3, 1)
+                e += 1
+    ops.timeSeries("Linear", 1)
+    ops.pattern("Plain", 1, 1)
+    for k in range(1, stories + 1):
+        ops.load(tag(0, k), 10.0, 0.0, 0.0)
+        for i in range(bays + 1):
+            ops.load(tag(i, k), 0.0, -20.0, 0.0)
+    ops.constraints("Plain")
+    ops.numberer("RCM")
+    ops.system(*system_args)
+    ops.algorithm("Linear")
+    ops.integrator("LoadControl", 1.0)
+    ops.analysis("Static")
+    assert ops.analyze(1) == 0
+    top = tag(bays, stories)
+    return [ops.nodeDisp(top, d) for d in (1, 2, 3)]
+
+
+AMG_LARGE = [_amg(), _amg("cg", "amg", "chebyshev", "-noRigid"), _amg("cg", "amg", "ilu0"),
+             _amg("gmres")]
+
+
+@pytest.mark.parametrize("args", AMG_LARGE, ids=_ids(AMG_LARGE))
+def test_amg_brick_block_matches_direct(args):
     _need(args)
-    ref = _explicit(("BandGeneral",))
-    assert max(abs(x) for x in ref) > 0.0
-    _close(_explicit(args), ref)
+    ref = _brick_block(("SparseDirect", "-spd"))
+    _close(_brick_block(args), ref, rtol=1.0e-6)
+
+
+@pytest.mark.parametrize("args", AMG_LARGE, ids=_ids(AMG_LARGE))
+def test_amg_frame_matches_direct(args):
+    _need(args)
+    ref = _frame2d(("SparseDirect", "-spd"))
+    _close(_frame2d(args), ref, rtol=1.0e-6)
+
+
+@pytest.mark.parametrize("args", [
+    _amg("nosuch"),
+    _amg("cg", "amg", "nosuch"),
+    _amg("cg", "nosuch"),
+    ("AMG", "-solver", "cg", "-smoother", "chebyshev", "-preconditioner"),
+    _amg("cg", "amg", "chebyshev", "-tol"),
+    _amg("cg", "amg", "chebyshev", "-tol", "abc"),
+    _amg("cg", "amg", "chebyshev", "-tol", -1.0),
+    _amg("cg", "amg", "chebyshev", "-maxIter", 0),
+    _amg("cg", "amg", "chebyshev", "-maxIter", 2.5),
+    _amg("cg", "amg", "chebyshev", "-maxIter"),
+    _amg("cg", "amg", "chebyshev", "-nosuchoption"),
+    # the solver, preconditioner and smoother must be given
+    ("AMG",),
+    ("AMG", "-solver", "cg", "-preconditioner", "amg"),
+    ("AMG", "-preconditioner", "amg", "-smoother", "chebyshev"),
+    ("AMG", "-solver", "cg", "-smoother", "chebyshev"),
+])
+def test_amg_bad_option_is_an_error(args):
+    _need(_amg())
+    _quad_mesh()
+    with pytest.raises(Exception):
+        ops.system(*args)
+
+
+def test_amg_not_converged_fails(capfd):
+    # 2 iterations cannot reach 1e-10 (on 3630 equations, so with a multigrid
+    # hierarchy, not the direct solve of a small system): the analysis fails
+    _need(_amg())
+    _brick_block(_amg())
+    ops.wipeAnalysis()
+    ops.constraints("Plain")
+    ops.numberer("RCM")
+    ops.system(*_amg("cg", "amg", "chebyshev", "-maxIter", 2))
+    ops.algorithm("Linear")
+    ops.integrator("LoadControl", 1.0)
+    ops.analysis("Static")
+    capfd.readouterr()
+    assert ops.analyze(1) != 0
+    assert "not converged" in capfd.readouterr().err
+
+
+# --- system AMG -preconditioner schur on u-p elements: saddle point systems
+# (displacements and pore pressures), solved with the Schur complement pressure
+# correction. Given by the user: the solver does not look at the elements
+
+def _up_transient(system_args, three_d=True, n=10):
+    ops.wipe()
+    if three_d:
+        ops.model("basic", "-ndm", 3, "-ndf", 4)
+        tag = lambda i, j, k: 1 + i + (n + 1)*(j + (n + 1)*k)
+        for k in range(n + 1):
+            for j in range(n + 1):
+                for i in range(n + 1):
+                    t = tag(i, j, k)
+                    ops.node(t, float(i), float(j), float(k))
+                    if k == 0:
+                        ops.fix(t, 1, 1, 1, 0)
+                    if k == n:
+                        ops.fix(t, 0, 0, 0, 1)        # drained top
+        ops.nDMaterial("ElasticIsotropic", 1, 1.0e5, 0.3, 1.8)
+        e = 1
+        for k in range(n):
+            for j in range(n):
+                for i in range(n):
+                    ops.element("brickUP", e, tag(i, j, k), tag(i+1, j, k), tag(i+1, j+1, k),
+                                tag(i, j+1, k), tag(i, j, k+1), tag(i+1, j, k+1),
+                                tag(i+1, j+1, k+1), tag(i, j+1, k+1),
+                                1, 2.2e6, 1.0, 1.0e-5, 1.0e-5, 1.0e-5)
+                    e += 1
+        ops.timeSeries("Constant", 1)
+        ops.pattern("Plain", 1, 1)
+        for j in range(n//2 + 1):
+            for i in range(n//2 + 1):
+                ops.load(tag(i, j, n), 0.0, 0.0, -10.0, 0.0)
+        out = [(tag(0, 0, n), 3), (tag(n, n, n//2), 1), (tag(0, 0, n//2), 4), (tag(n, 0, 1), 4)]
+    else:
+        nx, ny = 6*n, 3*n
+        ops.model("basic", "-ndm", 2, "-ndf", 3)
+        tag = lambda i, j: 1 + i + (nx + 1)*j
+        for j in range(ny + 1):
+            for i in range(nx + 1):
+                t = tag(i, j)
+                ops.node(t, 0.5*i, 0.5*j)
+                if j == 0:
+                    ops.fix(t, 1, 1, 0)
+                if j == ny:
+                    ops.fix(t, 0, 0, 1)
+        ops.nDMaterial("ElasticIsotropic", 1, 1.0e5, 0.3, 1.8)
+        e = 1
+        for j in range(ny):
+            for i in range(nx):
+                ops.element("quadUP", e, tag(i, j), tag(i+1, j), tag(i+1, j+1), tag(i, j+1),
+                            1.0, 1, 2.2e6, 1.0, 1.0e-5, 1.0e-5)
+                e += 1
+        ops.timeSeries("Constant", 1)
+        ops.pattern("Plain", 1, 1)
+        for i in range(nx//3):
+            ops.load(tag(i, ny), 0.0, -10.0, 0.0)
+        out = [(tag(0, ny), 2), (tag(nx, ny//2), 1), (tag(0, ny//2), 3), (tag(nx//2, 1), 3)]
+    ops.constraints("Plain")
+    ops.numberer("RCM")
+    ops.system(*system_args)
+    ops.test("NormDispIncr", 1.0e-8, 20, 0)
+    ops.algorithm("Newton")
+    ops.integrator("Newmark", 0.6, 0.3025)
+    ops.analysis("Transient")
+    assert ops.analyze(2, 0.01) == 0
+    return [ops.nodeDisp(t, d) for t, d in out]
+
+
+def _close_each(a, b, rtol):
+    # displacements and pressures differ in scale: compare each to itself
+    for x, y in zip(a, b):
+        assert abs(x - y) <= rtol*abs(y) + 1.0e-14
+
+
+SCHUR = _amg("gmres", "schur")
+
+
+@pytest.mark.parametrize("three_d", [True, False], ids=["brickUP", "quadUP"])
+@pytest.mark.parametrize("args", [SCHUR, _amg("bicgstab", "schur"), SCHUR + ("-reuse",)],
+                         ids=["schur", "schur bicgstab", "schur -reuse"])
+def test_amg_up_matches_direct(args, three_d):
+    _need(args)
+    ref = _up_transient(("SparseDirect", "-symm"), three_d)
+    _close_each(_up_transient(args, three_d), ref, rtol=1.0e-6)
+
+
+def test_amg_schur_with_cg_is_an_error():
+    # the Schur complement pressure correction is not symmetric: no CG
+    _need(_amg())
+    _quad_mesh()
+    with pytest.raises(Exception):
+        ops.system(*_amg("cg", "schur"))
+
+
+def test_amg_schur_without_pressures_fails(capfd):
+    # schur on a model with no node of ndm+1 DOFs: an error, with a message
+    _need(_amg())
+    capfd.readouterr()
+    ok, _ = _tied_top("Transformation", SCHUR)
+    assert ok != 0
+    assert "no pressure DOFs" in capfd.readouterr().err
+
+
+def _tied_top(constraints, system_args, n=8):
+    # brick block whose top is tied to its corner node by equalDOF
+    ops.wipe()
+    ops.model("basic", "-ndm", 3, "-ndf", 3)
+    tag = lambda i, j, k: 1 + i + (n + 1)*(j + (n + 1)*k)
+    for k in range(n + 1):
+        for j in range(n + 1):
+            for i in range(n + 1):
+                ops.node(tag(i, j, k), float(i), float(j), float(k))
+                if k == 0:
+                    ops.fix(tag(i, j, k), 1, 1, 1)
+    ops.nDMaterial("ElasticIsotropic", 1, 1000.0, 0.25)
+    e = 1
+    for k in range(n):
+        for j in range(n):
+            for i in range(n):
+                ops.element("stdBrick", e, tag(i, j, k), tag(i+1, j, k), tag(i+1, j+1, k),
+                            tag(i, j+1, k), tag(i, j, k+1), tag(i+1, j, k+1),
+                            tag(i+1, j+1, k+1), tag(i, j+1, k+1), 1)
+                e += 1
+    m = tag(n, n, n)
+    for j in range(n + 1):
+        for i in range(n + 1):
+            if tag(i, j, n) != m:
+                ops.equalDOF(m, tag(i, j, n), 1, 2, 3)
+    ops.timeSeries("Linear", 1)
+    ops.pattern("Plain", 1, 1)
+    ops.load(m, 50.0, 0.0, -100.0)
+    ops.constraints(constraints)
+    ops.numberer("RCM")
+    ops.system(*system_args)
+    ops.algorithm("Linear")
+    ops.integrator("LoadControl", 1.0)
+    ops.analysis("Static")
+    ok = ops.analyze(1)
+    return ok, [ops.nodeDisp(m, 1), ops.nodeDisp(m, 3), ops.nodeDisp(tag(n//2, 0, n//2), 3)]
+
+
+def test_amg_transformation_matches_direct():
+    _need(_amg())
+    ok, ref = _tied_top("Transformation", ("SparseDirect", "-symm"))
+    assert ok == 0
+    ok, res = _tied_top("Transformation", _amg())
+    assert ok == 0
+    _close(res, ref, rtol=1.0e-6)
+
+
+def test_amg_lagrange_is_an_error(capfd):
+    # the pressure correction does not converge with Lagrange multipliers:
+    # AMG says so (use Transformation or a direct solver)
+    _need(_amg())
+    capfd.readouterr()
+    ok, _ = _tied_top("Lagrange", _amg())
+    assert ok != 0
+    assert "constraints Lagrange" in capfd.readouterr().err

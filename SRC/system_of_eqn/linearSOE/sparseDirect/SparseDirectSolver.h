@@ -91,4 +91,9 @@ class SparseDirectSolver : public SparseGenColLinSolver
 
 void *OPS_SparseDirectSolver(void);
 
+// the system used when a script gives no system command: SparseDirect -symm
+// (best backend in the build, symmetric indefinite; SuperLU if none)
+class LinearSOE;
+LinearSOE *OPS_DefaultSparseDirectSOE(void);
+
 #endif

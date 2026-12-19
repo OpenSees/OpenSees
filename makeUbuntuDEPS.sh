@@ -17,7 +17,9 @@
 #                                  -> cmake -DMUMPS_SEQ_DIR=
 #   <deps-dir>/mumps-par/install   parallel MUMPS (MPI) for OpenSeesSP, OpenSeesMP
 #                                  -> cmake -DMUMPS_DIR=     (only if MPI found)
-#   <deps-dir>/deps.env            shell file setting MUMPS_SEQ_DIR, MUMPS_PAR_DIR and
+#   <deps-dir>/src/amgcl           AMGCL headers (release 1.5.1) for system AMG
+#                                  -> cmake -DAMGCL_DIR=
+#   <deps-dir>/deps.env            shell file setting MUMPS_SEQ_DIR, MUMPS_PAR_DIR, AMGCL_DIR and
 #                                  SCALAPACK_LIBRARIES, for makeUbuntu.sh to source
 #
 # MUMPS comes from https://github.com/scivision/mumps-superbuild, which downloads
@@ -142,6 +144,23 @@ fi
     fi
 ) || die "cannot check out mumps-superbuild $SUPERBUILD_REF"
 
+#
+# AMGCL (header only, MIT licence) for system AMG: the release tag, cloned once
+#
+
+AMGCL_REF="1.5.1"
+AMGCL_DIR="$DEPS_DIR/src/amgcl"
+if [[ "$(cat "$AMGCL_DIR/.opensees_ref" 2>/dev/null)" != "$AMGCL_REF" ]]; then
+    rm -rf "${AMGCL_DIR:?}"
+    if git -c advice.detachedHead=false clone --quiet --depth 1 --branch "$AMGCL_REF" https://github.com/ddemidov/amgcl.git "$AMGCL_DIR" \
+        && [[ -f "$AMGCL_DIR/amgcl/amg.hpp" ]]; then
+        echo "$AMGCL_REF" > "$AMGCL_DIR/.opensees_ref"
+    else
+        echo "WARNING could not get AMGCL $AMGCL_REF: system AMG will not be built"
+        AMGCL_DIR=""
+    fi
+fi
+
 # libdir of an install: lib, or lib64 on some distributions
 libdir_of() {
     if [[ -d "$1/lib64" && ! -d "$1/lib" ]]; then echo "$1/lib64"; else echo "$1/lib"; fi
@@ -250,6 +269,7 @@ cat > "$DEPS_DIR/deps.env" <<EOF
 MUMPS_SEQ_DIR="$MUMPS_SEQ_DIR"
 MUMPS_PAR_DIR="$MUMPS_PAR_DIR"
 SCALAPACK_LIBRARIES="$SCALAPACK_LIBRARIES"
+AMGCL_DIR="$AMGCL_DIR"
 EOF
 
 echo "Done. MUMPS_SEQ_DIR=$MUMPS_SEQ_DIR"

@@ -137,6 +137,7 @@ fi
 
 MUMPS_SEQ_DIR=""
 SCALAPACK_LIBRARIES=""
+AMGCL_DIR=""
 if [[ $DEPS -eq 1 ]]; then
     DEPS_ARGS=(--jobs "$JOBS")
     [[ -n "$ARCH" ]] && DEPS_ARGS+=(--arch "$ARCH")
@@ -180,6 +181,14 @@ CMAKE_OPTS=(-DCMAKE_BUILD_TYPE=Release)
 CMAKE_OPTS+=(-DCMAKE_TOOLCHAIN_FILE="${BUILD_DIR}/build/Release/generators/conan_toolchain.cmake")
 [[ -n "$ARCH" ]]      && CMAKE_OPTS+=(-DCMAKE_OSX_ARCHITECTURES="${ARCH}")
 [[ -n "$SCALAPACK_LIBRARIES" ]] && CMAKE_OPTS+=(-DSCALAPACK_LIBRARIES="${SCALAPACK_LIBRARIES}")
+[[ -n "$AMGCL_DIR" ]] && CMAKE_OPTS+=(-DAMGCL_DIR="${AMGCL_DIR}")   # system AMG
+# threads for system AMG: Apple clang has no OpenMP library, use brew's libomp
+# (static, so nothing extra at run time) if it is for the architecture built
+LIBOMP="$(brew --prefix libomp 2>/dev/null)"
+if [[ -n "$AMGCL_DIR" && -f "$LIBOMP/lib/libomp.a" ]] \
+    && lipo -archs "$LIBOMP/lib/libomp.a" 2>/dev/null | grep -qw "${ARCH:-$(uname -m)}"; then
+    CMAKE_OPTS+=(-DOpenMP_ROOT="$LIBOMP")
+fi
 
 MAIN_OPTS=("${CMAKE_OPTS[@]}")
 if [[ -n "$MUMPS_SEQ_DIR" ]]; then

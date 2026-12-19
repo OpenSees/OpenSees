@@ -293,9 +293,7 @@ OpenSeesCommands::eigen(int typeSolver, double shift,
         setIntegrator(new Newmark(0.5,0.25), true);
 	}
 	if (theSOE == 0) {
-	    ProfileSPDLinSolver *theSolver;
-	    theSolver = new ProfileSPDLinDirectSolver();
-	    theSOE = new ProfileSPDLinSOE(*theSolver);
+	    theSOE = OPS_DefaultSparseDirectSOE();   // system SparseDirect -symm
 	}
 
 	theTransientAnalysis = new DirectIntegrationAnalysis(*theDomain,
@@ -637,11 +635,9 @@ OpenSeesCommands::setStaticAnalysis(bool suppress)
     if (theSOE == 0) {
       if (!suppress) {
 	opserr << "WARNING analysis Static - no LinearSOE specified, \n";
-	opserr << " ProfileSPDLinSOE default will be used\n";
+	opserr << " SparseDirect -symm default will be used\n";
       }
-	ProfileSPDLinSolver *theSolver;
-	theSolver = new ProfileSPDLinDirectSolver();
-	theSOE = new ProfileSPDLinSOE(*theSolver);
+	theSOE = OPS_DefaultSparseDirectSOE();   // system SparseDirect -symm
     }
 
     theStaticAnalysis = new StaticAnalysis(*theDomain,
@@ -818,11 +814,9 @@ OpenSeesCommands::setVariableAnalysis(bool suppress)
     if (theSOE == 0) {
       if (!suppress) {
 	opserr << "WARNING analysis VariableTransient dt tFinal - no LinearSOE specified, \n";
-	opserr << " ProfileSPDLinSOE default will be used\n";
+	opserr << " SparseDirect -symm default will be used\n";
       }
-	ProfileSPDLinSolver *theSolver;
-	theSolver = new ProfileSPDLinDirectSolver();
-	theSOE = new ProfileSPDLinSOE(*theSolver);
+	theSOE = OPS_DefaultSparseDirectSOE();   // system SparseDirect -symm
     }
 
     theVariableTimeStepTransientAnalysis = new VariableTimeStepDirectIntegrationAnalysis
@@ -899,11 +893,9 @@ OpenSeesCommands::setTransientAnalysis(bool suppress)
     if (theSOE == 0) {
       if (!suppress) {
 	opserr << "WARNING analysis Transient - no LinearSOE specified, \n";
-	opserr << " ProfileSPDLinSOE default will be used\n";
+	opserr << " SparseDirect -symm default will be used\n";
       }
-	ProfileSPDLinSolver *theSolver;
-	theSolver = new ProfileSPDLinDirectSolver();
-	theSOE = new ProfileSPDLinSOE(*theSolver);
+	theSOE = OPS_DefaultSparseDirectSOE();   // system SparseDirect -symm
     }
 
     // Get the number of sub-levels and sub-steps
@@ -1526,6 +1518,9 @@ int OPS_System()
     } else if (strcmp(type,"SparseDirect") == 0) {
 	// platform sparse direct solver: Accelerate, PARDISO, else SuperLU
 	theSOE = (LinearSOE*)OPS_SparseDirectSolver();
+
+    } else if (strcmp(type,"AMG") == 0) {
+	theSOE = (LinearSOE*)OPS_AMGSolver();
 
     } else if ((strcmp(type,"SparseSPD") == 0) || (strcmp(type,"SparseSYM") == 0)) {
 	// now must determine the type of solver to create from rest of args

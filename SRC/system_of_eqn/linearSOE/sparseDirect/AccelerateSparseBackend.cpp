@@ -107,7 +107,10 @@ class AccelerateSparseBackend : public SparseDirectBackend
 
       SparseSymbolicFactorOptions options;
       options.control = SparseDefaultControl;
-      options.orderMethod = SparseOrderDefault;
+      // symmetric/SPD: METIS nested dissection, not the default (AMD). 3D brick cube,
+      // Cholesky: same time up to ~30k dof, 3.4x faster and 40% less memory at 390k
+      // dof; LDLT 5.4x faster at 200k dof
+      options.orderMethod = (matType == Unsymmetric) ? SparseOrderDefault : SparseOrderMetis;
       options.order = NULL;
       options.ignoreRowsAndColumns = NULL;
       options.malloc = malloc;

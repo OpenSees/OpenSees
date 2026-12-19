@@ -204,6 +204,8 @@ extern void *OPS_SecantNewton(void);
 extern void *OPS_PeriodicNewton(void);
 extern void *OPS_LinearAlgorithm(void);
 extern void *OPS_SparseDirectSolver(void);
+extern void *OPS_AMGSolver(void);
+extern LinearSOE *OPS_DefaultSparseDirectSOE(void);
 extern void *OPS_Broyden(void);
 extern void *OPS_BFGS(void);
 extern void *OPS_NewtonLineSearch(void);
@@ -2687,14 +2689,13 @@ specifyAnalysis(ClientData clientData, Tcl_Interp *interp, int argc,
 	if (theSOE == 0) {
 	    if (!suppressWarnings) {
 	      opserr << "WARNING analysis Static - no LinearSOE specified, \n";
-	      opserr << " ProfileSPDLinSOE default will be used\n";
+	      opserr << " SparseDirect -symm default will be used\n";
 	    }
-	    ProfileSPDLinSolver *theSolver;
-	    theSolver = new ProfileSPDLinDirectSolver(); 	
 #ifdef _PARALLEL_PROCESSING
+	    ProfileSPDLinSolver *theSolver = new ProfileSPDLinDirectSolver();
 	    theSOE = new DistributedProfileSPDLinSOE(*theSolver);
 #else
-	    theSOE = new ProfileSPDLinSOE(*theSolver);      
+	    theSOE = OPS_DefaultSparseDirectSOE();   // system SparseDirect -symm
 #endif
 	}
     
@@ -2828,14 +2829,13 @@ specifyAnalysis(ClientData clientData, Tcl_Interp *interp, int argc,
 	if (theSOE == 0) {
 	    if (!suppressWarnings) {
 	      opserr << "WARNING analysis Transient dt tFinal - no LinearSOE specified, \n";
-	      opserr << " ProfileSPDLinSOE default will be used\n";
+	      opserr << " SparseDirect -symm default will be used\n";
 	    }
-	    ProfileSPDLinSolver *theSolver;
-	    theSolver = new ProfileSPDLinDirectSolver(); 	
 #ifdef _PARALLEL_PROCESSING
+	    ProfileSPDLinSolver *theSolver = new ProfileSPDLinDirectSolver();
 	    theSOE = new DistributedProfileSPDLinSOE(*theSolver);
 #else
-	    theSOE = new ProfileSPDLinSOE(*theSolver);      
+	    theSOE = OPS_DefaultSparseDirectSOE();   // system SparseDirect -symm
 #endif
 	}
 	
@@ -2942,14 +2942,13 @@ specifyAnalysis(ClientData clientData, Tcl_Interp *interp, int argc,
 	if (theSOE == 0) {
 	    if (!suppressWarnings) {
 	      opserr << "WARNING analysis Transient dt tFinal - no LinearSOE specified, \n";
-	      opserr << " ProfileSPDLinSOE default will be used\n";
+	      opserr << " SparseDirect -symm default will be used\n";
 	    }
-	    ProfileSPDLinSolver *theSolver;
-	    theSolver = new ProfileSPDLinDirectSolver(); 	
 #ifdef _PARALLEL_PROCESSING
+	    ProfileSPDLinSolver *theSolver = new ProfileSPDLinDirectSolver();
 	    theSOE = new DistributedProfileSPDLinSOE(*theSolver);
 #else
-	    theSOE = new ProfileSPDLinSOE(*theSolver);      
+	    theSOE = OPS_DefaultSparseDirectSOE();   // system SparseDirect -symm
 #endif
 	}
     
@@ -3000,10 +2999,9 @@ specifyAnalysis(ClientData clientData, Tcl_Interp *interp, int argc,
 		}
 		if (theSOE == 0) {
 			opserr << "WARNING analysis Static - no LinearSOE specified, \n";
-			opserr << " ProfileSPDLinSOE default will be used\n";
-			ProfileSPDLinSolver *theSolver;
-			theSolver = new ProfileSPDLinDirectSolver(); 	
-			theSOE = new ProfileSPDLinSOE(*theSolver);      	}
+			opserr << " SparseDirect -symm default will be used\n";
+			theSOE = OPS_DefaultSparseDirectSOE();   // system SparseDirect -symm
+			}
     
 		theReliabilityStaticAnalysis = new ReliabilityStaticAnalysis(theDomain,
 					       *theHandler,
@@ -3061,10 +3059,9 @@ specifyAnalysis(ClientData clientData, Tcl_Interp *interp, int argc,
 		}
 		if (theSOE == 0) {
 			opserr << "WARNING analysis Transient dt tFinal - no LinearSOE specified, \n";
-			opserr << " ProfileSPDLinSOE default will be used\n";
-			ProfileSPDLinSolver *theSolver;
-			theSolver = new ProfileSPDLinDirectSolver(); 	
-			theSOE = new ProfileSPDLinSOE(*theSolver);      
+			opserr << " SparseDirect -symm default will be used\n";
+			theSOE = OPS_DefaultSparseDirectSOE();   // system SparseDirect -symm
+			
 		}
     
 		theReliabilityTransientAnalysis = new ReliabilityDirectIntegrationAnalysis(theDomain,
@@ -3517,6 +3514,14 @@ specifySOE(ClientData clientData, Tcl_Interp *interp, int argc, TCL_Char **argv)
   else if (strcmp(argv[1],"SparseDirect") == 0) {
     OPS_ResetInputNoBuilder(clientData, interp, 2, argc, argv, &theDomain);
     theSOE = (LinearSOE *)OPS_SparseDirectSolver();
+    if (theSOE == 0)
+      return TCL_ERROR;
+  }
+
+  // iterative: Krylov method preconditioned by algebraic multigrid (AMGCL)
+  else if (strcmp(argv[1],"AMG") == 0) {
+    OPS_ResetInputNoBuilder(clientData, interp, 2, argc, argv, &theDomain);
+    theSOE = (LinearSOE *)OPS_AMGSolver();
     if (theSOE == 0)
       return TCL_ERROR;
   }
@@ -5719,12 +5724,11 @@ eigenAnalysis(ClientData clientData, Tcl_Interp *interp, int argc,
 	  theTransientIntegrator = new Newmark(0.5,0.25);       
 	}
 	if (theSOE == 0) {
-	  ProfileSPDLinSolver *theSolver;
-	  theSolver = new ProfileSPDLinDirectSolver(); 	
 #ifdef _PARALLEL_PROCESSING
+	  ProfileSPDLinSolver *theSolver = new ProfileSPDLinDirectSolver();
 	  theSOE = new DistributedProfileSPDLinSOE(*theSolver);
 #else
-	  theSOE = new ProfileSPDLinSOE(*theSolver);      
+	  theSOE = OPS_DefaultSparseDirectSOE();   // system SparseDirect -symm
 #endif
 	}
 	
