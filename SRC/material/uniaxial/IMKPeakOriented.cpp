@@ -461,6 +461,7 @@ int IMKPeakOriented::commitState(void)
 // 2 Stiffness
     cKreload = Kreload;
     cKunload = Kunload;
+    cKgetTangent = KgetTangent;
 // 2 Energy
     cEngAcml = engAcml;
     cEngDspt = engDspt;
@@ -506,6 +507,7 @@ int IMKPeakOriented::revertToLastCommit(void)
 // 2 Stiffness
     Kreload = cKreload;
     Kunload = cKunload;
+    KgetTangent = cKgetTangent;
 // 2 Energy
     engAcml = cEngAcml;
     engDspt = cEngDspt;
@@ -567,7 +569,7 @@ int IMKPeakOriented::revertToStart(void)
 // 2 Stiffness
     Kreload = cKreload = Ke;
     Kunload = cKunload = Ke;
-    KgetTangent = Ke;
+    KgetTangent = cKgetTangent = Ke;
 // 2 Energy
     engAcml = cEngAcml = 0.0;
     engDspt = cEngDspt = 0.0;
@@ -594,7 +596,7 @@ int IMKPeakOriented::sendSelf(int cTag, Channel &theChannel)
 {
     int res = 0;
 
-    static Vector data(70);
+    static Vector data(71);
     data(0) = this->getTag();
 // 23 Fixed Input Material Parameters 1-25
     data(1) = Ke;
@@ -713,6 +715,7 @@ int IMKPeakOriented::sendSelf(int cTag, Channel &theChannel)
 // 2 Flag 135 136
     data(68) = cFailure_Flag;
     data(69) = cBranch;
+    data(70) = cKgetTangent;
 
     res = theChannel.sendVector(this->getDbTag(), cTag, data);
     if (res < 0)
@@ -723,7 +726,7 @@ int IMKPeakOriented::sendSelf(int cTag, Channel &theChannel)
 int IMKPeakOriented::recvSelf(int cTag, Channel &theChannel, FEM_ObjectBroker &theBroker)
 {
     int res = 0;
-    static Vector data(70);
+    static Vector data(71);
     res = theChannel.recvVector(this->getDbTag(), cTag, data);
 
     if (res < 0) {
@@ -849,6 +852,7 @@ int IMKPeakOriented::recvSelf(int cTag, Channel &theChannel, FEM_ObjectBroker &t
     // 2 Flag
         cFailure_Flag = data(68);
         cBranch = data(69);
+        cKgetTangent = data(70);
 
 	this->revertToLastCommit();
     }
