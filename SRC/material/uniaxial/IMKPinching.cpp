@@ -518,6 +518,7 @@ int IMKPinching::commitState(void)
 // 2 Stiffness
     cKreload = Kreload;
     cKunload = Kunload;
+    cKgetTangent = KgetTangent;
 // 2 Energy
     cEngAcml = engAcml;
     cEngDspt = engDspt;
@@ -566,6 +567,7 @@ int IMKPinching::revertToLastCommit(void)
 // 2 Stiffness
     Kreload = cKreload;
     Kunload = cKunload;
+    KgetTangent = cKgetTangent;
 // 2 Energy
     engAcml = cEngAcml;
     engDspt = cEngDspt;
@@ -627,7 +629,7 @@ int IMKPinching::revertToStart(void)
 // 2 Stiffness
     Kreload = cKreload = Ke;
     Kunload = cKunload = Ke;
-    KgetTangent = Ke;
+    KgetTangent = cKgetTangent = Ke;
 // 2 Energy
     engAcml = cEngAcml = 0.0;
     engDspt = cEngDspt = 0.0;
@@ -657,7 +659,7 @@ int IMKPinching::sendSelf(int cTag, Channel &theChannel)
 {
     int res = 0;
 
-    static Vector data(137);
+    static Vector data(138);
     data(0) = this->getTag();
 // 25 Fixed Input Material Parameters 1-25
     data(1) = Ke;
@@ -784,6 +786,7 @@ int IMKPinching::sendSelf(int cTag, Channel &theChannel)
 // 2 Flag 135 136
     data(135) = cFailure_Flag;
     data(136) = cBranch;
+    data(137) = cKgetTangent;
     res = theChannel.sendVector(this->getDbTag(), cTag, data);
     if (res < 0)
         opserr << "IMKPinching::sendSelf() - failed to send data\n";
@@ -793,7 +796,7 @@ int IMKPinching::sendSelf(int cTag, Channel &theChannel)
 int IMKPinching::recvSelf(int cTag, Channel &theChannel, FEM_ObjectBroker &theBroker)
 {
     int res = 0;
-    static Vector data(137);
+    static Vector data(138);
     res = theChannel.recvVector(this->getDbTag(), cTag, data);
 
     if (res < 0) {
@@ -927,6 +930,7 @@ int IMKPinching::recvSelf(int cTag, Channel &theChannel, FEM_ObjectBroker &theBr
     // 2 Flag
         cFailure_Flag = data(135);
         cBranch = data(136);
+        cKgetTangent = data(137);
 
 	this->revertToLastCommit();
     }
