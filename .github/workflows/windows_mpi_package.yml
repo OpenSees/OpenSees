@@ -20,12 +20,11 @@ permissions:
   contents: read
 
 env:
-  # Intel oneAPI offline installers (same versions the CMake Build workflow uses).
-  # To move to a newer oneAPI, replace the URLs; the component ids stay the same.
-  WINDOWS_BASEKIT_URL: https://registrationcenter-download.intel.com/akdlm/IRC_NAS/7dff44ba-e3af-4448-841c-0d616c8da6e7/w_BaseKit_p_2024.1.0.595_offline.exe
-  WINDOWS_BASEKIT_COMPONENTS: intel.oneapi.win.mkl.devel
-  WINDOWS_HPCKIT_URL: https://registrationcenter-download.intel.com/akdlm/IRC_NAS/c95a3b26-fc45-496c-833b-df08b10297b9/w_HPCKit_p_2024.1.0.561_offline.exe
-  WINDOWS_HPCKIT_COMPONENTS: "intel.oneapi.win.mpi.devel:intel.oneapi.win.ifort-compiler"
+  # Intel oneAPI unified offline installer (URL from Intel's oneapi-src/oneapi-ci workflow).
+  # 2024.1 does not work here: its libmmt.lib clashes with the newer UCRT (frexp, LNK2005).
+  # To move to a newer oneAPI, replace the URL; the component ids stay the same.
+  WINDOWS_ONEAPI_URL: https://registrationcenter-download.intel.com/akdlm/IRC_NAS/728c4418-1b40-47a9-ad51-31530fb27c94/intel-oneapi-toolkit-2026.2.0.661_offline.exe
+  WINDOWS_ONEAPI_COMPONENTS: "intel.oneapi.win.ifort-compiler:intel.oneapi.win.mkl.devel:intel.oneapi.win.mpi.devel"
   # OpenSees/mumps CMake wrapper, pinned to the commit the local build was verified with
   MUMPS_REF: ec5f340acabb29dc71c6ffde93b58bdcd04af083
 
@@ -61,10 +60,8 @@ jobs:
         shell: pwsh
         working-directory: ${{ github.workspace }}\OpenSees\.github\workflows
         run: |
-          ./install_fortran.bat $env:WINDOWS_BASEKIT_URL $env:WINDOWS_BASEKIT_COMPONENTS
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          ./install_fortran.bat $env:WINDOWS_HPCKIT_URL $env:WINDOWS_HPCKIT_COMPONENTS
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./install_fortran.bat $env:WINDOWS_ONEAPI_URL $env:WINDOWS_ONEAPI_COMPONENTS
+          if ($LASTEXITCODE -ne 0) { Get-Content *.log -Tail 40 -ErrorAction SilentlyContinue; exit $LASTEXITCODE }
 
       - name: Restore conan cache (Tcl, HDF5, zlib, Eigen built with /MT)
         uses: actions/cache@v4
