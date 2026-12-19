@@ -233,6 +233,87 @@ if {[isLocal $roof]} {
     out frame.tr.roof_final [nodeDisp $roof 1]
 }
 
+# --- model C: regressions for OpenSeesSP-specific bugs ---------------------------------
+
+# C1: A1 again, base reaction read through a Node recorder instead of `reactions`. In
+#     OpenSeesSP a subdomain's recorder sends its data to P0 during commit; reactions
+#     gathered by request/reply from a recorder read that data instead and MPI aborted
+#     ("Message truncated").
+buildCantilever 0
+timeSeries Linear 1
+pattern Plain 1 1 { if {[ownNode $tip]} { load $tip 0.0 10.0 0.0 } }
+set recFile "$env(OPS_OUT)_rec_p$pid.txt"
+# nodes along the whole length (node 1 first), so that in OpenSeesSP the subdomains hold
+# recorded nodes and their recorder copies send data (recording node 1 alone did not
+# trigger the bug)
+set recNodes {}
+for {set i 1} {$i <= $tip} {incr i} { if {[isLocal $i]} { lappend recNodes $i } }
+if {[isLocal 1]} { recorder Node -file $recFile -precision 15 -node {*}$recNodes -dof 1 2 3 reaction }
+setSolver
+test NormDispIncr 1.0e-12 10
+algorithm Linear
+integrator LoadControl 1.0
+analysis Static
+if {[analyze 1] != 0} { out cant.rec.FAILED 1 }
+remove recorders
+if {[isLocal 1]} {
+    set f [open $recFile r]; set last ""
+    while {[gets $f line] >= 0} { if {[string trim $line] ne ""} { set last $line } }
+    close $f
+    out cant.rec.baseM [expr {abs([lindex $last 2])}]
+}
+
+# C2: plate of skewed (non-rectangular) quads under SurfaceLoad pressure. SurfaceLoad's
+#     Gauss points were set only by its full constructor, so in OpenSeesSP the copies made
+#     by recvSelf integrated with all four points at the centre: same total load, but a
+#     different split between the nodes, and so a different deflection. Checked vs serial.
+set nP 4
+proc pn {i j} { global nP; return [expr {1000 + $i + ($nP+1)*$j}] }
+resetModel
+model BasicBuilder -ndm 3 -ndf 6
+for {set j 0} {$j < $nP} {incr j} {
+    for {set i 0} {$i < $nP} {incr i} {
+        set q [list [pn $i $j] [pn [expr {$i+1}] $j] [pn [expr {$i+1}] [expr {$j+1}]] [pn $i [expr {$j+1}]]]
+        declare [expr {1 + $i + $nP*$j}] $q
+        declare [expr {101 + $i + $nP*$j}] $q
+    }
+}
+for {set j 0} {$j <= $nP} {incr j} {
+    for {set i 0} {$i <= $nP} {incr i} {
+        set n [pn $i $j]
+        if {![isLocal $n]} continue
+        set dx 0.0; set dy 0.0
+        if {$i > 0 && $i < $nP && $j > 0 && $j < $nP} {
+            set dx [expr {0.15*((($i*7+$j*3)%5)-2)/2.0}]
+            set dy [expr {0.12*((($i*2+$j*5)%5)-2)/2.0}]
+        }
+        node $n [expr {$i+$dx}] [expr {$j+$dy}] 0.0
+        if {$i == 0 || $i == $nP || $j == 0 || $j == $nP} { fix $n 1 1 1 0 0 0 }
+    }
+}
+section ElasticMembranePlateSection 1 3000.0 0.2 0.2
+for {set j 0} {$j < $nP} {incr j} {
+    for {set i 0} {$i < $nP} {incr i} {
+        set q [list [pn $i $j] [pn [expr {$i+1}] $j] [pn [expr {$i+1}] [expr {$j+1}]] [pn $i [expr {$j+1}]]]
+        set t [expr {1 + $i + $nP*$j}]
+        if {[mine $t]} { element ShellDKGQ $t {*}$q 1 }
+        set t [expr {101 + $i + $nP*$j}]
+        if {[mine $t]} { element SurfaceLoad $t {*}$q -1.0 }
+    }
+}
+timeSeries Linear 1
+pattern Plain 1 1 {
+    for {set t 101} {$t < 101 + $nP*$nP} {incr t} { if {[mine $t]} { eleLoad -ele $t -type -surfaceLoad } }
+}
+setSolver
+test NormDispIncr 1.0e-12 10
+algorithm Linear
+integrator LoadControl 1.0
+analysis Static
+if {[analyze 1] != 0} { out plate.FAILED 1 }
+set pc [pn [expr {$nP/2}] [expr {$nP/2}]]
+if {[ownNode $pc]} { out plate.uz_center [nodeDisp $pc 3] }
+
 out done 1
 close $fout
 wipe

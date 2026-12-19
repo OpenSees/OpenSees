@@ -25,6 +25,7 @@ flex = L**3 / (3 * E * I) + L**2 / 1.0e6          # beam + base spring flexibili
 CLOSED = {
     "cant.static.tipdisp": 10.0 * L**3 / (3 * E * I),
     "cant.static.baseM": 10.0 * L,
+    "cant.rec.baseM": 10.0 * L,                     # same, read through a Node recorder
     "cant.eig1": 3 * E * I / L**3,                  # tip mass on massless cantilever
     # first axial mode: 10 unit masses, fixed-free chain, k = EA/(L/10)
     "cant.eig2": 4 * (E * A / (L / 10)) * math.sin(math.pi / (2 * (2 * 10 + 1))) ** 2,
@@ -40,7 +41,8 @@ for n in (1, 2, 3):                                 # uniform fixed-free shear b
 TOL_SERIAL = 1e-8      # relative, parallel vs serial (different direct solvers / orderings)
 TOL_CLOSED = 1e-6      # relative, vs closed form (elements are exact for these loadings)
 TOL_CLOSED_FRAME = 1e-5  # beams are EA = 1e6*E, not rigid: relative effect ~1e-8, margin kept
-REQUIRED = sorted(set(CLOSED) | {"frame.tr.roof_maxabs", "frame.tr.roof_final"})
+REQUIRED = sorted(set(CLOSED) | {"frame.tr.roof_maxabs", "frame.tr.roof_final",
+                                 "plate.uz_center"})   # SurfaceLoad plate: vs serial only
 
 
 def read_results(prefix: Path):
@@ -149,7 +151,7 @@ def main():
     fmt = lambda x: "—" if x is None else f"{x:.2e}"
     md = [f"# {a.title}", "",
           f"Tolerances: vs serial {TOL_SERIAL:g} relative; vs closed form {TOL_CLOSED:g} "
-          f"(cantilever), {TOL_CLOSED_FRAME:g} (frame). Transient results have no closed form "
+          f"(cantilever), {TOL_CLOSED_FRAME:g} (frame). Transient results and the SurfaceLoad plate (plate.*) have no closed form "
           "here and are checked against serial only.", "",
           "## Runs", "", "| run | wall clock (s) | status |", "|---|---:|---|"]
     for name, dt, problems in rows:

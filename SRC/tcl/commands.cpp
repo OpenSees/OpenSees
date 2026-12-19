@@ -7775,6 +7775,12 @@ calculateNodalReactions(ClientData clientData, Tcl_Interp *interp, int argc, TCL
 
   theDomain.calculateNodalReactions(incInertia);
 
+#ifdef _PARALLEL_PROCESSING
+  // OpenSeesSP: complete the reactions at nodes shared with subdomains. Done here and
+  // not in calculateNodalReactions(), which recorders also call (see PartitionedDomain)
+  theDomain.addSubdomainBoundaryReactions();
+#endif
+
   return TCL_OK;
 }
 

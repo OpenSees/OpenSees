@@ -2046,8 +2046,30 @@ PartitionedDomain::calculateNodalReactions(int flag)
       Subdomain *theSub = (Subdomain *)theObject;
 
       // each subdomain computes the reactions at its own nodes; getNodeResponse()
-      // reads the nodes internal to a subdomain from there
+      // reads the nodes internal to a subdomain from there. A one-way message: this
+      // is also called by recorders during commit, when a subdomain's own recorders
+      // may already have sent their data here, so nothing may be received now
       res += theSub->calculateNodalReactions(flag);
+    }
+  }
+
+  return res;
+}
+
+int
+PartitionedDomain::addSubdomainBoundaryReactions(void)
+{
+  // Call right after calculateNodalReactions(), from a point where no other message
+  // from a subdomain can be pending (the `reactions` command; NOT from a recorder:
+  // in commit a subdomain's recorders send their data here unasked, and the replies
+  // read below would receive that data instead -> MPI "Message truncated").
+  int res = 0;
+
+  if (theSubdomains != 0) {
+    ArrayOfTaggedObjectsIter theSubsIter(*theSubdomains);
+    TaggedObject *theObject;
+    while ((theObject = theSubsIter()) != 0) {
+      Subdomain *theSub = (Subdomain *)theObject;
 
       // a boundary node lives here and as a copy (no mass, no nodal load) in the
       // subdomain, so the copy's reaction is just the subdomain's element forces:
