@@ -16,7 +16,7 @@ jobs:
     name: Build Linux (manylinux_2_28)
     runs-on: ubuntu-latest
     container: quay.io/pypa/manylinux_2_28_x86_64
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - name: 2.1. Obtaining OpenSees Source Code
         uses: actions/checkout@v4
@@ -38,24 +38,45 @@ jobs:
         with:
           path: build_deps
           key: mumps-manylinux_2_28-${{ hashFiles('makeUbuntuDEPS.sh') }}
-      - name: MUMPS (sequential)
+      - name: Dependencies (makeUbuntuDEPS.sh; MUMPS, SuperLU, METIS 5, SuperLU_DIST)
+        shell: bash
         run: |
           # the system LAPACK is only needed to configure MUMPS; OpenSees itself keeps
           # its bundled BLAS/LAPACK (CMAKE_DISABLE_FIND_PACKAGE_LAPACK below), so the
           # binaries do not depend on a LAPACK library
-          dnf install -y lapack-devel blas-devel
-          ./makeUbuntuDEPS.sh --no-parallel --jobs 8 || { tail -100 build_deps/mumps-seq.log; exit 1; }
+          dnf install -y lapack-devel blas-devel openmpi-devel
+          # Open MPI only on the PATH here and for OpenSeesSP/MP (not for OpenSees, OpenSeesPy)
+          export PATH=/usr/lib64/openmpi/bin:$PATH
+          ./makeUbuntuDEPS.sh --jobs 8 || { tail -n 100 build_deps/*.log; exit 1; }
+          cat build_deps/deps.env
+          source build_deps/deps.env
+          [[ -n "$SUPERLU_DIR" ]] || { tail -n 100 build_deps/superlu.log; echo "FAIL: SuperLU not built"; exit 1; }
+          [[ -n "$MUMPS_PAR_DIR" ]] || { echo "FAIL: parallel MUMPS not built"; exit 1; }
+          [[ -n "$METIS_DIR" ]] || { echo "FAIL: METIS 5 not copied from the sequential MUMPS"; exit 1; }
+          [[ -n "$SUPERLU_DIST_DIR" ]] || { tail -n 100 build_deps/superlu_dist.log; echo "FAIL: SuperLU_DIST not built"; exit 1; }
       - name: build OpenSees & OpenSeesPy
+        shell: bash
         run: |
           export CMAKE_POLICY_VERSION_MINIMUM=3.5
           conan install . --build=missing
           PY=/usr/bin/python3.11
-          cmake -S . -B build/Release -DCMAKE_TOOLCHAIN_FILE=build/Release/generators/conan_toolchain.cmake -DCMAKE_BUILD_TYPE=Release -DPython_EXECUTABLE=$PY -DPython3_EXECUTABLE=$PY -DMUMPS_SEQ_DIR=$PWD/build_deps/mumps-seq/install -DCMAKE_DISABLE_FIND_PACKAGE_LAPACK=ON
+          source build_deps/deps.env
+          cmake -S . -B build/Release -DCMAKE_TOOLCHAIN_FILE=build/Release/generators/conan_toolchain.cmake -DCMAKE_BUILD_TYPE=Release -DPython_EXECUTABLE=$PY -DPython3_EXECUTABLE=$PY -DMUMPS_SEQ_DIR="$MUMPS_SEQ_DIR" -DAMGCL_DIR="$AMGCL_DIR" -DSUPERLU_DIR="$SUPERLU_DIR" -DCMAKE_DISABLE_FIND_PACKAGE_LAPACK=ON
           cd build/Release
           cmake --build . --target OpenSees -j8
           cmake --build . --target OpenSeesPy -j8
           # cp (not mv): cmake --install below needs OpenSeesPy.so
           cp OpenSeesPy.so opensees.so
+      - name: OpenSeesSP & OpenSeesMP (Open MPI, parallel MUMPS, METIS 5, SuperLU_DIST)
+        shell: bash
+        run: |
+          export CMAKE_POLICY_VERSION_MINIMUM=3.5
+          export PATH=/usr/lib64/openmpi/bin:$PATH
+          PY=/usr/bin/python3.11
+          source build_deps/deps.env
+          cmake -S . -B build_mpi/Release -DCMAKE_TOOLCHAIN_FILE=$PWD/build/Release/generators/conan_toolchain.cmake -DCMAKE_BUILD_TYPE=Release -DPython_EXECUTABLE=$PY -DPython3_EXECUTABLE=$PY -DMUMPS_DIR="$MUMPS_PAR_DIR" -DSCALAPACK_LIBRARIES="$SCALAPACK_LIBRARIES" -DAMGCL_DIR="$AMGCL_DIR" -DSUPERLU_DIR="$SUPERLU_DIR" -DMETIS_DIR="$METIS_DIR" -DSUPERLU_DIST_DIR="$SUPERLU_DIST_DIR" -DCMAKE_DISABLE_FIND_PACKAGE_LAPACK=ON | tee cmake_mpi.log
+          grep -q "SuperLU_DIST:" cmake_mpi.log || { echo "FAIL: SuperLU_DIST from build_deps not used"; exit 1; }
+          cmake --build build_mpi/Release --target OpenSeesSP OpenSeesMP -j8
       - name: Verification OpenSeesPy  # Simple Sanity Test
         run: |
           export PYTHONPATH="./build/Release"
@@ -91,6 +112,8 @@ jobs:
           if ldd OpenSees_Ubuntu/bin/OpenSees OpenSees_Ubuntu/bin/opensees.so | grep -E "liblapack|libblas|libopenblas"; then
             echo "FAIL: OpenSees links a BLAS/LAPACK library dynamically"; exit 1
           fi
+          # OpenSeesSP/MP: need the MPI of the machine they run on
+          cp build_mpi/Release/OpenSeesSP build_mpi/Release/OpenSeesMP OpenSees_Ubuntu/bin/
       - name: Upload Artifacts
         uses: actions/upload-artifact@v4
         with:
