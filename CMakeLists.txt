@@ -371,6 +371,18 @@ foreach(filepath ${ops_include_files})
     set(OPS_INCLUDE_DIRS ${OPS_INCLUDE_DIRS} ${dir_path})
 endforeach()
 list(REMOVE_DUPLICATES OPS_INCLUDE_DIRS)
+# SuperLU from make*DEPS (-DSUPERLU_DIR, below): not the headers of OTHER/SuperLU_5.1.1
+if(DEFINED SUPERLU_DIR AND EXISTS "${SUPERLU_DIR}/include/slu_ddefs.h")
+  list(FILTER OPS_INCLUDE_DIRS EXCLUDE REGEX "/OTHER/SuperLU_5\\.1\\.1")
+endif()
+# METIS 5 from make*DEPS (-DMETIS_DIR, below): not the metis.h of OTHER/METIS (METIS 4)
+if(DEFINED METIS_DIR AND EXISTS "${METIS_DIR}/include/metis.h")
+  list(FILTER OPS_INCLUDE_DIRS EXCLUDE REGEX "/OTHER/METIS$")
+endif()
+# SuperLU_DIST from make*DEPS (-DSUPERLU_DIST_DIR, below): not the headers of OTHER/SuperLU_DIST_4.3
+if(DEFINED SUPERLU_DIST_DIR AND EXISTS "${SUPERLU_DIST_DIR}/include/superlu_ddefs.h")
+  list(FILTER OPS_INCLUDE_DIRS EXCLUDE REGEX "/OTHER/SuperLU_DIST_4\\.3")
+endif()
 
 include_directories(${OPS_INCLUDE_DIRS})
 # end TODO
@@ -385,8 +397,25 @@ include_directories(${OPS_INCLUDE_DIRS})
 # NUMERICAL LIBRARIES
 #
 
-add_subdirectory("${PROJECT_SOURCE_DIR}/OTHER/SuperLU_5.1.1")
-set (SUPERLU_LIBRARIES SUPERLU)
+# SuperLU: the release built by make*DEPS (-DSUPERLU_DIR=<install>), else the
+# copy in OTHER (5.1.1)
+if(DEFINED SUPERLU_DIR AND EXISTS "${SUPERLU_DIR}/include/slu_ddefs.h")
+  unset(SUPERLU_LIBRARY CACHE)   # look again if SUPERLU_DIR changed
+  find_library(SUPERLU_LIBRARY NAMES superlu libsuperlu
+               PATHS "${SUPERLU_DIR}/lib" "${SUPERLU_DIR}/lib64" NO_DEFAULT_PATH)
+  if(NOT SUPERLU_LIBRARY)
+    message(FATAL_ERROR "SUPERLU_DIR=${SUPERLU_DIR}: libsuperlu not found")
+  endif()
+  set (SUPERLU_LIBRARIES ${SUPERLU_LIBRARY})
+  include_directories(BEFORE "${SUPERLU_DIR}/include")
+  message(STATUS "SuperLU: ${SUPERLU_LIBRARY}")
+else()
+  if(DEFINED SUPERLU_DIR)
+    message(WARNING "SUPERLU_DIR=${SUPERLU_DIR}: include/slu_ddefs.h not found, using OTHER/SuperLU_5.1.1")
+  endif()
+  add_subdirectory("${PROJECT_SOURCE_DIR}/OTHER/SuperLU_5.1.1")
+  set (SUPERLU_LIBRARIES SUPERLU)
+endif()
 add_subdirectory("${PROJECT_SOURCE_DIR}/OTHER/UMFPACK")
 set (UMFPACK_LIBRARIES UMFPACK)
 add_subdirectory("${PROJECT_SOURCE_DIR}/OTHER/AMD")
@@ -535,8 +564,46 @@ if(MPI_FOUND)
 
   endif()
 
-  add_subdirectory("${PROJECT_SOURCE_DIR}/OTHER/SuperLU_DIST_4.3/SRC")
-  add_subdirectory("${PROJECT_SOURCE_DIR}/OTHER/METIS")
+  # METIS, for partitioning the model in OpenSeesSP/MP: METIS 5 from make*DEPS
+  # (-DMETIS_DIR=<dir with include/metis.h and lib/libmetis>), else the copy of
+  # METIS 4 in OTHER
+  if(DEFINED METIS_DIR AND EXISTS "${METIS_DIR}/include/metis.h")
+    add_library(METIS INTERFACE)
+    foreach(_lib metis GKlib GKlib_vendor)
+      unset(METIS_${_lib}_LIBRARY CACHE)
+      find_library(METIS_${_lib}_LIBRARY NAMES ${_lib} lib${_lib}
+                   PATHS "${METIS_DIR}/lib" "${METIS_DIR}/lib64" NO_DEFAULT_PATH)
+      if(METIS_${_lib}_LIBRARY)
+        target_link_libraries(METIS INTERFACE ${METIS_${_lib}_LIBRARY})
+      elseif(_lib STREQUAL "metis")
+        message(FATAL_ERROR "METIS_DIR=${METIS_DIR}: libmetis not found")
+      endif()
+    endforeach()
+    set(OPS_METIS5_INCLUDE_DIR "${METIS_DIR}/include")
+    message(STATUS "METIS 5: ${METIS_DIR}")
+  else()
+    add_subdirectory("${PROJECT_SOURCE_DIR}/OTHER/METIS")
+  endif()
+
+  # SuperLU_DIST, for system SuperLU -npRow -npCol in OpenSeesSP/MP: the one
+  # make*DEPS builds (-DSUPERLU_DIST_DIR), else the copy of 4.3 in OTHER
+  if(DEFINED SUPERLU_DIST_DIR AND EXISTS "${SUPERLU_DIST_DIR}/include/superlu_ddefs.h")
+    unset(SUPERLU_DIST_LIBRARY CACHE)
+    find_library(SUPERLU_DIST_LIBRARY NAMES superlu_dist libsuperlu_dist
+                 PATHS "${SUPERLU_DIST_DIR}/lib" "${SUPERLU_DIST_DIR}/lib64" NO_DEFAULT_PATH)
+    if(NOT SUPERLU_DIST_LIBRARY)
+      message(FATAL_ERROR "SUPERLU_DIST_DIR=${SUPERLU_DIST_DIR}: libsuperlu_dist not found")
+    endif()
+    add_library(SUPERLU_DIST INTERFACE)
+    target_link_libraries(SUPERLU_DIST INTERFACE ${SUPERLU_DIST_LIBRARY} METIS)
+    target_include_directories(SUPERLU_DIST INTERFACE "${SUPERLU_DIST_DIR}/include")
+    message(STATUS "SuperLU_DIST: ${SUPERLU_DIST_LIBRARY}")
+  else()
+    if(DEFINED SUPERLU_DIST_DIR)
+      message(WARNING "SUPERLU_DIST_DIR=${SUPERLU_DIST_DIR} has no include/superlu_ddefs.h: using OTHER/SuperLU_DIST_4.3")
+    endif()
+    add_subdirectory("${PROJECT_SOURCE_DIR}/OTHER/SuperLU_DIST_4.3/SRC")
+  endif()
 else()
   message(STATUS "MPI was NOT found.")
 endif()
@@ -1091,6 +1158,12 @@ set_target_properties(${OPS_FINAL_TARGET} PROPERTIES EXCLUDE_FROM_ALL OFF)
 
 # Add sources to targets
 add_subdirectory(${OPS_SRC_DIR})
+
+# METIS 5 (-DMETIS_DIR, above) for the partitioner (graph/partitioner/MetisWrapper.cpp)
+if(DEFINED OPS_METIS5_INCLUDE_DIR)
+  target_compile_definitions(graph PRIVATE _USE_METIS_5p1)
+  target_include_directories(graph BEFORE PRIVATE "${OPS_METIS5_INCLUDE_DIR}")
+endif()
 
 include(CTest)
 if(BUILD_TESTING)

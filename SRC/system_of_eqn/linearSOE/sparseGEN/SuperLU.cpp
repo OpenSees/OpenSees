@@ -51,7 +51,7 @@ void* OPS_SuperLUSolver()
     int npRow = 1;
     int npCol = 1;
     int np = 1;
-    int permSpec = 1;
+    int permSpec = 2;   // minimum degree on A^T+A: the best for finite element models
     int panelSize = 6;
     int relax = 6;
     char symmetric = 'N'; //'Y';

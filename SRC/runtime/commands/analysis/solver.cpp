@@ -243,7 +243,7 @@ specifySparseGen(G3_Runtime* rt, int argc, G3_Char ** const argv)
       count++;
     }
 
-    int permSpec = 1;
+    int permSpec = 2;   // minimum degree on A^T+A: the best for finite element models
     int panelSize = 6;
     int relax = 6;
 

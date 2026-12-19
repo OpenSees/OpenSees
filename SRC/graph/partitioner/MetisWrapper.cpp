@@ -62,6 +62,44 @@ extern "C"
 int METIS_PartMeshNodal(int *, int *, int *, int *, int *, int *, int *, int *, int *);
 //int METIS_PartMeshNodal(&ne, &nn, elmnts, &etype, &numflag, &nparts, &edgecut, epart, npart);
 
+#else
+
+// METIS 5: idx_t must be int (IDXTYPEWIDTH 32), as the arrays here are int
+static_assert(sizeof(idx_t) == sizeof(int), "METIS must be built with IDXTYPEWIDTH 32");
+
+// partition a graph with METIS 5: recursive bisection or k-way, the METIS
+// default options; wgtflag as METIS 4 (0 none, 1 edges, 2 vertices, 3 both),
+// numflag 0 (C) or 1 (Fortran) numbering. Returns 0, or -1 if METIS failed
+static int
+metis5PartGraph(bool recursive, int nvtxs, int *xadj, int *adjncy, int *vwgt,
+                int *adjwgt, int wgtflag, int numflag, int nparts, int *edgecut, int *part)
+{
+  if (nparts <= 1) {   // METIS 5 does not accept one part
+    for (int i = 0; i < nvtxs; i++)
+      part[i] = numflag;
+    *edgecut = 0;
+    return 0;
+  }
+  idx_t options[METIS_NOPTIONS];
+  METIS_SetDefaultOptions(options);
+  options[METIS_OPTION_NUMBERING] = numflag;
+  idx_t ncon = 1;
+  idx_t *vw = (wgtflag & 2) ? vwgt : NULL;
+  idx_t *ew = (wgtflag & 1) ? adjwgt : NULL;
+  int err = recursive
+    ? METIS_PartGraphRecursive(&nvtxs, &ncon, xadj, adjncy, vw, NULL, ew, &nparts,
+                               NULL, NULL, options, edgecut, part)
+    : METIS_PartGraphKway(&nvtxs, &ncon, xadj, adjncy, vw, NULL, ew, &nparts,
+                          NULL, NULL, options, edgecut, part);
+  if (err != METIS_OK) {
+    opserr << "WARNING Metis - METIS_PartGraph" << (recursive ? "Recursive" : "Kway")
+           << " failed: " << (err == METIS_ERROR_INPUT ? "input error" :
+                              err == METIS_ERROR_MEMORY ? "out of memory" : "error") << endln;
+    return -1;
+  }
+  return 0;
+}
+
 #endif
 
 Metis::Metis(int numParts) 
@@ -287,7 +325,9 @@ Metis::partition(Graph &theGraph, int numPart)
   if (myPtype == 1) {
     //opserr << " Metis::partition PartGraphRecursive \n";
 #ifdef _USE_METIS_5p1
-    opserr << " Metis::partition PartGraphRecursive not yet implemented for METIS 5.1 \n";
+    if (metis5PartGraph(true, numVertex, xadj, adjncy, vwgts, ewgts, weightflag, numbering,
+                        numPart, &edgecut, partition) < 0)
+      return -2;
 #else
     METIS_PartGraphRecursive(&numVertex, xadj, adjncy, vwgts, ewgts, &weightflag, &numbering, &numPart, options, &edgecut, partition);
 #endif
@@ -307,21 +347,9 @@ Metis::partition(Graph &theGraph, int numPart)
     opserr << " numbering " << numbering << "\n";
 	*/
 #ifdef _USE_METIS_5p1
-  int ncon = 1;
-  idx_t * null_vsize = NULL;
-  idx_t * null_adjwgt = NULL;
-  real_t * null_tpwgts = NULL;
-  real_t * null_ubvec = NULL;
-  int errorflag = METIS_PartGraphKway( &numVertex,  &ncon,  xadj,  adjncy,  vwgts,  null_vsize,  null_adjwgt,  &numPart,  null_tpwgts,  null_ubvec,  NULL,  &edgecut,  partition);
-
-    if(errorflag != METIS_OK)
-    {
-      opserr << "METIS_PartGraphKway failed with flag: " << errorflag << endln;
-      if(errorflag == METIS_ERROR_INPUT)  opserr << "Indicates an input error." << endln;
-      else if(errorflag == METIS_ERROR_MEMORY) opserr << "Indicates that it could not allocate the required memory." << endln;
-      else if(errorflag == METIS_ERROR) opserr << "Indicates some other type of error." << endln;
-      return -1;
-    }
+    if (metis5PartGraph(false, numVertex, xadj, adjncy, vwgts, ewgts, weightflag, numbering,
+                        numPart, &edgecut, partition) < 0)
+      return -2;
 #else
       METIS_PartGraphKway(&numVertex, xadj, adjncy, vwgts, ewgts, &weightflag, &numbering, &numPart,options, &edgecut, partition);
 #endif
@@ -355,8 +383,8 @@ Metis::partitionGraph(int *nvtxs, int *xadj, int *adjncy, int *vwgt,
   // first one works fine second is weird
   if (whichToUse) {
 #ifdef _USE_METIS_5p1
-    opserr << "METIS_PartGraphRecursive not implemented for METIS 5.1\n";
-    return -1;
+    return metis5PartGraph(true, *nvtxs, xadj, adjncy, vwgt, adjwgt, *wgtflag, *numflag,
+                           *nparts, edgecut, part);
 #else
     METIS_PartGraphRecursive(nvtxs, xadj, adjncy, vwgt, adjwgt, wgtflag, numflag, nparts, options, edgecut, part);
 #endif
@@ -364,21 +392,8 @@ Metis::partitionGraph(int *nvtxs, int *xadj, int *adjncy, int *vwgt,
   else {
 
 #ifdef _USE_METIS_5p1
-  int ncon = 1;
-  idx_t * null_vsize = NULL;
-  idx_t * null_adjwgt = NULL;
-  real_t * null_tpwgts = NULL;
-  real_t * null_ubvec = NULL;
-  int errorflag = METIS_PartGraphKway( nvtxs,  &ncon,  xadj,  adjncy,  vwgt,  null_vsize,  null_adjwgt,  nparts,  null_tpwgts,  null_ubvec,  NULL,  edgecut,  part);
-
-    if(errorflag != METIS_OK)
-    {
-      opserr << "METIS_PartGraphKway failed with flag: " << errorflag << endln;
-      if(errorflag == METIS_ERROR_INPUT)  opserr << "Indicates an input error." << endln;
-      else if(errorflag == METIS_ERROR_MEMORY) opserr << "Indicates that it could not allocate the required memory." << endln;
-      else if(errorflag == METIS_ERROR) opserr << "Indicates some other type of error." << endln;
-      return -1;
-    }
+    return metis5PartGraph(false, *nvtxs, xadj, adjncy, vwgt, adjwgt, *wgtflag, *numflag,
+                           *nparts, edgecut, part);
 #else
     METIS_PartGraphKway(nvtxs, xadj, adjncy, vwgt, adjwgt, wgtflag, numflag, nparts, options, edgecut, part);
 #endif
@@ -399,8 +414,31 @@ Metis::partitionHexMesh(int* elmnts, int* epart, int* npart, int ne, int nn, int
   int etype = 3;
 
 #ifdef _USE_METIS_5p1
-  opserr << "METIS_PartMeshNodal or METIS_PartMeshDual not implemented for METIS 5.1\n";
-  return -1;
+  // METIS 5: element e's 8 nodes are elmnts[8e..8e+7]; the dual graph joins
+  // hexahedra sharing a face (4 nodes)
+  if (nparts <= 1) {
+    for (int i = 0; i < ne; i++) epart[i] = 0;
+    for (int i = 0; i < nn; i++) npart[i] = 0;
+    return 0;
+  }
+  idx_t *eptr = new idx_t[ne + 1];
+  for (int i = 0; i <= ne; i++)
+    eptr[i] = 8 * i;
+  idx_t options[METIS_NOPTIONS];
+  METIS_SetDefaultOptions(options);
+  options[METIS_OPTION_NUMBERING] = numflag;
+  idx_t ncommon = 4;
+  int err = whichToUse
+    ? METIS_PartMeshNodal(&ne, &nn, eptr, elmnts, NULL, NULL, &nparts, NULL, options,
+                          &edgecut, epart, npart)
+    : METIS_PartMeshDual(&ne, &nn, eptr, elmnts, NULL, NULL, &ncommon, &nparts, NULL,
+                         options, &edgecut, epart, npart);
+  delete [] eptr;
+  if (err != METIS_OK) {
+    opserr << "WARNING Metis::partitionHexMesh - METIS failed\n";
+    return -1;
+  }
+  return 0;
 #else
   if (whichToUse)
     METIS_PartMeshNodal(&ne, &nn, elmnts, &etype, &numflag, &nparts, &edgecut, epart, npart);
@@ -517,7 +555,8 @@ Metis::number(Graph &theGraph, int lastVertex)
   if (myPtype == 1)
   {
 #ifdef _USE_METIS_5p1
-    opserr << "METIS_PartGraphRecursive -- NOT AVAILABLE!!\n";
+    metis5PartGraph(true, numVertex, xadj, adjncy, vwgts, ewgts, weightflag, numbering,
+                    numPartitions, &edgecut, partition);
 #else
     METIS_PartGraphRecursive(&numVertex, xadj, adjncy, vwgts, ewgts, &weightflag, &numbering, &numPartitions, options, &edgecut, partition);
 #endif
@@ -525,12 +564,8 @@ Metis::number(Graph &theGraph, int lastVertex)
   else
   {
 #ifdef _USE_METIS_5p1
-      int ncon = 1;
-      idx_t * null_vsize = NULL;
-      idx_t * null_adjwgt = NULL;
-      real_t * null_tpwgts = NULL;
-      real_t * null_ubvec = NULL;
-      int errorflag = METIS_PartGraphKway( &numVertex,  &ncon,  xadj,  adjncy,  vwgts,  null_vsize,  null_adjwgt,  &numPartitions,  null_tpwgts,  null_ubvec,  options,  &edgecut,  partition);
+    metis5PartGraph(false, numVertex, xadj, adjncy, vwgts, ewgts, weightflag, numbering,
+                    numPartitions, &edgecut, partition);
 #else
     METIS_PartGraphKway(&numVertex, xadj, adjncy, vwgts, ewgts, &weightflag,
                         &numbering, &numPartitions, options, &edgecut, partition);
@@ -547,7 +582,6 @@ Metis::number(Graph &theGraph, int lastVertex)
     KMETIS(&numVertex, xadj, adjncy, vwgts, ewgts, &weightflag,
        &numPartitions, options, &numbering, &edgecut, partition);
   */
-  opserr << "Metis::number -2\n";
   // we assign numbers now based on the partitions returned.
   // each vertex in partition i is assigned a number less than
   // those in partition i+1: NOTE WE DON'T CARE WHAT THE NUMBERING
@@ -563,13 +597,11 @@ Metis::number(Graph &theGraph, int lastVertex)
       }
     }
   }
-  opserr << "Metis::number -3\n";
   // clean up the space and return
   delete [] options;
   delete [] partition;
   delete [] xadj;
   delete [] adjncy;
-  opserr << "Metis::number -4\n";
   return *theRefResult;
 }
 

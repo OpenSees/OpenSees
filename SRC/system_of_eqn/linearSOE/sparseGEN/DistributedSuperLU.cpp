@@ -42,7 +42,7 @@
 #ifdef SUPERLU_DIST_MAJOR_VERSION 
   // SuperLU_Dist 6.2.0 brought a major change that separated several structures tobe "precision-dependent"
   // which changes the name (prefixes with 'd' or 'z')
-  #if (SUPERLU_DIST_MAJOR_VERSION >= 6 && SUPERLU_DIST_MINOR_VERSION >= 2)
+  #if (SUPERLU_DIST_MAJOR_VERSION > 6 || (SUPERLU_DIST_MAJOR_VERSION == 6 && SUPERLU_DIST_MINOR_VERSION >= 2))
     #include <superlu_FCnames.h>
     #ifndef _SUPERLU_DIST_6 
       #define _SUPERLU_DIST_6
@@ -157,7 +157,8 @@ DistributedSuperLU::solve(void)
 
   int iam = grid.iam;
 
-  if (iam < (npRow * npCol)) {
+  // processes outside the npRow x npCol grid: iam -1 (SuperLU_DIST 7 on), or >= npRow*npCol
+  if (iam >= 0 && iam < (npRow * npCol)) {
     int n = theSOE->size;
     int nnz = theSOE->nnz;
     int ldb = n;
@@ -241,7 +242,8 @@ DistributedSuperLU::setSize()
   } else {
     
     #ifdef _SUPERLU_DIST_6
-      dDestroy_LU(theSOE->size, &grid, &LUstruct); 
+      if (grid.iam >= 0)   // not for processes outside the grid
+        dDestroy_LU(theSOE->size, &grid, &LUstruct); 
       dScalePermstructFree(&ScalePermstruct);
       dLUstructFree(&LUstruct); 
     #else

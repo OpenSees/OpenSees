@@ -53,7 +53,7 @@ makeSparseDirectSOE(int backend, int matType, bool reuse, bool quiet)
       opserr << "system SparseDirect - no Accelerate, PARDISO or MUMPS in this build, using SuperLU\n";
       sparseDirectFallbackReported = true;
     }
-    theSolver = new SuperLU(1, 0.0, 6, 6, 'N');
+    theSolver = new SuperLU(2, 0.0, 6, 6, 'N');   // permSpec 2, as system SuperLU
   }
   return new SparseGenColLinSOE(*theSolver);
 }

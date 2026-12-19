@@ -127,6 +127,9 @@ conan profile detect --exist-ok || die "conan profile detect failed"
 MUMPS_SEQ_DIR=""
 SCALAPACK_LIBRARIES=""
 AMGCL_DIR=""
+SUPERLU_DIR=""
+METIS_DIR=""
+SUPERLU_DIST_DIR=""
 if [[ $DEPS -eq 1 ]]; then
     DEPS_ARGS=(--jobs "$JOBS")
     [[ $PARALLEL -eq 0 ]] && DEPS_ARGS+=(--no-parallel)
@@ -168,6 +171,9 @@ CMAKE_OPTS=(-DCMAKE_BUILD_TYPE=Release)
 CMAKE_OPTS+=(-DCMAKE_TOOLCHAIN_FILE="$(pwd)/${BUILD_DIR}/build/Release/generators/conan_toolchain.cmake")
 [[ -n "$SCALAPACK_LIBRARIES" ]] && CMAKE_OPTS+=(-DSCALAPACK_LIBRARIES="${SCALAPACK_LIBRARIES}")
 [[ -n "$AMGCL_DIR" ]] && CMAKE_OPTS+=(-DAMGCL_DIR="${AMGCL_DIR}")   # system AMG
+[[ -n "$SUPERLU_DIR" ]] && CMAKE_OPTS+=(-DSUPERLU_DIR="${SUPERLU_DIR}")   # else OTHER/SuperLU_5.1.1
+[[ -n "$METIS_DIR" ]] && CMAKE_OPTS+=(-DMETIS_DIR="${METIS_DIR}")   # OpenSeesSP/MP; else OTHER/METIS
+[[ -n "$SUPERLU_DIST_DIR" ]] && CMAKE_OPTS+=(-DSUPERLU_DIST_DIR="${SUPERLU_DIST_DIR}")   # OpenSeesSP/MP; else OTHER/SuperLU_DIST_4.3
 
 # MKL (oneAPI setvars.sh sets MKLROOT): link it statically and sequential, as on Windows.
 # MKL's default on Linux is shared + intel_thread, and then at run time MKL dlopens its

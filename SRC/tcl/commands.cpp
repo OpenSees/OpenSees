@@ -3541,7 +3541,7 @@ specifySOE(ClientData clientData, Tcl_Interp *interp, int argc, TCL_Char **argv)
     //   -permSpec, and -symm/-unsymm are now read in this loop, all as in the Python
     //   interpreter. Previously -symm was read in a second loop that never ran (count
     //   was already argc) and whose strcmp tests were missing "== 0".
-    int permSpec = 1;
+    int permSpec = 2;   // minimum degree on A^T+A: the best for finite element models
     char symmetric = 'N';
 
     // defaults for threaded SuperLU

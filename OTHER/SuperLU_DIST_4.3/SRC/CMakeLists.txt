@@ -55,4 +55,9 @@ util.c
 xerr_dist.c
 )
 
+# its get_metis has the same name as the get_metis of serial SuperLU 7, which
+# OpenSeesSP/MP also link (duplicate symbol): use the name later SuperLU_DIST
+# releases use (get_metis_dist in 9.4.0); only called from its own get_perm_c.c
+target_compile_definitions(SUPERLU_DIST PRIVATE get_metis=get_metis_dist)
+
 include_directories(${CMAKE_CURRENT_LIST_DIR})

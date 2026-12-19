@@ -18,7 +18,13 @@ REM                                 -^> cmake -DMUMPS_SEQ_DIR=
 REM   <deps-dir>\mumps-par\install  parallel MUMPS (Intel MPI) for OpenSeesSP, OpenSeesMP
 REM                                 -^> cmake -DMUMPS_DIR=     (only if MPI found)
 REM   <deps-dir>\src\amgcl         AMGCL headers (release 1.5.1) for system AMG -^> cmake -DAMGCL_DIR=
-REM   <deps-dir>\deps.bat           sets MUMPS_SEQ_DIR, MUMPS_PAR_DIR and AMGCL_DIR; makeWIN.bat calls it
+REM   <deps-dir>\superlu\install    SuperLU (release 7.0.1) for system SuperLU -^> cmake -DSUPERLU_DIR=
+REM   <deps-dir>\metis             METIS 5 (from the sequential MUMPS build) for OpenSeesSP/MP -^> cmake -DMETIS_DIR=
+REM   <deps-dir>\superlu_dist\install SuperLU_DIST (release 9.4.0) for OpenSeesSP/MP
+REM                                 -^> cmake -DSUPERLU_DIST_DIR= (only if MPI found)
+REM   <deps-dir>\deps.bat           sets MUMPS_SEQ_DIR, MUMPS_PAR_DIR, AMGCL_DIR, SUPERLU_DIR, METIS_DIR
+REM                                 and SUPERLU_DIST_DIR;
+REM                                 makeWIN.bat calls it
 REM
 REM MUMPS comes from https://github.com/scivision/mumps-superbuild, which downloads
 REM the MUMPS source (CeCILL-C licence) and, for the sequential build, METIS 5.
@@ -162,8 +168,24 @@ if not exist "%MUMPS_SEQ_DIR%\include\mumps_seq\mpi.h" (
 )
 
 REM
+REM METIS 5 (Apache licence) for OpenSeesSP/MP's partitioner: the METIS that the
+REM sequential MUMPS build made, copied alone to its own folder (not the MUMPS
+REM headers, whose stub mpi.h must not be seen by the MPI build)
+REM
+
+set "METIS_DIR=%DEPS_DIR%\metis"
+if exist "%METIS_DIR%" rd /s /q "%METIS_DIR%"
+mkdir "%METIS_DIR%\include" "%METIS_DIR%\lib"
+copy /y "%MUMPS_SEQ_DIR%\include\metis.h" "%METIS_DIR%\include\" >nul
+for %%L in (metis GKlib GKlib_vendor) do if exist "%MUMPS_SEQ_DIR%\lib\%%L.lib" copy /y "%MUMPS_SEQ_DIR%\lib\%%L.lib" "%METIS_DIR%\lib\" >nul
+if not exist "%METIS_DIR%\lib\metis.lib" (
+    echo WARNING no METIS in %MUMPS_SEQ_DIR%: OpenSeesSP/MP will use OTHER\METIS ^(METIS 4^)
+    set "METIS_DIR="
+)
+
+REM
 REM parallel MUMPS: Intel MPI + MKL ScaLAPACK. METIS off: OpenSeesSP/MP link
-REM OpenSees' METIS 4, whose functions have the same names as METIS 5.
+REM the METIS above (or OTHER\METIS) themselves.
 REM
 
 set "MUMPS_PAR_DIR="
@@ -175,6 +197,38 @@ if "%MPI_OK%"=="1" (
 )
 
 REM
+REM SuperLU (BSD licence) for system SuperLU: the release tag, double precision
+REM only, a static library (/MT) using MKL's BLAS, called with upper case names
+REM (UpCase) as the copy in OTHER was. If it cannot be built, OpenSees uses its
+REM copy in OTHER (SuperLU 5.1.1).
+REM
+
+set "SUPERLU_REF=v7.0.1"
+set "SUPERLU_DIR=%DEPS_DIR%\superlu\install"
+call :build_superlu
+if errorlevel 1 (
+    echo WARNING could not build SuperLU %SUPERLU_REF% ^(see %DEPS_DIR%\superlu.log^): OpenSees will use OTHER\SuperLU_5.1.1
+    set "SUPERLU_DIR="
+)
+
+REM
+REM SuperLU_DIST (BSD licence), for system SuperLU -npRow -npCol in OpenSeesSP/MP:
+REM Intel MPI, the METIS above for its ordering, MKL's BLAS; no ParMETIS, OpenMP
+REM or GPU. If it cannot be built, OpenSeesSP/MP use OTHER\SuperLU_DIST_4.3.
+REM
+
+set "SUPERLU_DIST_REF=v9.4.0"
+set "SUPERLU_DIST_DIR="
+if "%MPI_OK%"=="1" if defined METIS_DIR set "SUPERLU_DIST_DIR=%DEPS_DIR%\superlu_dist\install"
+if defined SUPERLU_DIST_DIR (
+    call :build_superlu_dist
+    if errorlevel 1 (
+        echo WARNING could not build SuperLU_DIST %SUPERLU_DIST_REF% ^(see %DEPS_DIR%\superlu_dist.log^): OpenSeesSP/MP will use OTHER\SuperLU_DIST_4.3
+        set "SUPERLU_DIST_DIR="
+    )
+)
+
+REM
 REM record the results for makeWIN.bat
 REM
 
@@ -183,6 +237,9 @@ REM
     echo set "MUMPS_SEQ_DIR=%MUMPS_SEQ_DIR%"
     echo set "MUMPS_PAR_DIR=%MUMPS_PAR_DIR%"
     echo set "AMGCL_DIR=%AMGCL_DIR%"
+    echo set "SUPERLU_DIR=%SUPERLU_DIR%"
+    echo set "METIS_DIR=%METIS_DIR%"
+    echo set "SUPERLU_DIST_DIR=%SUPERLU_DIST_DIR%"
 ) > "%DEPS_DIR%\deps.bat"
 
 echo Done. MUMPS_SEQ_DIR=%MUMPS_SEQ_DIR%
@@ -224,6 +281,96 @@ cmake --install "%BLD%" >> "%LOG%" 2>&1
 if errorlevel 1 ( echo FAIL: %NAME%: install failed, see %LOG% & exit /b 1 )
 > "%INST%\opensees_deps.txt" echo !STAMP!
 echo %NAME%: installed in %INST%
+exit /b 0
+
+:build_superlu
+set "SLU_SRC=%DEPS_DIR%\src\superlu"
+set "BLD=%DEPS_DIR%\superlu\build"
+set "INST=%DEPS_DIR%\superlu\install"
+set "LOG=%DEPS_DIR%\superlu.log"
+set "STAMP=superlu=%SUPERLU_REF%"
+set "OLD_STAMP="
+if exist "%INST%\opensees_deps.txt" set /p OLD_STAMP=<"%INST%\opensees_deps.txt"
+if "%FORCE%"=="0" if exist "%INST%\include\slu_ddefs.h" if exist "%INST%\lib\superlu.lib" (
+    if "!OLD_STAMP!"=="!STAMP!" (
+        echo superlu: already installed in %INST% ^(use --force to rebuild^)
+        exit /b 0
+    )
+)
+set "SLU_HAVE="
+if exist "%SLU_SRC%\.opensees_ref" set /p SLU_HAVE=<"%SLU_SRC%\.opensees_ref"
+if not "%SLU_HAVE%"=="%SUPERLU_REF%" (
+    if exist "%SLU_SRC%" rd /s /q "%SLU_SRC%"
+    git -c advice.detachedHead=false clone --quiet --depth 1 --branch %SUPERLU_REF% https://github.com/xiaoyeli/superlu.git "%SLU_SRC%"
+    if errorlevel 1 exit /b 1
+    >"%SLU_SRC%\.opensees_ref" echo %SUPERLU_REF%
+)
+if exist "%BLD%"  rd /s /q "%BLD%"
+if exist "%INST%" rd /s /q "%INST%"
+echo superlu: configuring, building
+cmake -S "%SLU_SRC%" -B "%BLD%" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="%INST%" ^
+    -DBUILD_SHARED_LIBS=OFF -DCMAKE_C_COMPILER=cl -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded ^
+    "-DCMAKE_C_FLAGS=/DWIN32 /D_WINDOWS /DUpCase" ^
+    -Denable_single=OFF -Denable_double=ON -Denable_complex=OFF -Denable_complex16=OFF ^
+    -Denable_examples=OFF -Denable_tests=OFF -Denable_fortran=OFF -Denable_doc=OFF -Denable_matlabmex=OFF ^
+    -Denable_internal_blaslib=OFF -DBLA_VENDOR=Intel10_64lp_seq -DBLA_STATIC=ON > "%LOG%" 2>&1
+if errorlevel 1 exit /b 1
+findstr /c:"Using TPL_BLAS_LIBRARIES" "%LOG%" >nul || exit /b 1
+cmake --build "%BLD%" --parallel %JOBS% >> "%LOG%" 2>&1
+if errorlevel 1 exit /b 1
+cmake --install "%BLD%" >> "%LOG%" 2>&1
+if errorlevel 1 exit /b 1
+> "%INST%\opensees_deps.txt" echo !STAMP!
+echo superlu: installed in %INST%
+exit /b 0
+
+:build_superlu_dist
+set "SLU_SRC=%DEPS_DIR%\src\superlu_dist"
+set "BLD=%DEPS_DIR%\superlu_dist\build"
+set "INST=%DEPS_DIR%\superlu_dist\install"
+set "LOG=%DEPS_DIR%\superlu_dist.log"
+set "STAMP=superlu_dist=%SUPERLU_DIST_REF%"
+set "OLD_STAMP="
+if exist "%INST%\opensees_deps.txt" set /p OLD_STAMP=<"%INST%\opensees_deps.txt"
+if "%FORCE%"=="0" if exist "%INST%\include\superlu_ddefs.h" if exist "%INST%\lib\superlu_dist.lib" (
+    if "!OLD_STAMP!"=="!STAMP!" (
+        echo superlu_dist: already installed in %INST% ^(use --force to rebuild^)
+        exit /b 0
+    )
+)
+set "SLU_HAVE="
+if exist "%SLU_SRC%\.opensees_ref" set /p SLU_HAVE=<"%SLU_SRC%\.opensees_ref"
+if not "%SLU_HAVE%"=="%SUPERLU_DIST_REF%" (
+    if exist "%SLU_SRC%" rd /s /q "%SLU_SRC%"
+    git -c advice.detachedHead=false clone --quiet --depth 1 --branch %SUPERLU_DIST_REF% https://github.com/xiaoyeli/superlu_dist.git "%SLU_SRC%"
+    if errorlevel 1 exit /b 1
+    >"%SLU_SRC%\.opensees_ref" echo %SUPERLU_DIST_REF%
+)
+REM the METIS libraries the copy above found (metis, GKlib and, if there, GKlib_vendor)
+set "SLU_METIS=%METIS_DIR%\lib\metis.lib"
+for %%L in (GKlib GKlib_vendor) do if exist "%METIS_DIR%\lib\%%L.lib" set "SLU_METIS=!SLU_METIS!;%METIS_DIR%\lib\%%L.lib"
+if exist "%BLD%"  rd /s /q "%BLD%"
+if exist "%INST%" rd /s /q "%INST%"
+echo superlu_dist: configuring, building
+cmake -S "%SLU_SRC%" -B "%BLD%" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="%INST%" ^
+    -DBUILD_SHARED_LIBS=OFF -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl ^
+    -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded ^
+    -Denable_single=OFF -Denable_double=ON -Denable_complex16=OFF ^
+    -Denable_examples=OFF -Denable_tests=OFF -Denable_doc=OFF -Denable_python=OFF ^
+    -DXSDK_ENABLE_Fortran=OFF -Denable_openmp=OFF ^
+    -DTPL_ENABLE_PARMETISLIB=OFF -DTPL_ENABLE_METISLIB=ON ^
+    "-DTPL_METIS_LIBRARIES=!SLU_METIS!" "-DTPL_METIS_INCLUDE_DIRS=%METIS_DIR%\include" ^
+    -DTPL_ENABLE_LAPACKLIB=OFF ^
+    -DTPL_ENABLE_INTERNAL_BLASLIB=OFF -DBLA_VENDOR=Intel10_64lp_seq -DBLA_STATIC=ON > "%LOG%" 2>&1
+if errorlevel 1 exit /b 1
+findstr /c:"Using TPL_BLAS_LIBRARIES" "%LOG%" >nul || exit /b 1
+findstr /c:"Enabled support for METIS" "%LOG%" >nul || exit /b 1
+cmake --build "%BLD%" --parallel %JOBS% >> "%LOG%" 2>&1
+if errorlevel 1 exit /b 1
+cmake --install "%BLD%" >> "%LOG%" 2>&1
+if errorlevel 1 exit /b 1
+> "%INST%\opensees_deps.txt" echo !STAMP!
+echo superlu_dist: installed in %INST%
 exit /b 0
 
 :usage

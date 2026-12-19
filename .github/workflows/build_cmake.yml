@@ -196,12 +196,18 @@ jobs:
         with:
           path: build_deps
           key: mumps-${{ runner.os }}-${{ hashFiles('makeWINDEPS.bat') }}
-      - name: MUMPS (sequential)
+      - name: Dependencies (makeWINDEPS.bat; MUMPS, SuperLU, METIS 5, SuperLU_DIST)
         shell: cmd
         run: |
           call "C:\Program Files (x86)\Intel\oneAPI\setvars.bat" intel64 mod
-          call makeWINDEPS.bat --no-parallel
-          if errorlevel 1 ( type build_deps\mumps-seq.log & exit /b 1 )
+          call makeWINDEPS.bat
+          if errorlevel 1 ( for %%f in (build_deps\*.log) do ( echo ==== %%f & type "%%f" ) & exit /b 1 )
+          type build_deps\deps.bat
+          call build_deps\deps.bat
+          if not defined SUPERLU_DIR ( type build_deps\superlu.log & echo FAIL: SuperLU not built & exit /b 1 )
+          if not defined MUMPS_PAR_DIR ( echo FAIL: no Intel MPI: parallel MUMPS not built & exit /b 1 )
+          if not defined METIS_DIR ( echo FAIL: METIS 5 not copied from the sequential MUMPS & exit /b 1 )
+          if not defined SUPERLU_DIST_DIR ( type build_deps\superlu_dist.log & echo FAIL: SuperLU_DIST not built & exit /b 1 )
       - name: 2.2.2. Building the OpenSees Applications and Python module
         shell: cmd
         run: |
@@ -209,18 +215,31 @@ jobs:
           conan install . -s arch=x86_64 -s compiler.runtime=static --build=missing -c tools.cmake.cmaketoolchain:generator=Ninja
           if errorlevel 1 exit /b 1
           call "C:\Program Files (x86)\Intel\oneAPI\setvars.bat" intel64 mod
-          cmake.exe -S . -B build/Release -G "Ninja"  -DCMAKE_TOOLCHAIN_FILE=build/Release/generators/conan_toolchain.cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_MSVC_RUNTIME_LIBRARY="MultiThreaded" -DCMAKE_Fortran_COMPILER="ifx" -DBLA_STATIC=ON  -DMKL_LINK=static -DMKL_INTERFACE_FULL=intel_lp64  -DMUMPS_SEQ_DIR="%CD%\build_deps\mumps-seq\install" -DCMAKE_EXE_LINKER_FLAGS="/FORCE:MULTIPLE" -DCMAKE_SHARED_LINKER_FLAGS="/FORCE:MULTIPLE" -DCMAKE_NINJA_FORCE_RESPONSE_FILE=ON
+          call build_deps\deps.bat
+          cmake.exe -S . -B build/Release -G "Ninja"  -DCMAKE_TOOLCHAIN_FILE=build/Release/generators/conan_toolchain.cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_MSVC_RUNTIME_LIBRARY="MultiThreaded" -DCMAKE_Fortran_COMPILER="ifx" -DBLA_STATIC=ON  -DMKL_LINK=static -DMKL_INTERFACE_FULL=intel_lp64  -DMUMPS_SEQ_DIR="%MUMPS_SEQ_DIR%" -DAMGCL_DIR="%AMGCL_DIR%" -DSUPERLU_DIR="%SUPERLU_DIR%" -DMETIS_DIR="%METIS_DIR%" -DSUPERLU_DIST_DIR="%SUPERLU_DIST_DIR%" -DCMAKE_EXE_LINKER_FLAGS="/FORCE:MULTIPLE" -DCMAKE_SHARED_LINKER_FLAGS="/FORCE:MULTIPLE" -DCMAKE_NINJA_FORCE_RESPONSE_FILE=ON
           if errorlevel 1 exit /b 1
           cd build/Release
           cmake --build . --config Release --target OpenSees -j8
           if errorlevel 1 exit /b 1
           cmake --build . --config Release --target OpenSeesPy -j8
           if errorlevel 1 exit /b 1
+      - name: OpenSeesSP & OpenSeesMP (Intel MPI, parallel MUMPS, METIS 5, SuperLU_DIST)
+        shell: cmd
+        run: |
+          call "C:\Program Files (x86)\Intel\oneAPI\setvars.bat" intel64 mod
+          call build_deps\deps.bat
+          cmake.exe -S . -B build_mpi/Release -G "Ninja" -DCMAKE_TOOLCHAIN_FILE="%CD%\build\Release\generators\conan_toolchain.cmake" -DCMAKE_BUILD_TYPE=Release -DCMAKE_MSVC_RUNTIME_LIBRARY="MultiThreaded" -DCMAKE_Fortran_COMPILER="ifx" -DBLA_STATIC=ON  -DMKL_LINK=static -DMKL_INTERFACE_FULL=intel_lp64 -DMUMPS_DIR="%MUMPS_PAR_DIR%" -DAMGCL_DIR="%AMGCL_DIR%" -DSUPERLU_DIR="%SUPERLU_DIR%" -DMETIS_DIR="%METIS_DIR%" -DSUPERLU_DIST_DIR="%SUPERLU_DIST_DIR%" -DCMAKE_EXE_LINKER_FLAGS="/FORCE:MULTIPLE" -DCMAKE_SHARED_LINKER_FLAGS="/FORCE:MULTIPLE" -DCMAKE_NINJA_FORCE_RESPONSE_FILE=ON > cmake_mpi.log 2>&1
+          if errorlevel 1 ( type cmake_mpi.log & exit /b 1 )
+          findstr /c:"METIS 5:" /c:"SuperLU_DIST:" /c:"MPI" cmake_mpi.log
+          findstr /c:"SuperLU_DIST:" cmake_mpi.log >nul || ( echo FAIL: SuperLU_DIST from build_deps not used & exit /b 1 )
+          cmake --build build_mpi/Release --target OpenSeesSP OpenSeesMP -j8
+          if errorlevel 1 exit /b 1
       - name: Install (bin + library layout, same as makeWIN.bat)
         shell: pwsh
         run: |
           cmake --install ./build/Release --prefix ./install
           if ($LASTEXITCODE -ne 0) { exit 1 }
+          Copy-Item ./build_mpi/Release/OpenSeesSP.exe, ./build_mpi/Release/OpenSeesMP.exe ./install/bin/
           cp "C:\Program Files (x86)\Intel\oneAPI\compiler\2024.1\bin\libiomp5md.dll" ./install/bin/
           if (-not (Test-Path ./install/library/init.tcl)) { Write-Error "library/init.tcl was not installed"; exit 1 }
           Get-ChildItem -Recurse ./install | Select-Object FullName

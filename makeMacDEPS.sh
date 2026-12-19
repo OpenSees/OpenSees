@@ -23,8 +23,14 @@
 #                                  -> cmake -DMUMPS_DIR=     (only if MPI found)
 #   <deps-dir>/src/amgcl           AMGCL headers (release 1.5.1) for system AMG
 #                                  -> cmake -DAMGCL_DIR=
-#   <deps-dir>/deps.env            shell file setting MUMPS_SEQ_DIR, MUMPS_PAR_DIR and AMGCL_DIR,
-#                                  for makeMac.sh to source
+#   <deps-dir>/superlu/install     SuperLU (release 7.0.1) for system SuperLU
+#                                  -> cmake -DSUPERLU_DIR=
+#   <deps-dir>/metis               METIS 5 (from the sequential MUMPS build) for OpenSeesSP/MP
+#                                  -> cmake -DMETIS_DIR=
+#   <deps-dir>/superlu_dist/install SuperLU_DIST (release 9.4.0) for OpenSeesSP/MP
+#                                  -> cmake -DSUPERLU_DIST_DIR= (only if MPI found)
+#   <deps-dir>/deps.env            shell file setting MUMPS_SEQ_DIR, MUMPS_PAR_DIR, AMGCL_DIR,
+#                                  SUPERLU_DIR, METIS_DIR and SUPERLU_DIST_DIR, for makeMac.sh to source
 #
 # MUMPS comes from https://github.com/scivision/mumps-superbuild, which downloads
 # the MUMPS source (CeCILL-C licence) and, for the sequential build, METIS 5.
@@ -177,6 +183,57 @@ if [[ "$(cat "$AMGCL_DIR/.opensees_ref" 2>/dev/null)" != "$AMGCL_REF" ]]; then
 fi
 
 #
+# SuperLU (BSD licence) for system SuperLU: the release tag, double precision
+# only, a static library using Accelerate's BLAS. If it cannot be built, OpenSees
+# uses its copy in OTHER (SuperLU 5.1.1).
+#
+
+SUPERLU_REF="v7.0.1"
+build_superlu() {
+    local src="$DEPS_DIR/src/superlu"
+    local build="$DEPS_DIR/superlu/build"
+    local install="$DEPS_DIR/superlu/install"
+    local stamp="superlu=$SUPERLU_REF arch=${ARCH:-native} macos=$MACOS_TARGET"
+    if [[ $FORCE -eq 0 && -f "$install/include/slu_ddefs.h" && -f "$install/lib/libsuperlu.a" \
+          && "$(cat "$install/opensees_deps.txt" 2>/dev/null)" == "$stamp" ]]; then
+        echo "superlu: already installed in $install (use --force to rebuild)"
+        return 0
+    fi
+    if [[ "$(cat "$src/.opensees_ref" 2>/dev/null)" != "$SUPERLU_REF" ]]; then
+        rm -rf "${src:?}"
+        git -c advice.detachedHead=false clone --quiet --depth 1 --branch "$SUPERLU_REF" \
+            https://github.com/xiaoyeli/superlu.git "$src" || return 1
+        echo "$SUPERLU_REF" > "$src/.opensees_ref"
+    fi
+    rm -rf "$build" "$install"
+    local opts=(
+        -DCMAKE_BUILD_TYPE=Release
+        -DCMAKE_INSTALL_PREFIX="$install"
+        -DBUILD_SHARED_LIBS=OFF
+        -DCMAKE_POSITION_INDEPENDENT_CODE=ON
+        -Denable_single=OFF -Denable_double=ON -Denable_complex=OFF -Denable_complex16=OFF
+        -Denable_examples=OFF -Denable_tests=OFF -Denable_fortran=OFF -Denable_doc=OFF
+        -Denable_matlabmex=OFF
+        # the vendor BLAS OpenSees links, not SuperLU's own copy (same function names)
+        -Denable_internal_blaslib=OFF -DBLA_VENDOR=Apple
+        -DCMAKE_OSX_DEPLOYMENT_TARGET="$MACOS_TARGET"
+    )
+    [[ -n "$ARCH" ]] && opts+=(-DCMAKE_OSX_ARCHITECTURES="$ARCH")
+    echo "superlu: configuring, building"
+    cmake -S "$src" -B "$build" "${opts[@]}" > "$DEPS_DIR/superlu.log" 2>&1 || return 1
+    grep -q "Using TPL_BLAS_LIBRARIES" "$DEPS_DIR/superlu.log" || return 1
+    cmake --build "$build" --parallel "$JOBS" >> "$DEPS_DIR/superlu.log" 2>&1 || return 1
+    cmake --install "$build" >> "$DEPS_DIR/superlu.log" 2>&1 || return 1
+    echo "$stamp" > "$install/opensees_deps.txt"
+    echo "superlu: installed in $install"
+}
+SUPERLU_DIR="$DEPS_DIR/superlu/install"
+if ! build_superlu; then
+    echo "WARNING could not build SuperLU $SUPERLU_REF (see $DEPS_DIR/superlu.log): OpenSees will use OTHER/SuperLU_5.1.1"
+    SUPERLU_DIR=""
+fi
+
+#
 # build_mumps <name> <extra cmake args ...>
 #   configures, builds and installs MUMPS into $DEPS_DIR/<name>/install
 #
@@ -236,9 +293,91 @@ MUMPS_SEQ_DIR="$DEPS_DIR/mumps-seq/install"
     || die "mumps-seq: $MUMPS_SEQ_DIR is not a sequential install (no include/mumps_seq/mpi.h)"
 
 #
+# METIS 5 (Apache licence) for OpenSeesSP/MP's partitioner: the METIS that the
+# sequential MUMPS build made, copied alone to its own folder (not the MUMPS
+# headers, whose stub mpi.h must not be seen by the MPI build)
+#
+
+METIS_DIR="$DEPS_DIR/metis"
+rm -rf "$METIS_DIR"
+mkdir -p "$METIS_DIR/include" "$METIS_DIR/lib"
+cp "$MUMPS_SEQ_DIR/include/metis.h" "$METIS_DIR/include/"
+for _lib in metis GKlib; do
+    for _f in "$MUMPS_SEQ_DIR"/lib*/lib${_lib}.a; do
+        [[ -f "$_f" ]] && cp "$_f" "$METIS_DIR/lib/"
+    done
+done
+if [[ ! -f "$METIS_DIR/lib/libmetis.a" ]]; then
+    echo "WARNING no METIS in $MUMPS_SEQ_DIR: OpenSeesSP/MP will use OTHER/METIS (METIS 4)"
+    METIS_DIR=""
+fi
+
+#
+# SuperLU_DIST (BSD licence), for system SuperLU -npRow -npCol in OpenSeesSP/MP:
+# MPI, the METIS above for its ordering, no ParMETIS, OpenMP or GPU
+#
+
+SUPERLU_DIST_REF="v9.4.0"
+build_superlu_dist() {
+    local src="$DEPS_DIR/src/superlu_dist"
+    local build="$DEPS_DIR/superlu_dist/build"
+    local install="$DEPS_DIR/superlu_dist/install"
+    local stamp="superlu_dist=$SUPERLU_DIST_REF arch=${ARCH:-native} macos=$MACOS_TARGET"
+    if [[ $FORCE -eq 0 && -f "$install/include/superlu_ddefs.h" && -f "$install/lib/libsuperlu_dist.a" \
+          && "$(cat "$install/opensees_deps.txt" 2>/dev/null)" == "$stamp" ]]; then
+        echo "superlu_dist: already installed in $install (use --force to rebuild)"
+        return 0
+    fi
+    if [[ "$(cat "$src/.opensees_ref" 2>/dev/null)" != "$SUPERLU_DIST_REF" ]]; then
+        rm -rf "${src:?}"
+        git -c advice.detachedHead=false clone --quiet --depth 1 --branch "$SUPERLU_DIST_REF" \
+            https://github.com/xiaoyeli/superlu_dist.git "$src" || return 1
+        echo "$SUPERLU_DIST_REF" > "$src/.opensees_ref"
+    fi
+    rm -rf "$build" "$install"
+    local opts=(
+        -DCMAKE_BUILD_TYPE=Release
+        -DCMAKE_INSTALL_PREFIX="$install"
+        -DCMAKE_INSTALL_LIBDIR=lib
+        -DBUILD_SHARED_LIBS=OFF
+        -DCMAKE_POSITION_INDEPENDENT_CODE=ON
+        -DCMAKE_C_COMPILER="$MPICC"
+        -DCMAKE_CXX_COMPILER="${MPICC%mpicc}mpicxx"
+        -Denable_single=OFF -Denable_double=ON -Denable_complex16=OFF
+        -Denable_examples=OFF -Denable_tests=OFF -Denable_doc=OFF -Denable_python=OFF
+        -DXSDK_ENABLE_Fortran=OFF -Denable_openmp=OFF
+        -DTPL_ENABLE_PARMETISLIB=OFF -DTPL_ENABLE_METISLIB=ON
+        -DTPL_METIS_LIBRARIES="$METIS_DIR/lib/libmetis.a;$METIS_DIR/lib/libGKlib.a"
+        -DTPL_METIS_INCLUDE_DIRS="$METIS_DIR/include"
+        -DTPL_ENABLE_LAPACKLIB=OFF
+        # the vendor BLAS OpenSees links, not SuperLU_DIST's own copy (same function names)
+        -DTPL_ENABLE_INTERNAL_BLASLIB=OFF
+        -DBLA_VENDOR=Apple
+        -DCMAKE_OSX_DEPLOYMENT_TARGET="$MACOS_TARGET"
+    )
+    [[ -n "$ARCH" ]] && opts+=(-DCMAKE_OSX_ARCHITECTURES="$ARCH")
+    echo "superlu_dist: configuring, building"
+    cmake -S "$src" -B "$build" "${opts[@]}" > "$DEPS_DIR/superlu_dist.log" 2>&1 || return 1
+    grep -q "Using TPL_BLAS_LIBRARIES" "$DEPS_DIR/superlu_dist.log" || return 1
+    grep -q "Enabled support for METIS" "$DEPS_DIR/superlu_dist.log" || return 1
+    cmake --build "$build" --parallel "$JOBS" >> "$DEPS_DIR/superlu_dist.log" 2>&1 || return 1
+    cmake --install "$build" >> "$DEPS_DIR/superlu_dist.log" 2>&1 || return 1
+    echo "$stamp" > "$install/opensees_deps.txt"
+    echo "superlu_dist: installed in $install"
+}
+SUPERLU_DIST_DIR=""
+if [[ $MPI_OK -eq 1 && -n "$METIS_DIR" ]]; then
+    SUPERLU_DIST_DIR="$DEPS_DIR/superlu_dist/install"
+    if ! build_superlu_dist; then
+        echo "WARNING could not build SuperLU_DIST $SUPERLU_DIST_REF (see $DEPS_DIR/superlu_dist.log): OpenSeesSP/MP will use OTHER/SuperLU_DIST_4.3"
+        SUPERLU_DIST_DIR=""
+    fi
+fi
+
+#
 # parallel MUMPS: MPI + ScaLAPACK (found, or built by the superbuild).
-# METIS off: OpenSeesSP/MP link OpenSees' METIS 4, whose functions have the
-# same names as METIS 5; PORD (and the ScaLAPACK/MPI parts) only.
+# METIS off: OpenSeesSP/MP link the METIS above (or OTHER/METIS) themselves;
+# PORD (and the ScaLAPACK/MPI parts) only.
 #
 
 MUMPS_PAR_DIR=""
@@ -270,6 +409,9 @@ MUMPS_SEQ_DIR="$MUMPS_SEQ_DIR"
 MUMPS_PAR_DIR="$MUMPS_PAR_DIR"
 SCALAPACK_LIBRARIES="$SCALAPACK_LIBRARIES"
 AMGCL_DIR="$AMGCL_DIR"
+SUPERLU_DIR="$SUPERLU_DIR"
+METIS_DIR="$METIS_DIR"
+SUPERLU_DIST_DIR="$SUPERLU_DIST_DIR"
 EOF
 
 echo "Done. MUMPS_SEQ_DIR=$MUMPS_SEQ_DIR"
