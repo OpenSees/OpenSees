@@ -1,9 +1,8 @@
 """Regression test for the IMK materials' tangent after a failed step (#1874).
 
 A zeroLength element with an IMK material is loaded elastically and the state
-is committed. A displacement-controlled step into the plastic range is then
-not allowed to converge, so the static analysis reverts the domain to the last
-commit. The material must then return the committed (elastic) tangent, not the
+is committed. A load step beyond the material's capping strength then fails to
+converge, so the static analysis reverts the domain to the last commit. The material must then return the committed (elastic) tangent, not the
 tangent of the failed trial step.
 """
 
@@ -55,18 +54,18 @@ def test_tangent_after_failed_step(material):
     ops.system("BandGeneral")
     ops.algorithm("Newton")
 
-    # Five elastic steps, committed
+    # Five elastic load steps (force 5, displacement 0.005), committed
     ops.test("NormDispIncr", 1e-10, 20)
-    ops.integrator("DisplacementControl", 2, 1, 0.001)
+    ops.integrator("LoadControl", 1.0)
     ops.analysis("Static")
     assert ops.analyze(5) == 0
     committed = material_tangent()
     assert committed == pytest.approx(KE)
 
-    # One step well past yield that may not converge: the analysis reverts
-    # the domain to the last commit
+    # A load step to 20, above the capping strength of 11, that cannot
+    # converge: the analysis reverts the domain to the last commit
     ops.test("NormDispIncr", 1e-10, 1)
-    ops.integrator("DisplacementControl", 2, 1, 0.04)
+    ops.integrator("LoadControl", 15.0)
     ops.analysis("Static")
     assert ops.analyze(1) < 0
 
