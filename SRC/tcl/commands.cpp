@@ -2584,6 +2584,36 @@ printB(ClientData clientData, Tcl_Interp *interp, int argc, TCL_Char **argv)
   return res;
 }
 
+#ifdef _PARALLEL_INTERPRETERS
+//
+// OpenSeesMP: ArpackSOE sizes M from the global number of equations and merges M*v
+// across processes only when it knows its rank & channels (lost in 36586f2d5). Give
+// them to it when the analysis LinearSOE is a parallel one, and take them away when it
+// is a serial one (each process then solves its own model, as before). Called whenever
+// an ArpackSOE may meet a different LinearSOE: on every eigen, and when an analysis
+// reuses an existing eigen SOE.
+//
+static void
+setArpackParallelInfo(void)
+{
+  if (theEigenSOE == 0 || theEigenSOE->getClassTag() != EigenSOE_TAGS_ArpackSOE)
+    return;
+
+  ArpackSOE *theArpackSOE = (ArpackSOE *)theEigenSOE;
+  if (theSOE != 0 &&
+      (theSOE->getClassTag() == LinSOE_TAGS_MumpsParallelSOE ||
+       theSOE->getClassTag() == LinSOE_TAGS_DistributedProfileSPDLinSOE)) {
+    theArpackSOE->setProcessID(OPS_rank);
+    theArpackSOE->setChannels(numChannels, theChannels);
+  } else {
+    theArpackSOE->setProcessID(-1);
+    theArpackSOE->setChannels(0, 0);
+  }
+}
+#else
+static void setArpackParallelInfo(void) {}
+#endif
+
 //
 // command invoked to allow the Analysis object to be built
 //
@@ -3136,6 +3166,7 @@ specifyAnalysis(ClientData clientData, Tcl_Interp *interp, int argc,
 #endif
 
     if (theEigenSOE != 0) {
+      setArpackParallelInfo();
       if (theStaticAnalysis != 0) {
 	theStaticAnalysis->setEigenSOE(*theEigenSOE);
       } else if (theTransientAnalysis != 0) {
@@ -5755,19 +5786,7 @@ eigenAnalysis(ClientData clientData, Tcl_Interp *interp, int argc,
 
       }
 
-#ifdef _PARALLEL_INTERPRETERS
-      // OpenSeesMP: ArpackSOE sizes M from the global number of equations and merges
-      // M*v across processes only when it knows its rank & channels. Give them to it
-      // when the analysis LinearSOE is a parallel one (lost in 36586f2d5); with a serial
-      // LinearSOE each process stays independent, as before.
-      if (theEigenSOE->getClassTag() == EigenSOE_TAGS_ArpackSOE && theSOE != 0 &&
-	  (theSOE->getClassTag() == LinSOE_TAGS_MumpsParallelSOE ||
-	   theSOE->getClassTag() == LinSOE_TAGS_DistributedProfileSPDLinSOE)) {
-	ArpackSOE *theArpackSOE = (ArpackSOE *)theEigenSOE;
-	theArpackSOE->setProcessID(OPS_rank);
-	theArpackSOE->setChannels(numChannels, theChannels);
-      }
-#endif
+      setArpackParallelInfo();
 
       //
       // set the eigen soe in the system
@@ -5801,6 +5820,10 @@ eigenAnalysis(ClientData clientData, Tcl_Interp *interp, int argc,
 #endif
 
     } // theEigenSOE != 0    
+
+    // an existing eigen SOE may now face a different LinearSOE (e.g. `system` changed
+    // since the last eigen): make its parallel setup match the current one
+    setArpackParallelInfo();
 
 
     int requiredDataSize = 40*numEigen;

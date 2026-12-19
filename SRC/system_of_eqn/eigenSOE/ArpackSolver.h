@@ -74,6 +74,7 @@ class ArpackSolver : public EigenSolver
     LinearSOE *theSOE;
     ArpackSOE *theArpackSOE;
     int numModesMax;
+    int sizeAlloc;    // n the ARPACK work arrays were allocated for
     int numMode;
     int size;
     double *eigenvalues;
