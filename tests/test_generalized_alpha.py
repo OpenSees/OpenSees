@@ -70,7 +70,7 @@ def _build_linear_sdof(m, k, f_const, rayleigh_beta_k=0.0):
     ops.fix(1, 1)
     ops.mass(2, m)
     ops.uniaxialMaterial("Elastic", 1, k)
-    ops.element("truss", 1, 1, 2, 1.0, 1)
+    ops.element("truss", 1, 1, 2, 1.0, 1, "-doRayleigh", 1)
     if rayleigh_beta_k != 0.0:
         ops.rayleigh(0.0, rayleigh_beta_k, 0.0, 0.0)
     ops.timeSeries("Constant", 1)
