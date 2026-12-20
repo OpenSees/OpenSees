@@ -54,7 +54,7 @@ class MumpsSOE;
 class MumpsSolver : public LinearSOESolver
 {
   public:
-  MumpsSolver(int ICNTL7=7, int ICNTL14=20);
+  MumpsSolver(int ICNTL7=7, int ICNTL14=20, double blrEps=0.0);
 	      
   virtual ~MumpsSolver();
   
@@ -78,6 +78,7 @@ class MumpsSolver : public LinearSOESolver
   bool init;
   int icntl14;
   int icntl7;
+  double blrEps;   // > 0: block low-rank (BLR) factorization with this dropping tolerance
   bool needsSetSize;
 };
 

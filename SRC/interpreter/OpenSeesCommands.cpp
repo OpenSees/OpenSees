@@ -3515,7 +3515,8 @@ void* OPS_MumpsSolver() {
     int icntl14 = 20;
     int icntl7 = 7;
     int matType = 0; // 0: unsymmetric, 1: symmetric positive definite, 2: symmetric general
-    // -unsymm (default), -symm, -spd or -matrixType 0|1|2; -ICNTL7 <n>, -ICNTL14 <n>
+    double blrEps = 0.0; // > 0: block low-rank (BLR) factorization
+    // -unsymm (default), -symm, -spd or -matrixType 0|1|2; -ICNTL7 <n>, -ICNTL14 <n>, -blr <eps>
     while (OPS_GetNumRemainingInputArgs() > 0) {
         const char* opt = OPS_GetString();
         int num = 1;
@@ -3533,6 +3534,11 @@ void* OPS_MumpsSolver() {
         } else if (strcmp(opt, "-ICNTL7") == 0) {
             if (OPS_GetNumRemainingInputArgs() < 1 || OPS_GetIntInput(&num, &icntl7) < 0) {
                 opserr << "WARNING system Mumps -ICNTL7 needs an integer value\n";
+                return 0;
+            }
+        } else if (strcmp(opt, "-blr") == 0) {
+            if (OPS_GetNumRemainingInputArgs() < 1 || OPS_GetDoubleInput(&num, &blrEps) < 0 || blrEps <= 0.0) {
+                opserr << "WARNING system Mumps -blr needs a tolerance > 0, e.g. 1e-8\n";
                 return 0;
             }
         } else if (strcmp(opt, "-matrixType") == 0) {
@@ -3553,7 +3559,7 @@ void* OPS_MumpsSolver() {
 #ifdef _MUMPS
     MumpsParallelSOE* soe = 0;
 
-    MumpsParallelSolver *solver= new MumpsParallelSolver(icntl7, icntl14);
+    MumpsParallelSolver *solver= new MumpsParallelSolver(icntl7, icntl14, blrEps);
     soe = new MumpsParallelSOE(*solver, matType);
 
     MachineBroker* machine = cmds->getMachineBroker();
@@ -3567,7 +3573,7 @@ void* OPS_MumpsSolver() {
 #endif
 #else
 #ifdef _MUMPS
-    MumpsSolver *theSolver = new MumpsSolver(icntl7, icntl14);
+    MumpsSolver *theSolver = new MumpsSolver(icntl7, icntl14, blrEps);
     MumpsSOE *theSOE = new MumpsSOE(*theSolver, matType);
     return theSOE;
 #endif

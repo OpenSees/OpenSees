@@ -61,27 +61,23 @@ class PetscSolver;
 class PetscSOE : public LinearSOE
 {
 public:
-    PetscSOE(PetscSolver &theSolver, MatType matType = MATMPIAIJ, int blockSize = 1);
+    // symmetry: 0 unsymmetric, 1 symmetric positive definite, 2 symmetric
+    PetscSOE(PetscSolver &theSolver, int symmetry = 0, MatType matType = MATMPIAIJ, int blockSize = 1);
 
     ~PetscSOE();
 
     int getNumEqn(void) const;
     int setSize(Graph &theGraph);
     int setSize(int MaxDOFtag);
-    int setEigenSize(Graph &theGraph); 
 
 
     int addA(const Matrix &, const ID &, double fact = 1.0);
     int addB(const Vector &, const ID &, double fact = 1.0);
-    int addM(const Matrix &, const ID &, double fact = 1.0); 
-    int addK(const Matrix &, const ID &, double fact = 1.0); 
 
     int setB(const Vector &, double fact = 1.0);
 
     void zeroA(void);
     void zeroB(void);
-    void zeroM(void);
-    void zeroK(void);
 
     const Vector &getX(void);
     const Vector &getB(void);
@@ -92,6 +88,9 @@ public:
 
     int setSolver(PetscSolver &newSolver);
 
+    // OpenSeesMP: the channels between process 0 and the others
+    int setChannels(int nChannels, Channel **theChannels);
+
     int sendSelf(int commitTag, Channel &theChannel);
     int recvSelf(int commitTag, Channel &theChannel,
                     FEM_ObjectBroker &theBroker);
@@ -100,9 +99,6 @@ public:
     friend class PetscSolver;
     friend class ActorPetscSOE;
     friend class ShadowPetscSOE;
-
-protected:
-    int setChannels(int nChannels, Channel **theChannels);
 
 private:
     int isFactored;
@@ -117,8 +113,6 @@ private:
     Vector *vectX;
     Vector *vectB;
     Mat A;
-    Mat M;
-    Mat K;
     Vec x, b;
     int blockSize;
     
@@ -129,9 +123,14 @@ private:
     MatType mType;//Guanzhou
 
     int startRow, endRow;
+    int symmetry;     // 0 unsymmetric, 1 SPD, 2 symmetric: given to PETSc
+    bool optionsSet;  // the options of system Petsc are in PETSc's database
 
 };
 
+
+// OpenSeesSP/MP: finalize PETSc (if started) before MPI_Finalize
+void OPS_FinalizePetsc(void);
 
 #endif
 

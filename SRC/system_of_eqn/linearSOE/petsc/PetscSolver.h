@@ -22,22 +22,16 @@
 #ifndef PetscSolver_h
 #define PetscSolver_h
 
+// Description: PetscSolver solves the distributed system of a PetscSOE with a
+// PETSc KSP (Krylov method and preconditioner, or a direct solver through
+// -ksp_type preonly), chosen at run time by PETSc options, e.g.
+//   system Petsc -ksp_type cg -pc_type gamg
+// The KSP is kept between solves; its preconditioner is rebuilt only when the
+// matrix has changed since the last solve.
+
 #include <petscksp.h>
 #include <LinearSOESolver.h>
-
-
-// Uncomment or define -D_DEBUG_PETSCSOLVER to enable debugging
-// #define _DEBUG_PETSCSOLVER
-
-#ifdef _DEBUG_PETSCSOLVER
-#define PETSCSOLVER_DEBUGOUT cout // or any other ostream
-#else
-#define PETSCSOLVER_DEBUGOUT 0 && cout
-#endif
-
-// Uncomment to enable logger that will creat petsc_log.txt on each
-// run, to profile PETSc. 
-// #define _ENABLE_PETSC_LOGGER
+#include <string>
 
 class PetscSOE;
 
@@ -45,38 +39,28 @@ class PetscSolver : public LinearSOESolver
 {
 public:
     PetscSolver();
-    PetscSolver(KSPType method, PCType preconditioner);
-    PetscSolver(KSPType method, PCType preconditioner, double rTol, double aTol, double dTol, int maxIts, MatType mat=MATMPIAIJ);//Guanzhou
     ~PetscSolver();
 
     int solve(void);
     int setSize(void);
     virtual int setLinearSOE(PetscSOE &theSOE);
 
+    // PETSc runtime options, e.g. "-ksp_type cg -pc_type gamg", from system Petsc;
+    // PetscSOE::setSize gives them to PETSc on every process
+    void setOptions(const std::string &opts) { options = opts; }
+    const std::string &getOptions(void) const { return options; }
+
     int sendSelf(int commitTag, Channel &theChannel);
     int recvSelf(int commitTag, Channel &theChannel,
                     FEM_ObjectBroker &theBroker);
-
-    friend class ActorPetscSOE;
-    friend class ShadowPetscSOE;
 
 protected:
     PetscSOE *theSOE;
 
 private:
     KSP ksp;
-    PC pc;
-    int its;
-    KSPType method;
-    PCType preconditioner;
-    double rTol;
-    double aTol;
-    double dTol;
-    int maxIts;
-    MatType matType;
-
     bool is_KSP_initialized;
+    std::string options;
 };
 
 #endif
-

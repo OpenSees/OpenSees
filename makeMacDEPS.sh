@@ -4,7 +4,7 @@
 # if MPI is available, parallel, each in its own folder.
 #
 # Usage: makeMacDEPS.sh [--arch arm64|x86_64] [--deps-dir <dir>] [--ref <tag>]
-#                       [--jobs <n>] [--no-parallel] [--force]
+#                       [--jobs <n>] [--no-parallel] [--force] [--petsc]
 #
 #   --arch        build for a specific architecture (as makeMac.sh). Default: native.
 #   --deps-dir    where sources, builds and installs go.
@@ -15,6 +15,8 @@
 #   --force       rebuild MUMPS even if it is already installed.
 #   --macos <ver> oldest macOS the libraries must run on. Default: 13.0, as
 #                 OpenSees (CMakeLists.txt) and its conan profiles.
+#   --petsc       also build PETSc (with hypre) for system Petsc in OpenSeesSP/MP
+#                 (needs MPI; about 15-20 minutes).
 #
 # Result:
 #   <deps-dir>/mumps-seq/install   sequential MUMPS (no MPI) for OpenSees, OpenSeesPy
@@ -29,8 +31,11 @@
 #                                  -> cmake -DMETIS_DIR=
 #   <deps-dir>/superlu_dist/install SuperLU_DIST (release 9.4.0) for OpenSeesSP/MP
 #                                  -> cmake -DSUPERLU_DIST_DIR= (only if MPI found)
+#   <deps-dir>/petsc/install       PETSc (release 3.26.2, with hypre) for OpenSeesSP/MP
+#                                  -> cmake -DPETSC_DIR=   (only with --petsc, if MPI found)
 #   <deps-dir>/deps.env            shell file setting MUMPS_SEQ_DIR, MUMPS_PAR_DIR, AMGCL_DIR,
-#                                  SUPERLU_DIR, METIS_DIR and SUPERLU_DIST_DIR, for makeMac.sh to source
+#                                  SUPERLU_DIR, METIS_DIR, SUPERLU_DIST_DIR and PETSC_DIR,
+#                                  for makeMac.sh to source
 #
 # MUMPS comes from https://github.com/scivision/mumps-superbuild, which downloads
 # the MUMPS source (CeCILL-C licence) and, for the sequential build, METIS 5.
@@ -40,7 +45,7 @@
 # with Fortran support (brew install open-mpi).
 
 usage() {
-    sed -n '6,17p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '6,19p' "$0" | sed 's/^# \{0,1\}//'
     exit 1
 }
 
@@ -64,6 +69,7 @@ SUPERBUILD_REF="v5.9.2.1"
 SUPERBUILD_URL="https://github.com/scivision/mumps-superbuild.git"
 JOBS="$(sysctl -n hw.ncpu 2>/dev/null || echo 4)"
 BUILD_PARALLEL=1
+BUILD_PETSC=0
 FORCE=0
 MACOS_TARGET="${MACOSX_DEPLOYMENT_TARGET:-13.0}"
 
@@ -104,6 +110,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         --force)
             FORCE=1
+            shift
+            ;;
+        --petsc)
+            BUILD_PETSC=1
             shift
             ;;
         --macos)
@@ -375,6 +385,58 @@ if [[ $MPI_OK -eq 1 && -n "$METIS_DIR" ]]; then
 fi
 
 #
+# PETSc (BSD licence), only with --petsc, for system Petsc in OpenSeesSP/MP: the
+# release tag, static, optimized, MPI, Accelerate, and hypre (Apache/MIT licence)
+# downloaded and built by PETSc's configure
+#
+
+PETSC_REF="v3.26.2"
+build_petsc() {
+    local src="$DEPS_DIR/src/petsc"
+    local install="$DEPS_DIR/petsc/install"
+    local stamp="petsc=$PETSC_REF arch=${ARCH:-native} macos=$MACOS_TARGET mpicc=$MPICC"
+    if [[ $FORCE -eq 0 && -f "$install/lib/libpetsc.a" && -f "$install/lib/pkgconfig/PETSc.pc" \
+          && "$(cat "$install/opensees_deps.txt" 2>/dev/null)" == "$stamp" ]]; then
+        echo "petsc: already installed in $install (use --force to rebuild)"
+        return 0
+    fi
+    if [[ "$(cat "$src/.opensees_ref" 2>/dev/null)" != "$PETSC_REF" ]]; then
+        rm -rf "${src:?}"
+        git -c advice.detachedHead=false clone --quiet --depth 1 --branch "$PETSC_REF" \
+            https://gitlab.com/petsc/petsc.git "$src" || return 1
+        echo "$PETSC_REF" > "$src/.opensees_ref"
+    fi
+    rm -rf "$install" "$src/arch-opensees"
+    echo "petsc: configuring, building (with hypre; this takes a while)"
+    (
+        cd "$src" || exit 1
+        # clang and gfortran take the oldest macOS to support from this variable
+        export MACOSX_DEPLOYMENT_TARGET="$MACOS_TARGET"
+        python3 ./configure PETSC_ARCH=arch-opensees --prefix="$install" \
+            --with-cc="$MPICC" --with-cxx="${MPICC%mpicc}mpicxx" --with-fc="$MPIFC" \
+            --with-debugging=0 COPTFLAGS=-O2 CXXOPTFLAGS=-O2 FOPTFLAGS=-O2 \
+            --with-shared-libraries=0 --with-blaslapack-lib="-framework Accelerate" \
+            --download-hypre --with-x=0 --with-fortran-bindings=0 || exit 1
+        make PETSC_DIR="$src" PETSC_ARCH=arch-opensees all || exit 1
+        make PETSC_DIR="$src" PETSC_ARCH=arch-opensees install || exit 1
+    ) > "$DEPS_DIR/petsc.log" 2>&1 || return 1
+    echo "$stamp" > "$install/opensees_deps.txt"
+    echo "petsc: installed in $install"
+}
+PETSC_DIR=""
+if [[ $BUILD_PETSC -eq 1 ]]; then
+    if [[ $MPI_OK -eq 1 ]]; then
+        PETSC_DIR="$DEPS_DIR/petsc/install"
+        if ! build_petsc; then
+            echo "WARNING could not build PETSc $PETSC_REF (see $DEPS_DIR/petsc.log): OpenSeesSP/MP without system Petsc"
+            PETSC_DIR=""
+        fi
+    else
+        echo "WARNING --petsc needs MPI: PETSc not built"
+    fi
+fi
+
+#
 # parallel MUMPS: MPI + ScaLAPACK (found, or built by the superbuild).
 # METIS off: OpenSeesSP/MP link the METIS above (or OTHER/METIS) themselves;
 # PORD (and the ScaLAPACK/MPI parts) only.
@@ -412,6 +474,7 @@ AMGCL_DIR="$AMGCL_DIR"
 SUPERLU_DIR="$SUPERLU_DIR"
 METIS_DIR="$METIS_DIR"
 SUPERLU_DIST_DIR="$SUPERLU_DIST_DIR"
+PETSC_DIR="$PETSC_DIR"
 EOF
 
 echo "Done. MUMPS_SEQ_DIR=$MUMPS_SEQ_DIR"

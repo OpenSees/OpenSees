@@ -27,6 +27,9 @@
 // Revision: A
 
 
+#ifdef _PETSC
+#include <PetscSOE.h>
+#endif
 #include <FEM_ObjectBroker.h>
 #include <MPI_MachineBroker.h>
 #include <MPI_Channel.h>
@@ -66,6 +69,9 @@ MPI_MachineBroker::~MPI_MachineBroker()
   int finalized = 0;
   MPI_Finalized(&finalized);
   if (!finalized) {
+#ifdef _PETSC
+    OPS_FinalizePetsc();   // system Petsc
+#endif
     MPI_Finalize();
   }
 }

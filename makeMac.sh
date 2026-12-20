@@ -141,6 +141,7 @@ AMGCL_DIR=""
 SUPERLU_DIR=""
 METIS_DIR=""
 SUPERLU_DIST_DIR=""
+PETSC_DIR=""
 if [[ $DEPS -eq 1 ]]; then
     DEPS_ARGS=(--jobs "$JOBS")
     [[ -n "$ARCH" ]] && DEPS_ARGS+=(--arch "$ARCH")
@@ -188,6 +189,7 @@ CMAKE_OPTS+=(-DCMAKE_TOOLCHAIN_FILE="${BUILD_DIR}/build/Release/generators/conan
 [[ -n "$SUPERLU_DIR" ]] && CMAKE_OPTS+=(-DSUPERLU_DIR="${SUPERLU_DIR}")   # else OTHER/SuperLU_5.1.1
 [[ -n "$METIS_DIR" ]] && CMAKE_OPTS+=(-DMETIS_DIR="${METIS_DIR}")   # OpenSeesSP/MP; else OTHER/METIS
 [[ -n "$SUPERLU_DIST_DIR" ]] && CMAKE_OPTS+=(-DSUPERLU_DIST_DIR="${SUPERLU_DIST_DIR}")   # OpenSeesSP/MP; else OTHER/SuperLU_DIST_4.3
+[[ -n "$PETSC_DIR" ]] && CMAKE_OPTS+=(-DPETSC_DIR="${PETSC_DIR}")   # system Petsc in OpenSeesSP/MP (makeMacDEPS.sh --petsc)
 # threads for system AMG: Apple clang has no OpenMP library, use brew's libomp
 # (static, so nothing extra at run time) if it is for the architecture built
 LIBOMP="$(brew --prefix libomp 2>/dev/null)"

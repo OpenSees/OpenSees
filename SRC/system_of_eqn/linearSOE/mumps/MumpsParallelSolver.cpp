@@ -36,12 +36,13 @@
 #include <iostream>
 
 #define ICNTL(I) icntl[(I)-1] /* macro s.t. indices match documentation */
+#define CNTL(I) cntl[(I)-1]
 
 #include <mpi.h>
 
-MumpsParallelSolver::MumpsParallelSolver(int ICNTL7, int ICNTL14)
+MumpsParallelSolver::MumpsParallelSolver(int ICNTL7, int ICNTL14, double BLREPS)
   :LinearSOESolver(SOLVER_TAGS_MumpsParallelSolver),
-   theMumpsSOE(0), rank(0), np(0)
+   theMumpsSOE(0), rank(0), np(0), blrEps(BLREPS)
 {
   memset(&id, 0, sizeof(id));
 
@@ -53,7 +54,7 @@ MumpsParallelSolver::MumpsParallelSolver(int ICNTL7, int ICNTL14)
 
 MumpsParallelSolver::MumpsParallelSolver(int mpi_comm, int ICNTL7, int ICNTL14)
   :LinearSOESolver(SOLVER_TAGS_MumpsParallelSolver),
-   theMumpsSOE(0), rank(0), np(0)
+   theMumpsSOE(0), rank(0), np(0), blrEps(0.0)
 {
   memset(&id, 0, sizeof(id));
 
@@ -116,6 +117,11 @@ MumpsParallelSolver::initializeMumps()
     
     id.ICNTL(14) = icntl14;
     id.ICNTL(7) = icntl7;
+    // -blr: block low-rank factorization (BLR), dropping tolerance blrEps
+    if (blrEps > 0.0) {
+      id.ICNTL(35) = 2;     // BLR in the factorization and the solve
+      id.CNTL(7) = blrEps;
+    }
     
     int nnz = theMumpsSOE->nnz;
     int *colA = theMumpsSOE->colA;
@@ -209,6 +215,11 @@ MumpsParallelSolver::solveAfterInitialization(void)
 
   id.ICNTL(14)=icntl14; 
   id.ICNTL(7)=icntl7; 
+  // -blr: block low-rank factorization (BLR), dropping tolerance blrEps
+  if (blrEps > 0.0) {
+    id.ICNTL(35) = 2;     // BLR in the factorization and the solve
+    id.CNTL(7) = blrEps;
+  }
   
   // increment row and col A values by 1 for mumps fortran indexing
   for (int i=0; i<nnz; i++) {
@@ -318,6 +329,9 @@ MumpsParallelSolver::sendSelf(int cTag, Channel &theChannel)
   icntlData(0) = icntl7;  
   icntlData(1) = icntl14;
   theChannel.sendID(0, cTag, icntlData);
+  static Vector blrData(1);
+  blrData(0) = blrEps;
+  theChannel.sendVector(0, cTag, blrData);
 
   return 0;
 }
@@ -334,6 +348,9 @@ MumpsParallelSolver::recvSelf(int ctag,
 
   icntl7 = icntlData(0);
   icntl14 = icntlData(1);
+  static Vector blrData(1);
+  theChannel.recvVector(0, ctag, blrData);
+  blrEps = blrData(0);
   return 0;
 }
 

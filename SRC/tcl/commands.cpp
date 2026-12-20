@@ -353,8 +353,7 @@ extern void OPS_SetReliabilityDomain(ReliabilityDomain *);
 #ifdef _PETSC
 #include <PetscSOE.h>
 #include <PetscSolver.h>
-#include <SparseGenRowLinSOE.h>
-#include <PetscSparseSeqSolver.h>
+#include <string>
 #endif
 
 #include <SparseGenRowLinSOE.h>
@@ -3691,74 +3690,32 @@ specifySOE(ClientData clientData, Tcl_Interp *interp, int argc, TCL_Char **argv)
 
 #ifdef _PETSC
 
-  else if (strcmp(argv[1],"Petsc") == 0) {
-    // now must determine the type of solver to create from rest of args
-    KSPType method = KSPCG;            // KSPCG KSPGMRES
-    PCType preconditioner = PCJACOBI; // PCJACOBI PCILU PCBJACOBI
-    int matType = 0;
-    
-    double rTol = 1.0e-5;
-    double aTol = 1.0e-50;
-    double dTol = 1.0e5;
-    int maxIts = 100000;
-    int count = 2;
-    while (count < argc-1) {
-      if (strcmp(argv[count],"-matrixType") == 0 || strcmp(argv[count],"-matrix")){	
-	if (strcmp(argv[count+1],"sparse") == 0)
-	  matType = 1;
+  else if (strcmp(argv[1],"Petsc") == 0 || strcmp(argv[1],"PETSc") == 0) {
+    // system Petsc <-unsymm|-symm|-spd> <PETSc runtime options>, e.g.
+    //   system Petsc -spd -ksp_type cg -pc_type gamg
+    // the options go to PETSc unchanged (also from petsc_options.txt, PETSC_OPTIONS)
+    // -unsymm (default), -symm, -spd: told to PETSc; all other words are PETSc options
+    std::string options;
+    int symmetry = 0;
+    for (int i = 2; i < argc; i++) {
+      if (strcmp(argv[i],"-unsymm") == 0 || strcmp(argv[i],"-unsym") == 0)
+        symmetry = 0;
+      else if (strcmp(argv[i],"-symm") == 0 || strcmp(argv[i],"-sym") == 0)
+        symmetry = 2;
+      else if (strcmp(argv[i],"-spd") == 0 || strcmp(argv[i],"-SPD") == 0)
+        symmetry = 1;
+      else {
+        options += argv[i];
+        options += " ";
       }
-      else if (strcmp(argv[count],"-rTol") == 0 || strcmp(argv[count],"-relTol") ||
-	       strcmp(argv[count],"-relativeTolerance")) {
-	if (Tcl_GetDouble(interp, argv[count+1], &rTol) != TCL_OK)
-	  return TCL_ERROR;		     
-      } else if (strcmp(argv[count],"-aTol") == 0 || strcmp(argv[count],"-absTol") ||
-		 strcmp(argv[count],"-absoluteTolerance")) {
-	if (Tcl_GetDouble(interp, argv[count+1], &aTol) != TCL_OK)
-	  return TCL_ERROR;		     
-      } else if (strcmp(argv[count],"-dTol") == 0 || strcmp(argv[count],"-divTol") ||
-		 strcmp(argv[count],"-divergenceTolerance")) {
-	if (Tcl_GetDouble(interp, argv[count+1], &dTol) != TCL_OK)
-	  return TCL_ERROR;		     
-      } else if (strcmp(argv[count],"-mIts") == 0 || strcmp(argv[count],"-maxIts") ||
-		 strcmp(argv[count],"-maxIterations")) {
-	if (Tcl_GetInt(interp, argv[count+1], &maxIts) != TCL_OK)
-	  return TCL_ERROR;		     
-      } else if (strcmp(argv[count],"-KSP") == 0 || strcmp(argv[count],"-KSPType")){	
-	if (strcmp(argv[count+1],"KSPCG") == 0)
-	  method = KSPCG;
-	else if (strcmp(argv[count+1],"KSPBICG") == 0)
-	  method = KSPBICG;
-	else if (strcmp(argv[count+1],"KSPRICHARDSON") == 0)
-	  method = KSPRICHARDSON;
-	else if (strcmp(argv[count+1],"KSPCHEBYSHEV") == 0)
-	  method = KSPCHEBYSHEV;
-	else if (strcmp(argv[count+1],"KSPGMRES") == 0)
-	  method = KSPGMRES;
-      } else if (strcmp(argv[count],"-PC") == 0 || strcmp(argv[count],"-PCType")){	
-	if ((strcmp(argv[count+1],"PCJACOBI") == 0) || (strcmp(argv[count+1],"JACOBI") == 0))
-	  preconditioner = PCJACOBI;
-	else if ((strcmp(argv[count+1],"PCILU") == 0) || (strcmp(argv[count+1],"ILU") == 0))
-	  preconditioner = PCILU;
-	else if ((strcmp(argv[count+1],"PCICC") == 0) || (strcmp(argv[count+1],"ICC") == 0)) 
-	  preconditioner = PCICC;
-	else if ((strcmp(argv[count+1],"PCBJACOBI") == 0) || (strcmp(argv[count+1],"BIJACOBI") == 0))
-	  preconditioner = PCBJACOBI;
-	else if ((strcmp(argv[count+1],"PCNONE") == 0) || (strcmp(argv[count+1],"NONE") == 0))
-	  preconditioner = PCNONE;
-      }
-      count+=2;
     }
-
-
-    if (matType == 0) {
-      // PetscSolver *theSolver = new PetscSolver(method, preconditioner, rTol, aTol, dTol, maxIts);
-      PetscSolver *theSolver = new PetscSolver(method, preconditioner, rTol, aTol, dTol, maxIts);
-      theSOE = new PetscSOE(*theSolver);
-    } else {
-      // PetscSparseSeqSolver *theSolver = new PetscSparseSeqSolver(method, preconditioner, rTol, aTol, dTol, maxIts);
-      PetscSparseSeqSolver *theSolver = 0;
-      theSOE = new SparseGenRowLinSOE(*theSolver);
-    }
+    PetscSolver *theSolver = new PetscSolver();
+    theSolver->setOptions(options);
+    PetscSOE *thePetscSOE = new PetscSOE(*theSolver, symmetry);
+#ifdef _PARALLEL_INTERPRETERS
+    thePetscSOE->setChannels(numChannels, theChannels);
+#endif
+    theSOE = thePetscSOE;
   }
 
 
@@ -3772,8 +3729,9 @@ specifySOE(ClientData clientData, Tcl_Interp *interp, int argc, TCL_Char **argv)
     int icntl14 = 20;    
     int icntl7 = 7;
     int matType = 0; // 0: unsymmetric, 1: symmetric positive definite, 2: symmetric general
+    double blrEps = 0.0; // > 0: block low-rank (BLR) factorization
 
-    // -unsymm (default), -symm, -spd or -matrixType 0|1|2; -ICNTL7 <n>, -ICNTL14 <n>
+    // -unsymm (default), -symm, -spd or -matrixType 0|1|2; -ICNTL7 <n>, -ICNTL14 <n>, -blr <eps>
     int currentArg = 2;
     while (currentArg < argc) {
       const char *opt = argv[currentArg];
@@ -3787,6 +3745,12 @@ specifySOE(ClientData clientData, Tcl_Interp *interp, int argc, TCL_Char **argv)
       } else if (strcmp(opt,"-spd") == 0 || strcmp(opt,"-SPD") == 0) {
 	matType = 1;
 	currentArg++;
+      } else if (strcmp(opt,"-blr") == 0) {
+	if (!hasValue || Tcl_GetDouble(interp, argv[currentArg+1], &blrEps) != TCL_OK || blrEps <= 0.0) {
+	  opserr << "WARNING system Mumps -blr needs a tolerance > 0, e.g. 1e-8\n";
+	  return TCL_ERROR;
+	}
+	currentArg += 2;
       } else if (strcmp(opt,"-ICNTL14") == 0 || strcmp(opt,"-ICNTL7") == 0 || strcmp(opt,"-matrixType") == 0) {
 	int value = 0;
 	if (!hasValue || Tcl_GetInt(interp, argv[currentArg+1], &value) != TCL_OK) {
@@ -3809,16 +3773,16 @@ specifySOE(ClientData clientData, Tcl_Interp *interp, int argc, TCL_Char **argv)
     }
 
 #ifdef _PARALLEL_PROCESSING
-    MumpsParallelSolver *theSolver = new MumpsParallelSolver(icntl7, icntl14);
+    MumpsParallelSolver *theSolver = new MumpsParallelSolver(icntl7, icntl14, blrEps);
     theSOE = new MumpsParallelSOE(*theSolver, matType);
 #elif _PARALLEL_INTERPRETERS
-    MumpsParallelSolver *theSolver = new MumpsParallelSolver(icntl7, icntl14);
+    MumpsParallelSolver *theSolver = new MumpsParallelSolver(icntl7, icntl14, blrEps);
     MumpsParallelSOE *theParallelSOE = new MumpsParallelSOE(*theSolver, matType);
     theParallelSOE->setProcessID(OPS_rank);
     theParallelSOE->setChannels(numChannels, theChannels);
     theSOE = theParallelSOE;
 #else
-    MumpsSolver *theSolver = new MumpsSolver(icntl7, icntl14);
+    MumpsSolver *theSolver = new MumpsSolver(icntl7, icntl14, blrEps);
     theSOE = new MumpsSOE(*theSolver, matType);
 #endif
 
@@ -9796,6 +9760,9 @@ OpenSeesExit(ClientData clientData, Tcl_Interp *interp, int argc, TCL_Char **arg
     //    delete theMachineBroker;
     //    theMachineBroker = 0;
   }
+#ifdef _PETSC
+  OPS_FinalizePetsc();   // system Petsc
+#endif
   MPI_Finalize();
 #endif
 
@@ -9810,6 +9777,9 @@ OpenSeesExit(ClientData clientData, Tcl_Interp *interp, int argc, TCL_Char **arg
     //    delete theMachineBroker;
     //    theMachineBroker = 0;
   }
+#ifdef _PETSC
+  OPS_FinalizePetsc();   // system Petsc
+#endif
   MPI_Finalize();
 #endif
 

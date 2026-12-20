@@ -1082,6 +1082,48 @@ if(OPS_BUILD_PARALLEL)
        ${MPI_CXX_LINK_FLAGS}
     )
 
+    # PETSc, for system Petsc in OpenSeesSP/MP: -DPETSC_DIR= (and -DPETSC_ARCH= if
+    # PETSc was built in place, not installed with --prefix), e.g. at TACC after
+    # module load petsc:  -DPETSC_DIR=$PETSC_DIR -DPETSC_ARCH=$PETSC_ARCH
+    if(DEFINED PETSC_DIR)
+      set(_petsc_pc "${PETSC_DIR}/${PETSC_ARCH}/lib/pkgconfig")
+      if(NOT EXISTS "${_petsc_pc}/PETSc.pc" AND NOT EXISTS "${_petsc_pc}/petsc.pc")
+        message(FATAL_ERROR "PETSC_DIR=${PETSC_DIR} PETSC_ARCH=${PETSC_ARCH}: no ${_petsc_pc}/PETSc.pc")
+      endif()
+      find_package(PkgConfig REQUIRED)
+      set(ENV{PKG_CONFIG_PATH} "${_petsc_pc}:$ENV{PKG_CONFIG_PATH}")
+      unset(__pkg_config_checked_PETSC CACHE)   # look again if PETSC_DIR changed
+      pkg_search_module(PETSC REQUIRED IMPORTED_TARGET PETSc petsc)
+      message(STATUS "PETSc ${PETSC_VERSION}: ${_petsc_pc}")
+      foreach(_t OpenSeesSP OpenSeesMP)
+        target_sources(${_t} PRIVATE
+          ${OPS_SRC_DIR}/system_of_eqn/linearSOE/petsc/PetscSOE.cpp
+          ${OPS_SRC_DIR}/system_of_eqn/linearSOE/petsc/PetscSolver.cpp)
+        target_compile_definitions(${_t} PRIVATE _PETSC)
+        if(EXISTS "${PETSC_DIR}/${PETSC_ARCH}/lib/libpetsc.a" AND NOT EXISTS "${PETSC_DIR}/${PETSC_ARCH}/lib/libpetsc${CMAKE_SHARED_LIBRARY_SUFFIX}")
+          # static PETSc (makeMacDEPS.sh --petsc): also its own libraries (hypre, BLAS, ...)
+          # "-framework X" (macOS) comes as two items: link the framework itself
+          set(_petsc_libs "")
+          set(_petsc_fw FALSE)
+          foreach(_f ${PETSC_STATIC_LDFLAGS})
+            if(_petsc_fw)
+              find_library(PETSC_FW_${_f} ${_f})
+              list(APPEND _petsc_libs ${PETSC_FW_${_f}})
+              set(_petsc_fw FALSE)
+            elseif(_f STREQUAL "-framework")
+              set(_petsc_fw TRUE)
+            else()
+              list(APPEND _petsc_libs ${_f})
+            endif()
+          endforeach()
+          target_include_directories(${_t} PRIVATE ${PETSC_STATIC_INCLUDE_DIRS})
+          target_link_libraries(${_t} ${_petsc_libs})
+        else()
+          target_link_libraries(${_t} PkgConfig::PETSC)
+        endif()
+      endforeach()
+    endif()
+
 endif()
 
 

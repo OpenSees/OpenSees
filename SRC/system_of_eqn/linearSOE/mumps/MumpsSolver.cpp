@@ -36,6 +36,7 @@
 #include <OPS_Globals.h>
 
 #define ICNTL(I) icntl[(I)-1] /* macro s.t. indices match documentation */
+#define CNTL(I) cntl[(I)-1]
 
 #ifdef _PARALLEL_PROCESSING
 #include <mpi.h>
@@ -54,7 +55,7 @@
 
 #define MUMPS_USE_COMM_WORLD -987654
 
-MumpsSolver::MumpsSolver(int ICNTL7, int ICNTL14)
+MumpsSolver::MumpsSolver(int ICNTL7, int ICNTL14, double BLREPS)
   :LinearSOESolver(SOLVER_TAGS_MumpsSolver),
    theMumpsSOE(0)
 {
@@ -78,6 +79,7 @@ MumpsSolver::MumpsSolver(int ICNTL7, int ICNTL14)
   // applied after the JOB=-1 initialization, which resets ICNTL to defaults
   icntl7 = ICNTL7;
   icntl14 = ICNTL14;
+  blrEps = BLREPS;
 
   needsSetSize = false;
 }
@@ -106,6 +108,11 @@ MumpsSolver::initializeMumps(void)
 
       id.ICNTL(7) = icntl7;
       id.ICNTL(14) = icntl14;
+      // -blr: block low-rank factorization (BLR), dropping tolerance blrEps
+      if (blrEps > 0.0) {
+        id.ICNTL(35) = 2;     // BLR in the factorization and the solve
+        id.CNTL(7) = blrEps;
+      }
     }
     
     int nnz = theMumpsSOE->nnz;

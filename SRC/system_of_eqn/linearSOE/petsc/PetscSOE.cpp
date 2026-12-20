@@ -21,6 +21,10 @@
 // Description: This file contains the implementation for PetscSOE
 
 #include <limits>
+#include <cstring>
+#include <vector>
+#include <string>
+#include <algorithm>
 
 
 #include <petsc.h>
@@ -54,16 +58,18 @@ using namespace std;
 
 
 
-PetscSOE::PetscSOE(PetscSolver &theSOESolver, MatType matType, int bs)
+PetscSOE::PetscSOE(PetscSolver &theSOESolver, int sym, MatType matType, int bs)
   : LinearSOE(theSOESolver, LinSOE_TAGS_PetscSOE),
     isFactored(0), size(0), processID(0), numProcesses(0), B(0), X(0),
-    indices(0), vectX(0), vectB(0), A(0), M(0),  x(0), b(0), blockSize(bs),
+    indices(0), vectX(0), vectB(0), A(0), x(0), b(0), blockSize(bs),
     numChannels(0), theChannels(0),  localCol(0), mType(matType)
 {
   theSOESolver.setLinearSOE(*this);
   init_done = false;
   startRow = -1;
   endRow = -1;
+  symmetry = sym;
+  optionsSet = false;
 }
 
 int
@@ -74,7 +80,6 @@ PetscSOE::getNumEqn(void) const
 
 PetscSOE::~PetscSOE()
 {
-  cout << "PetscSOE::~PetscSOE()\n";
   if (theChannels != 0)
   {
     delete [] theChannels;
@@ -109,36 +114,21 @@ PetscSOE::~PetscSOE()
     delete [] X;
   }
 
-  // invoke the petsc destructors
-  if (A != 0)
+  // the PETSc objects, unless PETSc was finalized (at the end of the run)
+  PetscBool finalized = PETSC_FALSE;
+  PetscFinalized(&finalized);
+  if (!finalized)
   {
-    MatDestroy(&A);
+    if (A != 0)
+      MatDestroy(&A);
+    if (b != 0)
+      VecDestroy(&b);
+    if (x != 0)
+      VecDestroy(&x);
   }
 
-  if (M != 0)
-  {
-    MatDestroy(&M);
-  } ;
+  // PETSc is not finalized here: another system command may create a new PetscSOE
 
-  if (b != 0)
-  {
-    VecDestroy(&b);
-  }
-
-  if (x != 0)
-  {
-    VecDestroy(&x);
-  }
-
-  if (processID >= 0)
-  {
-    cout << "Processor " << processID << " printing PETSc log\n";
-    PetscViewer    viewer;
-    
-    PetscViewerASCIIGetStdout(PETSC_COMM_WORLD, &viewer);
-    PetscLogView(viewer);
-    PetscFinalize();
-  }
 
 
 }
@@ -155,28 +145,55 @@ PetscSOE::setSize(Graph &theGraph)
 
   if (!init_done)
   {
-
     MPI_Comm_size(MPI_COMM_WORLD, &numProcesses);
     MPI_Comm_rank(MPI_COMM_WORLD, &processID);
 
-    //Check if petsc_options.txt is present
-    if (FILE *file = fopen(PETSCSOE_PETSCOPTIONS_FILENAME, "r"))
+    // PETSc once per run (OpenSees starts and ends MPI); options also from
+    // petsc_options.txt in the working directory, if there
+    PetscBool petscStarted = PETSC_FALSE;
+    PetscInitialized(&petscStarted);
+    if (!petscStarted)
     {
-      fclose(file);
-      cout << "        + PetscSOE::setSize() [" << processID <<  "] : Found petsc_options.txt file. \n";
-      PetscInitialize(0, PETSC_NULL, PETSCSOE_PETSCOPTIONS_FILENAME, "PetscSOE::setSize - Initialize with file");
+      const char *optionsFile = 0;
+      if (FILE *file = fopen(PETSCSOE_PETSCOPTIONS_FILENAME, "r"))
+      {
+        fclose(file);
+        optionsFile = PETSCSOE_PETSCOPTIONS_FILENAME;
+      }
+      PetscInitialize(0, NULL, optionsFile, NULL);
       PetscPopSignalHandler();
     }
-    else
-    {
-      PetscInitialize(0, PETSC_NULL, (char *)0, "PetscSOE::setSize - Initialize");
-      PetscPopSignalHandler();
-    }
-
-    PetscLogAllBegin();
-
-
     init_done = true;
+  }
+
+  // the options and symmetry of the system Petsc command, given to PETSc on every
+  // process: in OpenSeesSP only process 0 has them (it alone ran the command).
+  // A new system command starts from a clean database (+ file and PETSC_OPTIONS)
+  if (!optionsSet)
+  {
+    std::string opts = static_cast<PetscSolver *>(this->getSolver())->getOptions();
+    int data[2] = {(int)opts.size(), symmetry};
+    MPI_Bcast(data, 2, MPI_INT, 0, MPI_COMM_WORLD);
+    symmetry = data[1];
+    std::vector<char> buf(data[0] + 1, '\0');
+    if (processID == 0)
+      std::copy(opts.begin(), opts.end(), buf.begin());
+    MPI_Bcast(buf.data(), data[0] + 1, MPI_CHAR, 0, MPI_COMM_WORLD);
+
+    FILE *file = fopen(PETSCSOE_PETSCOPTIONS_FILENAME, "r");
+    if (file != 0)
+      fclose(file);
+    PetscOptionsClear(NULL);
+    PetscOptionsInsert(NULL, NULL, NULL, file != 0 ? PETSCSOE_PETSCOPTIONS_FILENAME : NULL);
+    if (data[0] > 0)
+      PetscOptionsInsertString(NULL, buf.data());
+    // -log_view given here, after PetscInitialize: start the log it prints at the end
+    PetscBool logView = PETSC_FALSE, logActive = PETSC_FALSE;
+    PetscOptionsHasName(NULL, NULL, "-log_view", &logView);
+    PetscLogIsActive(&logActive);
+    if (logView && !logActive)
+      PetscLogDefaultBegin();
+    optionsSet = true;
   }
 
 
@@ -415,7 +432,7 @@ PetscSOE::setSize(Graph &theGraph)
     CHKERRQ(ierr);
 
 
-    ierr = MatSetType(A, MATMPIAIJ);
+    ierr = MatSetType(A, mType);
     CHKERRQ(ierr);
 
 
@@ -436,8 +453,10 @@ PetscSOE::setSize(Graph &theGraph)
     //Define custom ownership
     PetscInt* d_nnz[numProcesses];
     PetscInt* o_nnz[numProcesses];
-    PetscInt d_nnz_global[ndofs];
-    PetscInt o_nnz_global[ndofs];
+    // on the heap: a process can own more rows than fit on the stack
+    std::vector<PetscInt> d_nnz_vec(ndofs + 1), o_nnz_vec(ndofs + 1);
+    PetscInt *d_nnz_global = d_nnz_vec.data();
+    PetscInt *o_nnz_global = o_nnz_vec.data();
 
     for (int proc = 0; proc < numProcesses; proc++)
     {
@@ -520,7 +539,7 @@ PetscSOE::setSize(Graph &theGraph)
         d_nnz[proc],
         d_nnz_global,
         nlocaldofs[proc],
-        MPI_INT,
+        MPIU_INT,
         MPI_SUM,
         proc , // Because this is the process number in the petsc_comm communicator
         PETSC_COMM_WORLD);
@@ -528,7 +547,7 @@ PetscSOE::setSize(Graph &theGraph)
         o_nnz[proc],
         o_nnz_global,
         nlocaldofs[proc],
-        MPI_INT,
+        MPIU_INT,
         MPI_SUM,
         proc , // Because this is the process number in the petsc_comm communicator
         PETSC_COMM_WORLD);
@@ -568,7 +587,16 @@ PetscSOE::setSize(Graph &theGraph)
     // o_nz    - number of nonzeros per row in the OFF-DIAGONAL portion of local submatrix (same value is used for all local rows).
     // o_nnz   - array containing the number of nonzeros in the various rows of the OFF-DIAGONAL portion of the local submatrix (possibly different for each row) or NULL (PETSC_NULL_INTEGER in Fortran), if o_nz is used to specify the nonzero structure. The size of this array is equal to the number of local rows, i.e 'm'.
 
-    MatMPIAIJSetPreallocation(A, 0, d_nnz_global, 0, o_nnz_global);
+    // the matrix type: MATMPIAIJ, or e.g. -mat_type aijcusparse (GPU), baij, sbaij
+    ierr = MatSetFromOptions(A);
+    CHKERRQ(ierr);
+    ierr = MatXAIJSetPreallocation(A, 1, d_nnz_global, o_nnz_global, NULL, NULL);
+    CHKERRQ(ierr);
+    // sbaij stores only the upper triangle: drop the lower one of the elements
+    MatType theType;
+    MatGetType(A, &theType);
+    if (strstr(theType, "sbaij") != 0)
+      MatSetOption(A, MAT_IGNORE_LOWER_TRIANGULAR, PETSC_TRUE);
 
     // ierr = MatMPIAIJSetPreallocation(A, 650, PETSC_NULL, 650, PETSC_NULL);
     // ierr = MatMPIAIJSetPreallocation(A, 650, PETSC_NULL, 650, PETSC_NULL);
@@ -580,11 +608,25 @@ PetscSOE::setSize(Graph &theGraph)
 
     MatSetOption(A, MAT_NEW_NONZERO_ALLOCATION_ERR, PETSC_FALSE);
 
+    // -symm, -spd: for the preconditioners and solvers that use symmetry
+    if (symmetry != 0)
+    {
+      MatSetOption(A, MAT_SYMMETRIC, PETSC_TRUE);
+      MatSetOption(A, MAT_SYMMETRY_ETERNAL, PETSC_TRUE);
+    }
+    if (symmetry == 1)
+    {
+      MatSetOption(A, MAT_SPD, PETSC_TRUE);
+#if PETSC_VERSION_GE(3, 18, 0)
+      MatSetOption(A, MAT_SPD_ETERNAL, PETSC_TRUE);
+#endif
+    }
 
 
-    ierr = VecCreateMPIWithArray(PETSC_COMM_WORLD, blockSize, ndofs , size, &X[startRow], &x);
-    CHKERRQ(ierr);
-    ierr = VecCreateMPIWithArray(PETSC_COMM_WORLD, blockSize, ndofs , size, &B[startRow], &b);
+
+    // b and x of the matrix's type (e.g. GPU vectors for a GPU matrix); PetscSolver
+    // copies this process's rows of B into b, and of x into X
+    ierr = MatCreateVecs(A, &x, &b);
     CHKERRQ(ierr);
 
     for (int proc = 0; proc < numProcesses; proc++)
@@ -660,9 +702,8 @@ PetscSOE::addA(const Matrix &m, const ID &id, double fact)
     int n = id.Size();
 
 
-    int indx_ij[n ];
-
-    double values[n * n];
+    PetscInt indx_ij[n];       // PetscInt: also with 64-bit PETSc indices
+    PetscScalar values[n * n];
 
 
     // const int * iddata = id.getData();
@@ -698,7 +739,7 @@ PetscSOE::addA(const Matrix &m, const ID &id, double fact)
       }
     }
 
-    int ierr = MatSetValues(A, nsmall, indx_ij, nsmall, indx_ij, values, ADD_VALUES);
+    PetscErrorCode ierr = MatSetValues(A, nsmall, indx_ij, nsmall, indx_ij, values, ADD_VALUES);
 
     CHKERRQ(ierr);
   }
@@ -1046,142 +1087,15 @@ PetscSOE::setChannels(int nChannels, Channel **theC)
 
 
 
-int
-PetscSOE::addM(const Matrix &m, const ID &id, double fact)
-{
 
-  isFactored = 0;
-
-  // check for a quick return
-  if (fact == 0.0)
-  {
-    return 0;
-  }
-
-
-  // check that m and id are of similar size
-  int idSize = id.Size();
-
-  if (idSize != m.noRows() && idSize != m.noCols())
-  {
-    std::cerr << "PetscSOE::addM() - Matrix and ID not of similar sizes\n";
-    return -1;
-  }
-
-  int n = id.Size();
-  int row;
-  int col;
-  double value;
-
-  for (int i = 0; i < n; i++)
-  {
-    row = id(i);
-
-    if (row >= 0)
-    {
-      for (int j = 0; j < n; j++)
-      {
-        col = id(j);
-
-        if (col >= 0)
-        {
-          value = m(i, j) * fact;
-          int ierr = MatSetValues(M, 1, &row, 1, &col, &value, ADD_VALUES);
-
-          if (ierr)
-          {
-            cerr << processID << " " << row << " " << col << endln;
-          }
-
-          CHKERRQ(ierr);
-        }
-      }
-    }
-  }
-
-  return 0;
-}
-
-
-int
-PetscSOE::addK(const Matrix &m, const ID &id, double fact)
-{
-
-  isFactored = 0;
-
-  // check for a quick return
-  if (fact == 0.0)
-  {
-    return 0;
-  }
-
-
-  // check that m and id are of similar size
-  int idSize = id.Size();
-
-  if (idSize != m.noRows() && idSize != m.noCols())
-  {
-    std::cerr << "PetscSOE::addM() - Matrix and ID not of similar sizes\n";
-    return -1;
-  }
-
-  int n = id.Size();
-  int row;
-  int col;
-  double value;
-
-  for (int i = 0; i < n; i++)
-  {
-    row = id(i);
-
-    if (row >= 0)
-    {
-      for (int j = 0; j < n; j++)
-      {
-        col = id(j);
-
-        if (col >= 0)
-        {
-          value = m(i, j) * fact;
-          int ierr = MatSetValues(K, 1, &row, 1, &col, &value, ADD_VALUES);
-
-          if (ierr)
-          {
-            cerr << processID << " " << row << " " << col << endln;
-          }
-
-          CHKERRQ(ierr);
-        }
-      }
-    }
-  }
-
-  return 0;
-}
-
-
+// OpenSeesSP/MP: PETSc finalized (prints -log_view) before MPI_Finalize, after
+// the processes have finished their work
 void
-PetscSOE::zeroM(void)
+OPS_FinalizePetsc(void)
 {
-  isFactored = 0;
-  MatZeroEntries(M);
-}
-
-
-
-void
-PetscSOE::zeroK(void)
-{
-  isFactored = 0;
-  MatZeroEntries(K);
-}
-
-
-
-
-int
-PetscSOE::setEigenSize(Graph &theGraph)
-{
-
-  return -1;
+  PetscBool started = PETSC_FALSE, finalized = PETSC_FALSE;
+  PetscInitialized(&started);
+  PetscFinalized(&finalized);
+  if (started && !finalized)
+    PetscFinalize();
 }

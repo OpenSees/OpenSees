@@ -56,7 +56,7 @@ class MumpsParallelSOE;
 class MumpsParallelSolver : public LinearSOESolver
 {
   public:
-  MumpsParallelSolver(int ICNTL7 = 7, int ICNTL14 = 20);
+  MumpsParallelSolver(int ICNTL7 = 7, int ICNTL14 = 20, double blrEps = 0.0);
 
   MumpsParallelSolver(int MPI_COMM, 		      
 		      int ICNTL7,
@@ -86,6 +86,7 @@ class MumpsParallelSolver : public LinearSOESolver
   int np;
   int icntl14;
   int icntl7;
+  double blrEps;   // > 0: block low-rank (BLR) factorization with this dropping tolerance
 
   DMUMPS_STRUC_C id;
 

@@ -22,264 +22,154 @@
 #include <OPS_Globals.h>
 #include <PetscSolver.h>
 #include <PetscSOE.h>
-#include <f2c.h>
-#include <math.h>
 #include <Channel.h>
 #include <FEM_ObjectBroker.h>
-#include <Timer.h>
-#include <ID.h>
 #include <Vector.h>
-#include <string.h>
-#include "petscksp.h"
-
-#include <stdlib.h>
-#include <iostream>
-#include <fstream>
-#include <stdio.h>
-#include <petsctime.h>
-
-using namespace std;
-//-------------------------------------
 
 PetscSolver::PetscSolver()
-    : LinearSOESolver(SOLVER_TAGS_PetscSolver),
-      rTol(PETSC_DEFAULT), aTol(PETSC_DEFAULT), dTol(PETSC_DEFAULT), maxIts(PETSC_DEFAULT), matType(MATMPIAIJ),
+    : LinearSOESolver(SOLVER_TAGS_PetscSolver), theSOE(0), ksp(0),
       is_KSP_initialized(false)
 {
-
-}
-
-PetscSolver::PetscSolver(KSPType meth, PCType pre)
-    : LinearSOESolver(SOLVER_TAGS_PetscSolver), method(meth), preconditioner(pre),
-      rTol(PETSC_DEFAULT), aTol(PETSC_DEFAULT), dTol(PETSC_DEFAULT), maxIts(PETSC_DEFAULT), matType(MATMPIAIJ),
-      is_KSP_initialized(false)
-{
-
-}
-
-PetscSolver::PetscSolver(KSPType meth, PCType pre, double relTol, double absTol, double divTol, int maxIterations, MatType mat)
-    : LinearSOESolver(SOLVER_TAGS_PetscSolver), method(meth), preconditioner(pre),
-      rTol(relTol), aTol(absTol), dTol(divTol), maxIts(maxIterations), matType(mat),
-      is_KSP_initialized(false)
-{
-
 }
 
 PetscSolver::~PetscSolver()
 {
-    // KSPDestroy(&ksp);
-    // CHKERRQ(ierr);
+    // not after PetscFinalize (at the end of the run)
+    PetscBool finalized = PETSC_FALSE;
+    PetscFinalized(&finalized);
+    if (is_KSP_initialized && !finalized)
+        KSPDestroy(&ksp);
 }
-
 
 int
 PetscSolver::solve(void)
 {
-
     int size = theSOE->size;
-    // int numProcesses = theSOE->numProcesses;
     int processID = theSOE->processID;
-    int ierr;
+    PetscErrorCode ierr;
 
-    if (processID >= 0)
+    // the matrix: values added by every process, to rows any process owns
+    ierr = MatAssemblyBegin(theSOE->A, MAT_FINAL_ASSEMBLY);
+    CHKERRQ(ierr);
+    ierr = MatAssemblyEnd(theSOE->A, MAT_FINAL_ASSEMBLY);
+    CHKERRQ(ierr);
+
+    if (!is_KSP_initialized)
     {
-
-        //MatSetType(theSOE->A, matType);
-        PETSCSOLVER_DEBUGOUT << "PetscSolver::solve (" << processID << ") MatAssemblyBegin\n";
-        ierr = MatAssemblyBegin(theSOE->A, MAT_FINAL_ASSEMBLY);
+        ierr = KSPCreate(PETSC_COMM_WORLD, &ksp);
         CHKERRQ(ierr);
-
-        ierr = MatAssemblyEnd(theSOE->A, MAT_FINAL_ASSEMBLY);
+        ierr = KSPSetOperators(ksp, theSOE->A, theSOE->A);
         CHKERRQ(ierr);
-        PETSCSOLVER_DEBUGOUT << "PetscSolver::solve (" << processID << ") MatAssemblyEnd\n";
-
-
-        if (not is_KSP_initialized)
-        {
-
-            PETSCSOLVER_DEBUGOUT << "PetscSolver::solve (" << processID << ") KSPCreate Begin\n";
-            KSPCreate(PETSC_COMM_WORLD, &ksp);
-            KSPSetFromOptions(ksp);
-            PETSCSOLVER_DEBUGOUT << "PetscSolver::solve (" << processID << ") KSPCreate End\n";
-
-
-            is_KSP_initialized = true;
-        }
-        
-        PETSCSOLVER_DEBUGOUT << "PetscSolver::solve (" << processID << ") KSPSetOperators Begin\n";
-        KSPSetOperators(ksp, theSOE->A, theSOE->A);
-        PETSCSOLVER_DEBUGOUT << "PetscSolver::solve (" << processID << ") KSPSetOperators End\n";
-
+        ierr = KSPSetFromOptions(ksp);   // -ksp_type, -pc_type, -ksp_rtol, ...
+        CHKERRQ(ierr);
+        is_KSP_initialized = true;
     }
+    else
+    {
+        ierr = KSPSetOperators(ksp, theSOE->A, theSOE->A);
+        CHKERRQ(ierr);
+    }
+    // keep the preconditioner (factorization, AMG hierarchy) while the matrix
+    // is unchanged, e.g. linear dynamic analyses or ModifiedNewton
+    ierr = KSPSetReusePreconditioner(ksp, theSOE->isFactored ? PETSC_TRUE : PETSC_FALSE);
+    CHKERRQ(ierr);
 
-
-
-    // Everyone sends the assembled vector B to the rank 0 processor. Which sends it back...
+    // the right hand side: each process has added its part to its full copy
+    // of B; process 0 sums them and sends the sum back to all
     static Vector recvVector(1);
-
-
     Vector *vectX = theSOE->vectX;
     Vector *vectB = theSOE->vectB;
-
-    // zero X
     vectX->Zero();
-
-    //
-    // form B on each
-    //
-    PETSCSOLVER_DEBUGOUT << "PetscSolver::solve (" << processID << ") FormBBegin\n";
     int numChannels = theSOE->numChannels;
     Channel **theChannels = theSOE->theChannels;
-
     if (processID != 0)
     {
         Channel *theChannel = theChannels[0];
-
         theChannel->sendVector(0, 0, *vectB);
         theChannel->recvVector(0, 0, *vectB);
-
-        double vectBNorm  = vectB->Norm();
-        if (std::isnan(vectBNorm))
-        {
-            cout << "norm(vectB) = " << vectBNorm << endl;
-            return -1;
-        }
-
     }
-    else //Master process assembles b vector. This is a bottleneck and can be improved with
-        //a collective reduction
+    else
     {
-
         if (recvVector.Size() != size)
-        {
             recvVector.resize(size);
-        }
-
-        //Better done with ALLREDUCE
         for (int j = 0; j < numChannels; j++)
         {
-            Channel *theChannel = theChannels[j];
-            theChannel->recvVector(0, 0, recvVector);
+            theChannels[j]->recvVector(0, 0, recvVector);
             *vectB += recvVector;
-
-            double rvNorm  = recvVector.Norm() ;
-            if (std::isnan(rvNorm))
-            {
-                cout << "norm(recvVector) = " << rvNorm << endl;
-                return -1;
-            }
         }
-
-        //Better done with a BCast
         for (int j = 0; j < numChannels; j++)
-        {
-            Channel *theChannel = theChannels[j];
-            theChannel->sendVector(0, 0, *vectB);
-        }
+            theChannels[j]->sendVector(0, 0, *vectB);
     }
-    PETSCSOLVER_DEBUGOUT << "PetscSolver::solve (" << processID << ") FormBEnd\n";
 
+    // this process's rows of B into the PETSc vector b
+    PetscInt nLocal = 0;
+    PetscScalar *bArray = 0;
+    VecGetLocalSize(theSOE->b, &nLocal);
+    VecGetArray(theSOE->b, &bArray);
+    for (PetscInt i = 0; i < nLocal; i++)
+        bArray[i] = theSOE->B[theSOE->startRow + i];
+    VecRestoreArray(theSOE->b, &bArray);
 
-    //
-    // solve and mark as having been solved
-    //
+    ierr = KSPSolve(ksp, theSOE->b, theSOE->x);
+    CHKERRQ(ierr);
 
-    double t1 = 0;
-    double t2 = 0;
-    PetscTime(&t1);
-    PETSCSOLVER_DEBUGOUT << "PetscSolver::solve (" << processID << ") SolveBegin\n";
-    if (processID >= 0)
+    // a solve that did not converge is a failure (the same on every process)
+    KSPConvergedReason reason;
+    KSPGetConvergedReason(ksp, &reason);
+    if (reason < 0)
     {
-        ierr = KSPSolve(ksp, theSOE->b, theSOE->x);
-        CHKERRQ(ierr);
-        theSOE->isFactored = 1;
+        PetscInt its = 0;
+        const char *why = "";
+        KSPGetIterationNumber(ksp, &its);
+        KSPGetConvergedReasonString(ksp, &why);
+        if (processID == 0)
+            opserr << "WARNING system Petsc - the solve failed (" << why << ") after "
+                   << (int)its << " iterations\n";
+        theSOE->isFactored = 0;
+        return -1;
     }
-    PetscTime(&t2);
-    double delta_time = t2 - t1;
-    PETSCSOLVER_DEBUGOUT << "PetscSolver::solve (" << processID << ") SolveEnd dt = " << delta_time << "s \n";
+    theSOE->isFactored = 1;
 
+    // this process's rows of x into X; process 0 sums the parts and sends X to all
+    const PetscScalar *xArray = 0;
+    VecGetArrayRead(theSOE->x, &xArray);
+    for (PetscInt i = 0; i < nLocal; i++)
+        theSOE->X[theSOE->startRow + i] = xArray[i];
+    VecRestoreArrayRead(theSOE->x, &xArray);
 
-
-
-
-    //
-    // if parallel, we must form the total X: each processor has startRow through endRow-1
-    //  
-    vectX = theSOE->vectX;
-
-    numChannels = theSOE->numChannels;
-    theChannels = theSOE->theChannels;
-    PETSCSOLVER_DEBUGOUT << "PetscSolver::solve (" << processID << ") SendXBegin\n";
     if (processID != 0)
     {
         Channel *theChannel = theChannels[0];
-
         theChannel->sendVector(0, 0, *vectX);
         theChannel->recvVector(0, 0, *vectX);
-
     }
-    else //Again, the master process forms the global X vector which is then sent to all processors
+    else
     {
-
         if (recvVector.Size() != size)
-        {
             recvVector.resize(size);
-        }
-
-        //Better done with ALLREDUCE
         for (int j = 0; j < numChannels; j++)
         {
-            Channel *theChannel = theChannels[j];
-            theChannel->recvVector(0, 0, recvVector);
+            theChannels[j]->recvVector(0, 0, recvVector);
             *vectX += recvVector;
         }
-
-        //Better done with a BCast
         for (int j = 0; j < numChannels; j++)
-        {
-            Channel *theChannel = theChannels[j];
-            theChannel->sendVector(0, 0, *vectX);
-        }
+            theChannels[j]->sendVector(0, 0, *vectX);
     }
-
-    PETSCSOLVER_DEBUGOUT << "PetscSolver::solve (" << processID << ") SendXEnd\n";
-    // Destroy KSP and collect the error at P0
-    KSPDestroy(&ksp);
-    is_KSP_initialized = false;
-
-    PETSCSOLVER_DEBUGOUT << "PetscSolver::solve (" << processID << ") Logging Begin\n";
-
-#ifdef _ENABLE_PETSC_LOGGER
-        PetscViewer    viewer;
-        PetscViewerASCIIOpen(PETSC_COMM_WORLD, "petsc_log.txt" , &viewer);
-        PetscLogView(viewer);
-#endif
-        
-    PETSCSOLVER_DEBUGOUT << "PetscSolver::solve (" << processID << ") Logging End - Done solve\n";
-
-    return ierr;
-}
-
-
-
-
-
-
-int
-PetscSolver::setSize()
-{
-    /*
-     * Create linear solver context
-     */
-    if (theSOE->processID >= 0)
-    {
-        KSPCreate(PETSC_COMM_WORLD, &ksp);
-    }
-
 
     return 0;
 }
 
+int
+PetscSolver::setSize()
+{
+    // a new matrix: a new KSP at the next solve
+    if (is_KSP_initialized)
+    {
+        KSPDestroy(&ksp);
+        is_KSP_initialized = false;
+    }
+    return 0;
+}
 
 int
 PetscSolver::setLinearSOE(PetscSOE &theSys)
@@ -288,11 +178,10 @@ PetscSolver::setLinearSOE(PetscSOE &theSys)
     return 0;
 }
 
-
 int
 PetscSolver::sendSelf(int cTag, Channel &theChannel)
 {
-   
+    // the options go to the other processes in PetscSOE::setSize
     return 0;
 }
 
@@ -300,10 +189,5 @@ int
 PetscSolver::recvSelf(int cTag, Channel &theChannel,
                          FEM_ObjectBroker &theBroker)
 {
-   
-
     return 0;
 }
-
-
-
