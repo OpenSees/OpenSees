@@ -184,7 +184,7 @@ int GeneralizedAlpha::newStep(double _deltaT)
     (*Ualphadot) = *Utdot;
     Ualphadot->addVector((1.0-alphaF), *Udot, alphaF);
 
-    // determine the velocities at t+alphaM*deltaT
+    // determine the accelerations at t+alphaM*deltaT
     (*Ualphadotdot) = *Utdotdot;
     Ualphadotdot->addVector((1.0-alphaM), *Udotdot, alphaM);
     
@@ -402,7 +402,7 @@ int GeneralizedAlpha::update(const Vector &deltaU)
 
     
     // update the response at the DOFs
-    theModel->setResponse(*Ualpha, *Ualphadot, *Ualphadotdot);        
+    theModel->setResponse(*Ualpha, *Ualphadot, *Ualphadotdot);
     if (theModel->updateDomain() < 0)  {
         opserr << "GeneralizedAlpha::update() - failed to update the domain\n";
         return -4;

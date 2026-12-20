@@ -9,11 +9,11 @@ Ualphadotdot = (1 - alphaM) * Utdotdot + alphaM * Udotdot during update()
   2. Single-iteration Newton convergence on a linear SDOF oscillator when
      alphaM != 1.0 (consistent residual and tangent).
   3. Exact agreement with HHTGeneralized(alphaM, alphaF, beta, gamma).
-  4. Nonlinear elastoplastic (Steel01) SDOF response verified against an
-     independent Newton-Raphson Chung-Hulbert reference integrator.
+  4. Nonlinear elastoplastic (Steel01) SDOF response that matches
+     HHTGeneralized(alphaM, alphaF, beta, gamma) step by step, with
+     yielding confirmed.
 """
 
-import math
 import pytest
 
 try:
@@ -154,7 +154,7 @@ def test_generalized_alpha_matches_hht_generalized(alpha_m, alpha_f):
         assert abs(val_ga - val_hg) < 1.0e-11
 
 
-def test_generalized_alpha_nonlinear_consistent_convergence():
+def test_generalized_alpha_nonlinear_matches_hht_generalized():
     """Nonlinear elastoplastic SDOF matches HHTGeneralized with same Generalized-alpha parameters."""
     alpha_m, alpha_f = 0.75, 0.65
     gamma = 0.5 + alpha_m - alpha_f
