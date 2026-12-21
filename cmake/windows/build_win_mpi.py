@@ -9,8 +9,10 @@ Stages (all by default, in order):
   conan     isolated conan (own venv + CONAN_HOME) for tcl, hdf5, zlib, eigen with /MT
   opensees  cmake --preset win-oneapi-mpi, build OpenSees, OpenSeesSP, OpenSeesMP
   package   copy exes (incl. gpmetis) + every non-OS runtime DLL + MPI launcher + Tcl library to build-mpi/package
-  abi       per-image CRT / Fortran runtime / MPI check (dumpbin + /VERBOSE:LIB link logs)
+  abi       per-image CRT / Fortran runtime / MPI check (dumpbin imports + /MAP linker maps)
+  deploykit package + models + deploy_check.ps1, as a folder and a zip, for a machine without oneAPI
   verify    tests/windows_parallel/verify.py on the packaged binaries
+Only with --stages deploycheck: check the results deploy_check.ps1 wrote on that machine.
 Everything goes under <repo>/build-mpi; logs in build-mpi/logs. Any failed check stops the run.
 """
 import argparse
@@ -117,10 +119,16 @@ def stage_versions(a):
     advisor = lib_lines[0].split()
     lines.append("MKL link line (mkl_link_tool, static, LP64, sequential, ScaLAPACK, Intel MPI): " + " ".join(advisor))
     # The libraries OpenSees and MUMPS must end up with: the advisor's line exactly.
-    cm = (ROOT / "CMakeLists.txt").read_text()
-    for lib in advisor:
-        if lib != "impi.lib" and lib not in cm:
-            sys.exit(f"FAIL: advisor library {lib} is not in OpenSees' SCALAPACK_LIBRARIES")
+    # OpenSees' line is the Windows set(SCALAPACK_LIBRARIES "...mkl_*.lib;...") in CMakeLists.txt
+    # (comments are skipped); impi.lib comes from find_package(MPI), not from that line.
+    cm = "\n".join(l for l in (ROOT / "CMakeLists.txt").read_text().splitlines() if not l.lstrip().startswith("#"))
+    sets = [m for m in re.findall(r'set\s*\(\s*SCALAPACK_LIBRARIES\s+"([^"]*)"', cm) if ".lib" in m]
+    if len(sets) != 1:
+        sys.exit(f"FAIL: expected one Windows set(SCALAPACK_LIBRARIES ...) in CMakeLists.txt, found {len(sets)}")
+    ours = sorted(e.rsplit("/", 1)[-1].lower() for e in sets[0].split(";") if e)
+    want = sorted(l.lower() for l in advisor if l.lower() != "impi.lib")
+    if ours != want:
+        sys.exit(f"FAIL: OpenSees' SCALAPACK_LIBRARIES {ours} differs from the MKL advisor's line {want}")
     (OUT / "versions.txt").write_text("\n".join(lines) + "\n")
     log("\n  " + "\n  ".join(lines))
 
@@ -129,7 +137,9 @@ def stage_hello(a):
     d = OUT / "hello"
     d.mkdir(parents=True, exist_ok=True)
     impi = Path(os.environ["I_MPI_ROOT"])
-    libdir = next(p for p in (impi / "lib", impi / "lib" / "release") if (p / "impi.lib").exists())
+    libdir = next((p for p in (impi / "lib", impi / "lib" / "release") if (p / "impi.lib").exists()), None)
+    if libdir is None:
+        sys.exit(f"FAIL: impi.lib not found under {impi / 'lib'}")
     sh(["cl", "/nologo", "/MT", "/O2", f"/I{impi / 'include'}", TESTS / "hello_mpi.c", f"/Fe{d / 'hello_mpi.exe'}",
         f"/Fo{d / 'hello_mpi.obj'}", "/link", f"/LIBPATH:{libdir}", "impi.lib"], "hello.log")
     env = dict(os.environ, I_MPI_DEBUG="5")
@@ -152,9 +162,9 @@ def stage_mumps(a):
         # MUMPS' test exes are linked by ifx, which only forwards linker options via /Qoption,link.
         # /MAP records which library every linked object came from (the abi stage reads it).
         "-DCMAKE_VERBOSE_MAKEFILE=ON", "-DCMAKE_EXE_LINKER_FLAGS=/Qoption,link,/MAP"], "mumps-configure.log")
-    sh(["cmake", "--build", bdir, "-v", "--parallel", str(a.jobs)], "mumps-build.log")
-    build_log = (LOGS / "mumps-build.log").read_text(errors="replace")
-    if re.search(r"[/-]QxHost", build_log):
+    p = sh(["cmake", "--build", bdir, "-v", "--parallel", str(a.jobs)], "mumps-build.log")
+    # this build's output only: the log file is appended to, so it also holds earlier runs
+    if re.search(r"[/-]QxHost", p.stdout + p.stderr):
         sys.exit("FAIL: MUMPS compiled with /QxHost (non-portable). See logs/mumps-build.log")
     for lib in ("dmumps.lib", "mumps_common.lib", "pord.lib"):
         if not (bdir / lib).exists():
@@ -348,6 +358,11 @@ def stage_conan(a):
         home.mkdir(parents=True, exist_ok=True)
         (home / "global.conf").write_text(f"core.net.http:cacert_path={Path(ca).as_posix()}\n")
         log(f"conan: using CA bundle {ca}")
+    else:
+        # a global.conf this script wrote on an earlier run with a CA bundle must not outlive it
+        conf = Path(env["CONAN_HOME"]) / "global.conf"
+        if conf.exists() and conf.read_text().startswith("core.net.http:cacert_path="):
+            conf.unlink()
     sh([conan, "profile", "detect", "--exist-ok"], "conan.log", env=env)
     # Tcl's nmake build compiles nmakehlp.exe into its build folder and runs it by bare
     # name; with NoDefaultCurrentDirectoryInExePath set, cmd refuses, every version lookup
@@ -379,7 +394,14 @@ def stage_opensees(a):
 
 # ---- packaging and ABI checks ---------------------------------------------------------
 def dumpbin(args, pe):
-    return subprocess.run(["dumpbin", "/nologo", *args, str(pe)], capture_output=True, text=True).stdout
+    try:
+        p = subprocess.run(["dumpbin", "/nologo", *args, str(pe)], capture_output=True, text=True)
+    except FileNotFoundError:
+        sys.exit("FAIL: dumpbin not found on PATH (it comes with the Visual Studio C++ tools)")
+    if p.returncode != 0:
+        # an empty import list would read as "imports nothing" and pass the runtime checks
+        sys.exit(f"FAIL: dumpbin {' '.join(args)} {pe} exited {p.returncode}\n{p.stdout}{p.stderr}")
+    return p.stdout
 
 
 def dependents(pe):
@@ -462,6 +484,10 @@ def stage_package(a):
 def stage_abi(a):
     """Every image: one CRT flavour, at most one Fortran runtime flavour, exactly one MPI."""
     rows, bad = [], []
+    # the images the checks below are about: without them the stage would pass on nothing
+    for name in ("OpenSees.exe", "OpenSeesSP.exe", "OpenSeesMP.exe", "gpmetis.exe", "impi.dll", "mpiexec.exe"):
+        if not (PKG / "bin" / name).exists():
+            bad.append(f"{name} is not in {PKG / 'bin'}; run the package stage first")
     for pe in sorted((PKG / "bin").glob("*.*")):
         if pe.suffix.lower() not in (".exe", ".dll"):
             continue
@@ -486,6 +512,8 @@ def stage_abi(a):
     # Link-time view from the linker maps (/MAP): the "lib:object" column names the library
     # each linked object came from. CMake's vs_link_exe hides linker output on success, so
     # the map is the only reliable record. A missing map or no CRT at all is a failure.
+    # Objects show as "lib:member.obj"; symbols imported through an import library show as
+    # "lib:name.dll" (e.g. impi:impi.dll), which is how a DLL CRT or Fortran runtime appears.
     static_crt = {"libcmt", "libucrt", "libvcruntime", "libcpmt", "libconcrt"}
     dyn_crt = {"msvcrt", "ucrt", "vcruntime", "msvcprt", "concrt"}
     f_static = {"libifcoremt", "libifport", "libmmt", "libirc", "svml_disp"}
@@ -498,7 +526,7 @@ def stage_abi(a):
         if not mp.exists():
             bad.append(f"{name}: linker map {mp} missing")
             continue
-        libs = {m.lower() for m in re.findall(r"\s([\w\-]+):[\w\-.]+\.obj\b", mp.read_text(errors="replace"))}
+        libs = {m.lower() for m in re.findall(r"\s([\w\-]+):[\w\-.]+\.(?:obj|dll)\b", mp.read_text(errors="replace"), re.I)}
         s, d = sorted(libs & static_crt), sorted(libs & dyn_crt)
         fs, fd = sorted(libs & f_static), sorted(libs & f_dyn)
         mkl = sorted(l for l in libs if l.startswith("mkl_"))
@@ -615,13 +643,19 @@ def main():
     ap.add_argument("--stages", default=",".join(STAGES))
     ap.add_argument("--clean", action="store_true", help="delete build-mpi first")
     a = ap.parse_args()
+    stages = [s.strip() for s in a.stages.split(",") if s.strip()]
+    unknown = [s for s in stages if s not in STAGES + EXTRA_STAGES]
+    if unknown or not stages:
+        ap.error(f"unknown stage(s) {unknown}; choose from {', '.join(STAGES + EXTRA_STAGES)}")
     # deploycheck only reads results and runs verify.py --collect, so it also works on a
     # machine without oneAPI (the clean CI runner in windows_mpi_package.yml).
-    if set(a.stages.split(",")) - {"deploycheck"}:
+    if set(stages) - {"deploycheck"}:
         need_env()
     if a.clean and OUT.exists():
         locked = []
-        shutil.rmtree(OUT, onexc=lambda fn, path, exc: locked.append(path))
+        record = lambda fn, path, exc: locked.append(path)
+        # onexc is Python 3.12+; onerror is its older spelling (deprecated from 3.12)
+        shutil.rmtree(OUT, **({"onexc": record} if sys.version_info >= (3, 12) else {"onerror": record}))
         if locked:
             # Usually a process still running from build-mpi, e.g. an orphaned
             # hydra_pmi_proxy.exe left behind when an MPI run crashed.
@@ -630,7 +664,7 @@ def main():
                      + "\nFind what holds them with:  Get-Process | Where-Object Path -like '*build-mpi*'"
                      + "\nStop those processes, then rerun.")
     OUT.mkdir(exist_ok=True)
-    for s in a.stages.split(","):
+    for s in stages:
         log(f"==== stage {s}")
         globals()[f"stage_{s}"](a)
     log("done")

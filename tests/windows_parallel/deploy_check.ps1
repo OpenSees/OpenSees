@@ -21,9 +21,12 @@ param(
     [int]$TimeoutSec = 900
 )
 $ErrorActionPreference = "Stop"
+New-Item -ItemType Directory -Force $Out | Out-Null
+# Absolute paths: every run starts in $Out, so a relative -Kit or -Out would not be found.
+$Kit = (Resolve-Path -LiteralPath $Kit).Path
+$Out = (Resolve-Path -LiteralPath $Out).Path
 $bin = Join-Path $Kit "package\bin"
 $script = Join-Path $Kit "models.tcl"
-New-Item -ItemType Directory -Force $Out | Out-Null
 Get-ChildItem $Out -File | Remove-Item -Force
 
 # --- record the environment: this check means something only on a machine without oneAPI ---
@@ -70,7 +73,11 @@ foreach ($r in $runs) {
         -RedirectStandardOutput "$prefix.stdout.txt" -RedirectStandardError "$prefix.stderr.txt"
     $null = $p.Handle   # keep the handle so ExitCode is available after exit
     if (-not $p.WaitForExit($TimeoutSec * 1000)) {
-        $p.Kill(); $code = "timeout"
+        # /T: mpiexec's children too (the hydra proxies and the OpenSees ranks)
+        Start-Process -FilePath (Join-Path $env:windir "System32\taskkill.exe") `
+            -ArgumentList "/PID", $p.Id, "/T", "/F" -NoNewWindow -Wait
+        if (-not $p.HasExited) { $p.Kill() }
+        $code = "timeout"
     } else {
         $code = $p.ExitCode
     }

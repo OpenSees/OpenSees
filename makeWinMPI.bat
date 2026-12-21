@@ -9,8 +9,8 @@ REM                        [--jobs <n>] [--stages versions,hello,mumps,metis,con
 REM   After running build-mpi\deploy\deploy-test.wsb (or the kit on a clean PC):
 REM     cmd /c .\makeWinMPI.bat --stages deploycheck
 REM
-REM Requires: Visual Studio 2026 (C++ workload, incl. "C++ CMake tools"), Intel oneAPI
-REM (compilers, MKL, Intel MPI) and Python 3. Conan is installed into build-mpi\venv,
+REM Requires: Visual Studio 2022 or 2026 (C++ workload, incl. "C++ CMake tools"), Intel oneAPI
+REM (compilers, MKL, Intel MPI) and Python 3 (verified with 3.13). Conan is installed into build-mpi\venv,
 REM with its cache in build-mpi\conan_home; nothing is installed globally.
 REM Output: build-mpi\package\bin (exes + runtime DLLs), logs in build-mpi\logs,
 REM         build-mpi\abi-check.txt, build-mpi\verify\verification.md.
