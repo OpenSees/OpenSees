@@ -258,7 +258,7 @@ OPS_SparsePythonSolver()
             PyGILState_Release(gilState);
             return nullptr;
         }
-        const char *schemeStr = PyUnicode_AsUTF8(schemeObj);
+        const char *schemeStr = PyUnicode_AsUTF8AndSize(schemeObj, NULL);
         if (schemeStr == nullptr || !ParseSchemeToken(schemeStr, scheme)) {
             opserr << "WARNING: system " << type << " - unknown storage scheme '"
                    << (schemeStr != nullptr ? schemeStr : "null") << "' (expected CSR, CSC, or COO)" << endln;
@@ -277,7 +277,7 @@ OPS_SparsePythonSolver()
             // No need to do anything, writableFlags is already false/false
         } else if (PyUnicode_Check(writableObj)) {
             // String format: 'values,rhs', 'all', 'none', etc.
-            const char *writableStr = PyUnicode_AsUTF8(writableObj);
+            const char *writableStr = PyUnicode_AsUTF8AndSize(writableObj, NULL);
             if (writableStr == nullptr || !ParseWritableFlags(writableStr, writableFlags)) {
                 opserr << "WARNING: system " << type << " - invalid writable flags '"
                        << (writableStr != nullptr ? writableStr : "null") << "'" << endln;
@@ -293,14 +293,15 @@ OPS_SparsePythonSolver()
                 return nullptr;
             }
             
-            Py_ssize_t len = PySequence_Fast_GET_SIZE(seq);
+            Py_ssize_t len = PySequence_Size(seq);  // stable ABI: no _GET_SIZE macro
             writableFlags = SparsePythonWritableFlags(false, false);
             bool valid = false;
             bool hasAll = false;
             bool hasNone = false;
             
             for (Py_ssize_t i = 0; i < len; i++) {
-                PyObject *item = PySequence_Fast_GET_ITEM(seq, i);
+                // stable ABI: PySequence_Fast returns a list or tuple; use the function (borrowed ref) forms
+                PyObject *item = PyList_Check(seq) ? PyList_GetItem(seq, i) : PyTuple_GetItem(seq, i);
                 if (!PyUnicode_Check(item)) {
                     opserr << "WARNING: system " << type << " - 'writable' list items must be strings" << endln;
                     Py_DECREF(seq);
@@ -308,7 +309,7 @@ OPS_SparsePythonSolver()
                     return nullptr;
                 }
                 
-                const char *itemStr = PyUnicode_AsUTF8(item);
+                const char *itemStr = PyUnicode_AsUTF8AndSize(item, NULL);
                 if (itemStr == nullptr) {
                     Py_DECREF(seq);
                     PyGILState_Release(gilState);

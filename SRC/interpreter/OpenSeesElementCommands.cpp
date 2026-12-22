@@ -856,14 +856,29 @@ namespace {
     }
 }
 
-int
-OPS_Element()
+static void
+initFunctionMap()
 {
     static bool initDone = false;
     if (initDone == false) {
 	setUpFunctions();
 	initDone = true;
     }
+}
+
+// true if OPS_Element() can parse this element type; lets the Tcl
+// interpreter hand element commands it does not parse itself to OPS_Element()
+bool
+OPS_ElementTypeExists(const char *type)
+{
+    initFunctionMap();
+    return functionMap.find(type) != functionMap.end();
+}
+
+int
+OPS_Element()
+{
+    initFunctionMap();
 
     if (OPS_GetNumRemainingInputArgs() < 2) {
 	opserr<<"WARNING too few arguments: element type? tag? ...\n";

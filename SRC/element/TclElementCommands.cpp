@@ -66,6 +66,10 @@ extern int OPS_ResetInput(ClientData clientData,
 			  Domain *domain,
 			  TclModelBuilder *builder);
 
+// element parsing shared with OpenSeesPy (interpreter/OpenSeesElementCommands.cpp)
+extern bool OPS_ElementTypeExists(const char *type);
+extern int OPS_Element();
+
 typedef struct elementPackageCommand {
   char *funcName;
   void *(*funcPtr)();
@@ -79,80 +83,22 @@ extern void printCommand(int argc, TCL_Char **argv);
 //
 // THE PROTOTYPES OF THE FUNCTIONS INVOKED BY THE INTERPRETER
 //
-
-extern  void *OPS_ComponentElement2d(void);
-extern  void *OPS_ComponentElement3d(void);
 //extern  void *OPS_ComponentElementDamp2d(void);
 extern  void *OPS_TrussElement(void);
 extern  void *OPS_TrussSectionElement(void);
 extern  void *OPS_CorotTrussElement(void);
 extern  void *OPS_CorotTrussSectionElement(void);
-extern  void *OPS_ElasticTubularJoint(void);
-extern void *OPS_ZeroLengthContactNTS2D(void);
 extern void *OPS_ZeroLengthVG_HG(void);
-extern void *OPS_ZeroLengthInterface2D(void);
-extern "C" void *OPS_PY_Macro2D(void);
-extern void *OPS_SimpleContact2D(void);
-extern void *OPS_SimpleContact3D(void);
-extern void *OPS_BeamContact2D(void);
-extern void *OPS_BeamContact2Dp(void);
-extern void *OPS_BeamContact3D(void);
-extern void *OPS_BeamContact3Dp(void);
-extern void *OPS_PileToe3D(void);
-extern void *OPS_SurfaceLoad(void);
-extern void *OPS_TriSurfaceLoad(void);
-extern void *OPS_ModElasticBeam2d(void);
-extern void *OPS_ModElasticBeam3d(void);
 extern void *OPS_ElasticBeam2d(const ID &info);
 extern void *OPS_ElasticBeam3d(const ID &info);
-extern void *OPS_ElasticTimoshenkoBeam2d(void);
-extern void *OPS_ElasticTimoshenkoBeam3d(void);
-extern void *OPS_TPB1D(void);
-extern void *OPS_BeamEndContact3D(void);
-extern void *OPS_BeamEndContact3Dp(void);
 extern void *OPS_TFP_Bearing(void);
-extern void *OPS_FPBearingPTV();
 extern void *OPS_MultiFP2d(void);
-extern void *OPS_CoupledZeroLength(void);
-extern void *OPS_FourNodeQuad3d(void);
-extern void *OPS_Tri31(const ID &info);
-extern void *OPS_SSPquad(void);
-extern void *OPS_SSPquadUP(void);
-extern void *OPS_SSPbrick(void);
-extern void *OPS_SSPbrickUP(void);
-extern void *OPS_ShellMITC4(void);
-extern void *OPS_ShellMITC9(void);
-extern void *OPS_ShellDKGQ(void);     //Added by Lisha Wang, Xinzheng Lu, Linlin Xie, Song Cen & Quan Gu
-extern void *OPS_ShellNLDKGQ(void);   //Added by Lisha Wang, Xinzheng Lu, Linlin Xie, Song Cen & Quan Gu
-extern void *OPS_ShellDKGT(void);     //Added by Shuhao Zhang and  Xinzheng Lu 
-extern void *OPS_ShellNLDKGT(void);   //Added by Shuhao Zhang and  Xinzheng Lu 
-extern void *OPS_ASDShellQ4(void);   // Massimo Petracca (ASDEA)
-extern void *OPS_ASDShellT3(void);   // Massimo Petracca (ASDEA)
-extern void *OPS_Quad4FiberOverlay(void);
-extern void *OPS_Brick8FiberOverlay(void);
-extern void *OPS_QuadBeamEmbedContact(void);
-extern void *OPS_TripleFrictionPendulum(void);
-extern void *OPS_TripleFrictionPendulumX(void);
-extern void *OPS_Truss2(void);
-extern void *OPS_PML3D(void);
 extern void *OPS_PML2D(void);
 extern void *OPS_PML2D_3(void);
 extern void *OPS_PML2D_5(void);
 extern void *OPS_PML2D_12(void);
 extern void *OPS_PML2DVISCOUS(void);
 extern void *OPS_PML3DVISCOUS(void);
-extern void *OPS_CorotTruss2(void);
-extern void *OPS_ZeroLengthImpact3D(void);
-extern void *OPS_HDR(void);
-extern void *OPS_LeadRubberX(void);
-extern void *OPS_ElastomericX(void);
-extern void *OPS_N4BiaxialTruss(void);
-extern void *OPS_AC3D8HexWithSensitivity(void);
-extern void *OPS_ASI3D8QuadWithSensitivity(void);
-extern void *OPS_AV3D4QuadWithSensitivity(void);
-extern void *OPS_VS3D4QuadWithSensitivity(void);
-extern void *OPS_MVLEM(void);       // Kristijan Kolozvari
-extern void *OPS_SFI_MVLEM(void);   // Kristijan Kolozvari
 extern void* OPS_MVLEM_3D(void);    // Kristijan Kolozvari
 extern void* OPS_SFI_MVLEM_3D(void);// Kristijan Kolozvari
 extern void* OPS_E_SFI_MVLEM_3D(void);// Kristijan Kolozvari
@@ -160,11 +106,9 @@ extern void *OPS_E_SFI(void);   	// C. N. Lopez
 extern void *OPS_MEFI(void);   		// C. N. Lopez
 extern void* OPS_MEFI_3D(void);   		// C. N. Lopez
 extern void *OPS_AxEqDispBeamColumn2d(void);
-extern void *OPS_ElastomericBearingBoucWenMod3d(void);
 extern void *OPS_PFEMElement2DBubble(const ID &info);
 extern void *OPS_PFEMElement2Dmini(const ID &info);
 extern void *OPS_PFEMElement2D();
-extern void* OPS_InertiaTrussElement(void);     //Added by Xiaodong Ji, Yuhao Cheng, Yue Yu
 
 #if defined(_HAVE_LHNMYS) || defined(OPSDEF_ELEMENT_LHNMYS)
 extern void* OPS_BeamColumn2DwLHNMYS(void);
@@ -172,58 +116,18 @@ extern void* OPS_Beam2dDamage(void);
 extern void* OPS_BeamColumn2DwLHNMYS_Damage(void);
 extern void* OPS_BeamColumn3DwLHNMYS(void);
 #endif
-extern void *OPS_ShellMITC4Thermal(void);//Added by L.Jiang [SIF]
-extern void *OPS_ShellNLDKGQThermal(void);//Added by L.Jiang [SIF]
-extern void* OPS_ShellNLDKGTThermal(void);// Giovanni Rinaldin
-extern void *OPS_CatenaryCableElement(void);
-extern void *OPS_ASDEmbeddedNodeElement(void); // Massimo Petracca (ASDEA)
-extern void *OPS_FourNodeTetrahedron(void);
-extern void *OPS_SSPtetUP(void);
-extern void *OPS_Tri31UP(void);
-extern void *OPS_TenNodeTetrahedron(void);
-extern void *OPS_TenNodeTetrahedronStd(void);
-extern void *OPS_TenNodeTetrahedronUP(void);
 extern void *OPS_LysmerTriangle(void);
-extern void *OPS_ASDAbsorbingBoundary2D(void); // Massimo Petracca (ASDEA)
-extern void *OPS_ASDAbsorbingBoundary3D(void); // Massimo Petracca (ASDEA)
-extern void *OPS_FSIFluidElement2D(void); // Massimo Petracca (ASDEA)
-extern void *OPS_FSIInterfaceElement2D(void); // Massimo Petracca (ASDEA)
-extern void *OPS_FSIFluidBoundaryElement2D(void); // Massimo Petracca (ASDEA)
-extern void *OPS_TwoNodeLink(void);
-extern void *OPS_TwoNodeLinkSection(void);
-extern void *OPS_LinearElasticSpring(void);
-extern void *OPS_Inerter(void);
-extern void *OPS_Adapter(void);
-extern void *OPS_Actuator(void);
-extern void *OPS_ActuatorCorot(void);
-extern void *OPS_GenericClient(void);
-extern void *OPS_GenericCopy(void);
-extern void *OPS_ElastomericBearingPlasticity2d(void);
-extern void *OPS_ElastomericBearingPlasticity3d(void);
 extern void *OPS_ElastomericBearingBoucWen2d(void);
 extern void *OPS_ElastomericBearingBoucWen3d(void);
-extern void *OPS_ElastomericBearingUFRP2d(void);
-extern void *OPS_FlatSliderSimple2d(void);
-extern void *OPS_FlatSliderSimple3d(void);
 extern void *OPS_SingleFPSimple2d(void);
 extern void *OPS_SingleFPSimple3d(void);
 extern void *OPS_RJWatsonEQS2d(void);
 extern void *OPS_RJWatsonEQS3d(void);
 //extern void* OPS_GradientInelasticBeamColumn2d();
 //extern void* OPS_GradientInelasticBeamColumn3d();
-extern void *OPS_RockingBC(void);
-extern void* OPS_LehighJoint2d(void);
-extern void *OPS_MasonPan12(void);
-extern void *OPS_MasonPan3D(void);
-extern void *OPS_BeamGT(void);
-extern void *OPS_BeamWithHinges(void);
-extern void *OPS_MixedBeamColumn2d(void);
-extern void *OPS_MixedBeamColumn3d(void);
 
 extern void* OPS_DispBeamColumnAsym3dTcl();  //Xinlong Du
 extern void* OPS_MixedBeamColumnAsym3dTcl(); //Xinlong Du
-extern void* OPS_ZeroLengthContactASDimplex(void); // Onur Deniz Akan (IUSS), Massimo Petracca (ASDEA)
-extern void *OPS_Inno3DPnPJoint();
 
 extern int TclModelBuilder_addFeapTruss(ClientData clientData, Tcl_Interp *interp,  int argc,
 					TCL_Char **argv, Domain*, TclModelBuilder *, int argStart);
@@ -301,9 +205,6 @@ TclModelBuilder_addZeroLengthND(ClientData, Tcl_Interp *, int, TCL_Char **,
 
 
 // MHS
-extern int
-TclModelBuilder_addBeamWithHinges(ClientData, Tcl_Interp *, int, TCL_Char **,
-				  Domain*, TclModelBuilder *);
 // Quan
 extern int
 TclModelBuilder_addFourNodeQuadWithSensitivity(ClientData, Tcl_Interp *, int, TCL_Char **,
@@ -320,18 +221,6 @@ TclModelBuilder_addDispBeamColumnInt(ClientData, Tcl_Interp *, int, TCL_Char **,
 extern int
 TclModelBuilder_addForceBeamColumn(ClientData, Tcl_Interp *, int, TCL_Char **,
 				   Domain*, TclModelBuilder *);
-
-extern int
-TclModelBuilder_addMasonPan12(ClientData , Tcl_Interp *, int argc,
-	TCL_Char **argv, Domain*, TclModelBuilder *);
-
-extern int
-TclModelBuilder_addMasonPan3D(ClientData , Tcl_Interp *, int argc,
-	TCL_Char **argv, Domain*, TclModelBuilder *);
-
-extern int
-TclModelBuilder_addBeamGT(ClientData , Tcl_Interp *, int argc,
-	TCL_Char **argv, Domain*, TclModelBuilder *);
 
 // NM
 extern int
@@ -446,15 +335,6 @@ TclModelBuilderElementCommand(ClientData clientData, Tcl_Interp *interp,
       return TCL_ERROR;      
     }
 
-  } else if ((strcmp(argv[1],"trussSection") == 0) || (strcmp(argv[1],"TrussSection") == 0)) {
-
-    void *theEle = OPS_TrussSectionElement(); 
-    if (theEle != 0) 
-      theElement = (Element *)theEle;
-    else  {
-      opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
-      return TCL_ERROR;      
-    }
   }
 
   else if ((strcmp(argv[1],"corotTruss") == 0) || (strcmp(argv[1],"CorotTruss") == 0)) {
@@ -472,86 +352,7 @@ TclModelBuilderElementCommand(ClientData clientData, Tcl_Interp *interp,
       return TCL_ERROR;      
     }
 
-  } else if ((strcmp(argv[1],"corotTrussSection") == 0) || (strcmp(argv[1],"CorotTrussSection") == 0)) {
-
-    void *theEle = OPS_CorotTrussSectionElement(); 
-    if (theEle != 0) 
-      theElement = (Element *)theEle;
-    else  {
-      opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
-      return TCL_ERROR;      
-    }
-
-  } else if (strcmp(argv[1],"zeroLengthContactNTS2D") == 0) {
-      Element *theEle = (Element*) OPS_ZeroLengthContactNTS2D();
-    if (theEle != 0) 
-      theElement = theEle;
-    else {
-      opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
-      return TCL_ERROR;
-    }
-
-  } else if (strcmp(argv[1],"zeroLengthInterface2D") == 0) {
-      Element *theEle = (Element*) OPS_ZeroLengthInterface2D();
-    if (theEle != 0) 
-      theElement = theEle;
-    else {
-      opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
-      return TCL_ERROR;
-    }
-
-
-  } else if (strcmp(argv[1],"componentElement2d") == 0 || strcmp(argv[1],"componentElement") == 0) {
-    void *theEle = 0;
-    if (OPS_GetNDM() == 2)
-      theEle = OPS_ComponentElement2d();
-    if (OPS_GetNDM() == 3)
-      theEle = OPS_ComponentElement3d();    
-    if (theEle != 0) 
-      theElement = (Element *)theEle;
-    else {
-      opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
-      return TCL_ERROR;
-    }
-
-    /*
-  } else if (strcmp(argv[1],"componentElementDamp2d") == 0) {
-    void *theEle = OPS_ComponentElementDamp2d();
-    if (theEle != 0) 
-      theElement = (Element *)theEle;
-    else {
-      opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
-      return TCL_ERROR;
-    }
-    */
-  } else if (strcmp(argv[1],"zeroLengthImpact3D") == 0) {
-    void *theEle = OPS_ZeroLengthImpact3D();
-    if (theEle != 0) 
-      theElement = (Element *)theEle;
-    else {
-      opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
-      return TCL_ERROR;
-    }
-
-  } else if ((strcmp(argv[1],"ModElasticBeam2d") == 0) || (strcmp(argv[1],"modElasticBeam2d")) == 0) {
-    Element *theEle = (Element *)OPS_ModElasticBeam2d();
-    if (theEle != 0) 
-      theElement = theEle;
-    else {
-      opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
-      return TCL_ERROR;
-    }
-
-  } else if ((strcmp(argv[1],"ModElasticBeam3d") == 0) || (strcmp(argv[1],"modElasticBeam3d")) == 0) {
-    Element *theEle = (Element *)OPS_ModElasticBeam3d();
-    if (theEle != 0) 
-      theElement = theEle;
-    else {
-      opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
-      return TCL_ERROR;
-    }
-
-  } else if ((strcmp(argv[1],"elasticBeamColumn") == 0) || (strcmp(argv[1],"elasticBeam")) == 0) {
+  } else if (strcmp(argv[1],"elasticBeam") == 0) {   // elasticBeamColumn: OPS_Element()
     Element *theEle = 0;
     ID info;
     if (OPS_GetNDM() == 2)
@@ -564,7 +365,7 @@ TclModelBuilderElementCommand(ClientData clientData, Tcl_Interp *interp,
       opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
       return TCL_ERROR;
     }
-  } else if ((strcmp(argv[1],"PML2D_3") == 0) || (strcmp(argv[1],"pml2d_3")) == 0) {
+  } else if (strcmp(argv[1],"pml2d_3") == 0) {   // PML2D_3: OPS_Element()
     Element *theEle = (Element *)OPS_PML2D_3();
     if (theEle != 0) 
       theElement = theEle;
@@ -572,7 +373,7 @@ TclModelBuilderElementCommand(ClientData clientData, Tcl_Interp *interp,
       opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
       return TCL_ERROR;
     }
-  } else if ((strcmp(argv[1],"PML2D_5") == 0) || (strcmp(argv[1],"pml2d_5")) == 0) {
+  } else if (strcmp(argv[1],"pml2d_5") == 0) {   // PML2D_5: OPS_Element()
     Element *theEle = (Element *)OPS_PML2D_5();
     if (theEle != 0) 
       theElement = theEle;
@@ -580,7 +381,7 @@ TclModelBuilderElementCommand(ClientData clientData, Tcl_Interp *interp,
       opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
       return TCL_ERROR;
     }
-  } else if ((strcmp(argv[1],"PML2D_12") == 0) || (strcmp(argv[1],"pml2d_12")) == 0) {
+  } else if (strcmp(argv[1],"pml2d_12") == 0) {   // PML2D_12: OPS_Element()
     Element *theEle = (Element *)OPS_PML2D_12();
     if (theEle != 0) 
       theElement = theEle;
@@ -601,7 +402,7 @@ TclModelBuilderElementCommand(ClientData clientData, Tcl_Interp *interp,
       opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
       return TCL_ERROR;
     } 
-  } else if ((strcmp(argv[1],"PML") == 0) || (strcmp(argv[1],"pml")) == 0) {
+  } else if (strcmp(argv[1],"pml") == 0) {   // PML: OPS_Element()
     Element *theEle = 0;
     ID info;
     if (OPS_GetNDM() == 2)
@@ -689,162 +490,9 @@ TclModelBuilderElementCommand(ClientData clientData, Tcl_Interp *interp,
 
   // End of WheelRail element TCL command
 
-  } else if ((strcmp(argv[1],"ElasticTimoshenkoBeam") == 0) || (strcmp(argv[1],"elasticTimoshenkoBeam")) == 0) {
-    Element *theEle = 0;
-    if (OPS_GetNDM() == 2)
-      theEle = (Element *)OPS_ElasticTimoshenkoBeam2d();
-    else
-      theEle = (Element *)OPS_ElasticTimoshenkoBeam3d();
-    if (theEle != 0) 
-      theElement = theEle;
-    else {
-      opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
-      return TCL_ERROR;
-    }
-
-  } else if ((strcmp(argv[1],"pyMacro2D") == 0) || (strcmp(argv[1],"PY_Macro2D") == 0)) {
-    
-    void *theEle = OPS_PY_Macro2D();
-    if (theEle != 0) 
-      theElement = (Element *)theEle;
-    else {
-      opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
-      return TCL_ERROR;
-    }
-
-  } else if ((strcmp(argv[1],"SimpleContact2d") == 0) || (strcmp(argv[1],"SimpleContact2D") == 0)) {
-    
-    void *theEle = OPS_SimpleContact2D();
-    if (theEle != 0) 
-      theElement = (Element *)theEle;
-    else {
-      opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
-      return TCL_ERROR;
-    }
-
-  } else if ((strcmp(argv[1],"N4BiaxialTruss") == 0)) {
-    
-    void *theEle = OPS_N4BiaxialTruss();
-    if (theEle != 0) 
-      theElement = (Element *)theEle;
-    else {
-      opserr << "tclelementcommand -- unable to create element of type : " << argv[1] << endln;
-      return TCL_ERROR;
-    }																								
-  } else if ((strcmp(argv[1],"SimpleContact3d") == 0) || (strcmp(argv[1],"SimpleContact3D") == 0)) {
-    
-    void *theEle = OPS_SimpleContact3D();
-    if (theEle != 0) 
-      theElement = (Element *)theEle;
-    else {
-      opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
-      return TCL_ERROR;
-    }
-
-  } else if ((strcmp(argv[1],"BeamContact3d") == 0) || (strcmp(argv[1],"BeamContact3D") == 0)) {
-    
-    void *theEle = OPS_BeamContact3D();
-    if (theEle != 0) 
-      theElement = (Element *)theEle;
-    else {
-      opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
-      return TCL_ERROR;
-    }
-
-  } else if ((strcmp(argv[1],"Inno3DPnPJoint") == 0) || (strcmp(argv[1],"inno3dpnpjoint") == 0)) {
-    
-    void *theEle = OPS_Inno3DPnPJoint();
-    if (theEle != 0) 
-      theElement = (Element *)theEle;
-    else {
-      opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
-      return TCL_ERROR;
-    }
-
-  } else if ((strcmp(argv[1],"BeamContact3dp") == 0) || (strcmp(argv[1],"BeamContact3Dp") == 0)) {
-    
-    void *theEle = OPS_BeamContact3Dp();
-    if (theEle != 0) 
-      theElement = (Element *)theEle;
-    else {
-      opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
-      return TCL_ERROR;
-    }
-    
-  } else if ((strcmp(argv[1],"PileToe3d") == 0) || (strcmp(argv[1],"PileToe3D") == 0)) {
-    
-    void *theEle = OPS_PileToe3D();
-    if (theEle != 0) 
-      theElement = (Element *)theEle;
-    else {
-      opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
-      return TCL_ERROR;
-    }
-
-  } else if ((strcmp(argv[1],"TFPbearing") == 0) || (strcmp(argv[1],"TFP") == 0)
-      || (strcmp(argv[1], "TPFbearing") == 0) || (strcmp(argv[1], "TPF") == 0)) {
+  } else if ((strcmp(argv[1], "TPFbearing") == 0) || (strcmp(argv[1], "TPF") == 0)) {   // TFPbearing, TFP: OPS_Element()
     
     void *theEle = OPS_TFP_Bearing();
-    if (theEle != 0) 
-      theElement = (Element *)theEle;
-    else {
-      opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
-      return TCL_ERROR;
-    }
-
-  } else if ((strcmp(argv[1],"FPBearingPTV") == 0)) {
-    
-    void *theEle = OPS_FPBearingPTV();
-    if (theEle != 0) 
-      theElement = (Element *)theEle;
-    else {
-      opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
-      return TCL_ERROR;
-    }
-
-  } else if (strcmp(argv[1],"TripleFrictionPendulum") == 0) {
-    
-    void *theEle = OPS_TripleFrictionPendulum();
-    if (theEle != 0) 
-      theElement = (Element *)theEle;
-    else {
-      opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
-      return TCL_ERROR;
-    }
-
-  } else if (strcmp(argv[1], "TripleFrictionPendulumX") == 0) {
-  
-  void* theEle = OPS_TripleFrictionPendulumX();
-  if (theEle != 0)
-      theElement = (Element*)theEle;
-  else {
-      opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
-      return TCL_ERROR;
-  }
-	  
-  } else if (strcmp(argv[1],"HDR") == 0) {
-    
-    void *theEle = OPS_HDR();
-    if (theEle != 0) 
-      theElement = (Element *)theEle;
-    else {
-      opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
-      return TCL_ERROR;
-    }
-
-  } else if (strcmp(argv[1],"LeadRubberX") == 0) {
-    
-    void *theEle = OPS_LeadRubberX();
-    if (theEle != 0) 
-      theElement = (Element *)theEle;
-    else {
-      opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
-      return TCL_ERROR;
-    }
-
-  } else if (strcmp(argv[1],"ElastomericX") == 0) {
-    
-    void *theEle = OPS_ElastomericX();
     if (theEle != 0) 
       theElement = (Element *)theEle;
     else {
@@ -862,67 +510,47 @@ TclModelBuilderElementCommand(ClientData clientData, Tcl_Interp *interp,
       return TCL_ERROR;
     }
 
-  } else if (strcmp(argv[1],"MVLEM") == 0) {    // Kristijan Kolozvari
-    
-    void *theEle = 0;
-    int NDM = OPS_GetNDM();
-    if (NDM == 2)
-      theEle = OPS_MVLEM();
-    if (NDM == 3)
-      theEle = OPS_MVLEM_3D();
-    if (theEle != 0) 
-      theElement = (Element *)theEle;
-    else {
-      opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
-      return TCL_ERROR;
-    }
 
-  } else if (strcmp(argv[1],"SFI_MVLEM") == 0) {    // Kristijan Kolozvari
-    
-    void *theEle = 0;
-    int NDM = OPS_GetNDM();
-    if (NDM == 2)
-      theEle = OPS_SFI_MVLEM();
-    if (NDM == 3)
-      theEle = OPS_SFI_MVLEM_3D();
-    if (theEle != 0) 
-      theElement = (Element *)theEle;
-    else {
-      opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
-      return TCL_ERROR;
-    }
+  } else if ((strcmp(argv[1], "MVLEM_3D") == 0) ||
+	     (strcmp(argv[1], "SFI_MVLEM_3D") == 0) ||
+	     (strcmp(argv[1], "E_SFI_MVLEM_3D") == 0)) {
 
+    // putting all these in a multiple if test as running out elseif on Windows!
+    // MVLEM and SFI_MVLEM are now created through OPS_Element()
 
-  } else if (strcmp(argv[1], "MVLEM_3D") == 0) {    // Kristijan Kolozvari
-
-    void* theEle = OPS_MVLEM_3D();
-    if (theEle != 0)
+    if (strcmp(argv[1], "MVLEM_3D") == 0) {    // Kristijan Kolozvari
+      
+      void* theEle = OPS_MVLEM_3D();
+      if (theEle != 0)
         theElement = (Element*)theEle;
-    else {
+      else {
         opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
         return TCL_ERROR;
+      }
+
     }
+    
+    else if (strcmp(argv[1], "SFI_MVLEM_3D") == 0) {    // Kristijan Kolozvari
 
-  }
-  else if (strcmp(argv[1], "SFI_MVLEM_3D") == 0) {    // Kristijan Kolozvari
-
-    void* theEle = OPS_SFI_MVLEM_3D();
-    if (theEle != 0)
+      void* theEle = OPS_SFI_MVLEM_3D();
+      if (theEle != 0)
         theElement = (Element*)theEle;
-    else {
+      else {
         opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
         return TCL_ERROR;
+      }
     }
-  }
-  else if (strcmp(argv[1], "E_SFI_MVLEM_3D") == 0) {    // Kristijan Kolozvari
+  
+    else if (strcmp(argv[1], "E_SFI_MVLEM_3D") == 0) {    // Kristijan Kolozvari
 
       void* theEle = OPS_E_SFI_MVLEM_3D();
       if (theEle != 0)
-          theElement = (Element*)theEle;
+	theElement = (Element*)theEle;
       else {
-          opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
-          return TCL_ERROR;
+	opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
+	return TCL_ERROR;
       }
+    }
   }
 
   else if (strcmp(argv[1], "E_SFI") == 0) {  // C. N. Lopez
@@ -961,419 +589,13 @@ TclModelBuilderElementCommand(ClientData clientData, Tcl_Interp *interp,
           opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
           return TCL_ERROR;
       }
-      }
-  
-  else if ((strcmp(argv[1], "MasonPan12") == 0)) {
-
-	  void *theEle = OPS_MasonPan12();
-
-	  if (theEle != 0)
-		  theElement = (Element *)theEle;
-	  else {
-		  opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
-		  return TCL_ERROR;
-	  }
-  }
-  else if ((strcmp(argv[1], "MasonPan3D") == 0)) {
-
-	  void *theEle = OPS_MasonPan3D();
-
-	  if (theEle != 0)
-		  theElement = (Element *)theEle;
-	  else {
-		  opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
-		  return TCL_ERROR;
-	  }
-
-  }
-  else if ((strcmp(argv[1], "BeamGT") == 0)) {
-
-	  void *theEle = OPS_BeamGT();
-
-	  if (theEle != 0)
-		  theElement = (Element *)theEle;
-	  else {
-		  opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
-		  return TCL_ERROR;
-	  }
-
-
-  } else if ((strcmp(argv[1],"MultiFP2d") == 0) || (strcmp(argv[1],"MultiFPB2d") == 0)){
+      } else if (strcmp(argv[1],"MultiFPB2d") == 0) {   // MultiFP2d: OPS_Element()
     
     void *theEle = OPS_MultiFP2d();
     if (theEle != 0) 
       theElement = (Element *)theEle;
     else {
       opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
-      return TCL_ERROR;
-    }
-
-  } else if ((strcmp(argv[1],"shell") == 0) || (strcmp(argv[1],"shellMITC4") == 0) ||
-	     (strcmp(argv[1],"Shell") == 0) || (strcmp(argv[1],"ShellMITC4") == 0)) {
-    
-    void *theEle = OPS_ShellMITC4();
-    if (theEle != 0) 
-      theElement = (Element *)theEle;
-    else {
-      opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
-      return TCL_ERROR;
-    }    
-
-    //Added by L.Jiang [SIF]
-  } else if ((strcmp(argv[1], "shellMITC4Thermal") == 0) 
-	     || (strcmp(argv[1], "ShellMITC4Thermal") == 0)) {
-      
-      void *theEle = OPS_ShellMITC4Thermal();
-      if (theEle != 0)
-	theElement = (Element *)theEle;
-      else {
-	opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
-	return TCL_ERROR;
-      }      
-    }
-
-    else if ((strcmp(argv[1], "shellNLDKGQThermal") == 0) || (strcmp(argv[1], "ShellNLDKGQThermal") == 0)) {
-      
-      void *theEle = OPS_ShellNLDKGQThermal();
-      if (theEle != 0)
-	theElement = (Element *)theEle;
-      else {
-	opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
-	return TCL_ERROR;
-      }
-    }
-    else if ((strcmp(argv[1], "shellNLDKGTThermal") == 0) || (strcmp(argv[1], "ShellNLDKGTThermal") == 0)) {
-
-    void* theEle = OPS_ShellNLDKGTThermal();
-    if (theEle != 0)
-        theElement = (Element*)theEle;
-      else {
-	opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
-	return TCL_ERROR;
-      }
-      //end of adding thermo-mechanical shell elements by L.Jiang [SIF]  
-      
-  } else if ((strcmp(argv[1],"shellNL") == 0) || (strcmp(argv[1],"ShellNL") == 0) ||
-	     (strcmp(argv[1],"shellMITC9") == 0) || (strcmp(argv[1],"ShellMITC9") == 0)) {
-    
-    void *theEle = OPS_ShellMITC9();
-    if (theEle != 0) 
-      theElement = (Element *)theEle;
-    else {
-      opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
-      return TCL_ERROR;
-    }    
-
-  } else if ((strcmp(argv[1],"shellDKGQ") == 0) || (strcmp(argv[1],"ShellDKGQ") == 0)) {     //Lisha Wang & Xinzheng Lu
-    
-    void *theEle = OPS_ShellDKGQ();
-    if (theEle != 0) 
-      theElement = (Element *)theEle;
-    else {
-      opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
-      return TCL_ERROR;
-    }    
-
-  } else if ((strcmp(argv[1],"shellNLDKGQ") == 0) || (strcmp(argv[1],"ShellNLDKGQ") == 0)) {    //Lisha Wang & Xinzheng Lu
-    
-    void *theEle = OPS_ShellNLDKGQ();
-    if (theEle != 0) 
-      theElement = (Element *)theEle;
-    else {
-      opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
-      return TCL_ERROR;
-    } 
-
-  } else if ((strcmp(argv[1],"shellDKGT") == 0) || (strcmp(argv[1],"ShellDKGT") == 0)) {  
-    
-    void *theEle = OPS_ShellDKGT();
-    if (theEle != 0) 
-      theElement = (Element *)theEle;
-    else {
-      opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
-      return TCL_ERROR;
-    }    
-
-  } else if ((strcmp(argv[1],"shellNLDKGT") == 0) || (strcmp(argv[1],"ShellNLDKGT") == 0)) {    
-    
-    void *theEle = OPS_ShellNLDKGT();
-    if (theEle != 0) 
-      theElement = (Element *)theEle;
-    else {
-      opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
-      return TCL_ERROR;
-    } 
-    
-  } else if (strcmp(argv[1],"ASDShellQ4") == 0) {
-    
-    void *theEle = OPS_ASDShellQ4();
-    if (theEle != 0) 
-      theElement = (Element *)theEle;
-    else {
-      opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
-      return TCL_ERROR;
-    }
-    
-  } else if (strcmp(argv[1],"ASDShellT3") == 0) {
-    
-    void *theEle = OPS_ASDShellT3();
-    if (theEle != 0) 
-      theElement = (Element *)theEle;
-    else {
-      opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
-      return TCL_ERROR;
-    }
-    
-  } else if ((strcmp(argv[1],"CoupledZeroLength") == 0) || (strcmp(argv[1],"ZeroLengthCoupled") == 0)) {
-    
-    void *theEle = OPS_CoupledZeroLength();
-    if (theEle != 0) 
-      theElement = (Element *)theEle;
-    else {
-      opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
-      return TCL_ERROR;
-    }
-
-  } else if ((strcmp(argv[1],"BeamContact2d") == 0) || (strcmp(argv[1],"BeamContact2D") == 0)) {
-    
-    void *theEle = OPS_BeamContact2D();
-    if (theEle != 0) 
-      theElement = (Element *)theEle;
-    else {
-      opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
-      return TCL_ERROR;
-    }
-
-  } else if ((strcmp(argv[1],"BeamContact2dp") == 0) || (strcmp(argv[1],"BeamContact2Dp") == 0)) {
-    
-    void *theEle = OPS_BeamContact2Dp();
-    if (theEle != 0) 
-      theElement = (Element *)theEle;
-    else {
-      opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
-      return TCL_ERROR;
-    }
-
-  } else if ((strcmp(argv[1],"BeamEndContact3d") == 0) || (strcmp(argv[1],"BeamEndContact3D") == 0)) {
-    
-    void *theEle = OPS_BeamEndContact3D();
-    if (theEle != 0) 
-      theElement = (Element *)theEle;
-    else {
-      opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
-      return TCL_ERROR;
-    }
-
-  } else if ((strcmp(argv[1],"BeamEndContact3dp") == 0) || (strcmp(argv[1],"BeamEndContact3Dp") == 0)) {
-    
-    void *theEle = OPS_BeamEndContact3Dp();
-    if (theEle != 0) 
-      theElement = (Element *)theEle;
-    else {
-      opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
-      return TCL_ERROR;
-    }
-
-  } else if (strcmp(argv[1],"Tri31UP") == 0) {
-    theElement = (Element *)OPS_Tri31UP();
-    if (theElement == 0) return TCL_ERROR;
-  } else if ((strcmp(argv[1],"Tri31") == 0) || (strcmp(argv[1],"tri31") == 0)) {
-    
-    ID info;
-    void *theEle = OPS_Tri31(info);
-    if (theEle != 0) 
-      theElement = (Element *)theEle;
-    else {
-      opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
-      return TCL_ERROR;
-    }
-
-  } else if ((strcmp(argv[1],"SSPquad") == 0) || (strcmp(argv[1],"SSPQuad") == 0)) {
-    
-    void *theEle = OPS_SSPquad();
-    if (theEle != 0) 
-      theElement = (Element *)theEle;
-    else {
-      opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
-      return TCL_ERROR;
-    }
-
-  } else if ((strcmp(argv[1],"SSPquadUP") == 0) || (strcmp(argv[1],"SSPQuadUP") == 0)) {
-    
-    void *theEle = OPS_SSPquadUP();
-    if (theEle != 0) 
-      theElement = (Element *)theEle;
-    else {
-      opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
-      return TCL_ERROR;
-    }
-
-  } else if ((strcmp(argv[1],"SSPbrick") == 0) || (strcmp(argv[1],"SSPBrick") == 0)) {
-    
-    void *theEle = OPS_SSPbrick();
-    if (theEle != 0) 
-      theElement = (Element *)theEle;
-    else {
-      opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
-      return TCL_ERROR;
-    }
-
-  } else if ((strcmp(argv[1],"SSPbrickUP") == 0) || (strcmp(argv[1],"SSPBrickUP") == 0)) {
-    
-    void *theEle = OPS_SSPbrickUP();
-    if (theEle != 0) 
-      theElement = (Element *)theEle;
-    else {
-      opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
-      return TCL_ERROR;
-    }
-
-  } else if ((strcmp(argv[1],"SurfaceLoad") == 0)) {
-    
-    void *theEle = OPS_SurfaceLoad();
-    if (theEle != 0) 
-      theElement = (Element *)theEle;
-    else {
-      opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
-      return TCL_ERROR;
-    }
-  } else if ((strcmp(argv[1],"TriSurfaceLoad") == 0)) {
-    
-    void *theEle = OPS_TriSurfaceLoad();
-    if (theEle != 0) 
-      theElement = (Element *)theEle;
-    else {
-      opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
-      return TCL_ERROR;
-    }
-  } else if ((strcmp(argv[1],"TPB1D") == 0)) {
-    
-    void *theEle = OPS_TPB1D();
-    if (theEle != 0) 
-      theElement = (Element *)theEle;
-    else {
-      opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
-      return TCL_ERROR;
-    }
-  
-  } else if ((strcmp(argv[1],"elasticTubularJoint") == 0) || (strcmp(argv[1],"ElasticTubularJoint") == 0)) {
-    
-    void *theEle = OPS_ElasticTubularJoint();
-    if (theEle != 0) 
-      theElement = (Element *)theEle;
-    else {
-      opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
-      return TCL_ERROR;
-    }
-
-  } else if ((strcmp(argv[1],"quad3d") == 0) || (strcmp(argv[1],"Quad3d") == 0)) {
-
-    void *theEle = OPS_FourNodeQuad3d();
-    if (theEle != 0) 
-      theElement = (Element *)theEle;
-    else {
-      opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
-      return TCL_ERROR;
-    }	
-
-  } else if ((strcmp(argv[1],"Quad4FiberOverlay") == 0)) { 	//////////////////////// mmc
-    
-    void *theEle = OPS_Quad4FiberOverlay();
-    if (theEle != 0) 
-      theElement = (Element *)theEle;
-    else {
-      opserr << "tclelementcommand -- unable to create element of type : " << argv[1] << endln;
-      return TCL_ERROR;
-    }																								
-  } else if ((strcmp(argv[1],"Brick8FiberOverlay") == 0)) { //////////////////////// mmc
-    
-    void *theEle = OPS_Brick8FiberOverlay();
-    if (theEle != 0) 
-      theElement = (Element *)theEle;
-    else {
-      opserr << "tclelementcommand -- unable to create element of type : " << argv[1] << endln;
-      return TCL_ERROR;
-    }																									
-  } else if ((strcmp(argv[1],"QuadBeamEmbedContact") == 0)) { 	//////////////////////// mmc
-    
-    void *theEle = OPS_QuadBeamEmbedContact();
-    if (theEle != 0) 
-      theElement = (Element *)theEle;
-    else {
-      opserr << "tclelementcommand -- unable to create element of type : " << argv[1] << endln;
-      return TCL_ERROR;
-    }																								
-  } else if ((strcmp(argv[1],"Truss2") == 0)) { 	//////////////////////// mmc
-    
-    void *theEle = OPS_Truss2();
-    if (theEle != 0) 
-      theElement = (Element *)theEle;
-    else {
-      opserr << "tclelementcommand -- unable to create element of type : " << argv[1] << endln;
-      return TCL_ERROR;
-    }																								
-  } else if ((strcmp(argv[1],"CorotTruss2") == 0)) { 	//////////////////////// mmc
-    
-    void *theEle = OPS_CorotTruss2();
-    if (theEle != 0) 
-      theElement = (Element *)theEle;
-    else {
-      opserr << "tclelementcommand -- unable to create element of type : " << argv[1] << endln;
-      return TCL_ERROR;
-    }																								
-  }  
-
-  else if (strcmp(argv[1], "AC3D8") == 0) {
-      
-    void *theEle = OPS_AC3D8HexWithSensitivity();
-    if (theEle != 0) 
-      theElement = (Element *)theEle;
-    else {
-      opserr << "tclelementcommand -- unable to create element of type : " << argv[1] << endln;
-      return TCL_ERROR;
-    }																								
-  }
-
-  else if (strcmp(argv[1], "ASI3D8") == 0) {
-    
-    void *theEle = OPS_ASI3D8QuadWithSensitivity();
-    if (theEle != 0) 
-      theElement = (Element *)theEle;
-    else {
-      opserr << "tclelementcommand -- unable to create element of type : " << argv[1] << endln;
-      return TCL_ERROR;
-    }
-    
-  } 
-
-  else if (strcmp(argv[1], "AV3D4") == 0) {
-    
-    void *theEle = OPS_AV3D4QuadWithSensitivity();
-    if (theEle != 0) 
-      theElement = (Element *)theEle;
-    else {
-      opserr << "tclelementcommand -- unable to create element of type : " << argv[1] << endln;
-      return TCL_ERROR;
-    }
-  } 
-  
-  else if (strcmp(argv[1],"elastomericBearingBoucWenMod") == 0) {
-    void *theEle = OPS_ElastomericBearingBoucWenMod3d();
-    if (theEle != 0) 
-      theElement = (Element *)theEle;
-    else {
-      opserr << "tclelementcommand -- unable to create element of type : " << argv[1] << endln;
-      return TCL_ERROR;
-    }
-  }
-
-  else if (strcmp(argv[1], "VS3D4") == 0) {
-
-    void *theEle = OPS_VS3D4QuadWithSensitivity();
-    if (theEle != 0) 
-      theElement = (Element *)theEle;
-    else {
-      opserr << "tclelementcommand -- unable to create element of type : " << argv[1] << endln;
       return TCL_ERROR;
     }
 
@@ -1413,28 +635,6 @@ TclModelBuilderElementCommand(ClientData clientData, Tcl_Interp *interp,
       }
   }
 
-  else if (strcmp(argv[1], "CatenaryCable") == 0) {
-      void *theEle = OPS_CatenaryCableElement();
-      if (theEle != 0) {
-    theElement = (Element*)theEle;
-      } else {
-    opserr<<"tclelementcommand -- unable to create element of type : "
-    <<argv[1]<<endln;
-    return TCL_ERROR;
-      }
-  }
-
-  else if (strcmp(argv[1], "ASDEmbeddedNodeElement") == 0) {
-      void *theEle = OPS_ASDEmbeddedNodeElement();
-      if (theEle != 0) {
-    theElement = (Element*)theEle;
-      } else {
-    opserr<<"tclelementcommand -- unable to create element of type : "
-    <<argv[1]<<endln;
-    return TCL_ERROR;
-      }
-  }
-
   
   else if (strcmp(argv[1], "LysmerTriangle") == 0) {
       void *theEle = OPS_LysmerTriangle();
@@ -1445,105 +645,6 @@ TclModelBuilderElementCommand(ClientData clientData, Tcl_Interp *interp,
     <<argv[1]<<endln;
     return TCL_ERROR;
       }
-  }
-  
-  else if (strcmp(argv[1], "ASDAbsorbingBoundary2D") == 0) {
-      void *theEle = OPS_ASDAbsorbingBoundary2D();
-      if (theEle != 0) {
-    theElement = (Element*)theEle;
-      } else {
-    opserr<<"tclelementcommand -- unable to create element of type : "
-    <<argv[1]<<endln;
-    return TCL_ERROR;
-      }
-  }
-
-  else if (strcmp(argv[1], "ASDAbsorbingBoundary3D") == 0) {
-      void *theEle = OPS_ASDAbsorbingBoundary3D();
-      if (theEle != 0) {
-    theElement = (Element*)theEle;
-      } else {
-    opserr<<"tclelementcommand -- unable to create element of type : "
-    <<argv[1]<<endln;
-    return TCL_ERROR;
-      }
-  }
-
-  else if (strcmp(argv[1], "FSIFluidElement2D") == 0) {
-      void *theEle = OPS_FSIFluidElement2D();
-      if (theEle != 0) {
-    theElement = (Element*)theEle;
-      } else {
-    opserr<<"tclelementcommand -- unable to create element of type : "
-    <<argv[1]<<endln;
-    return TCL_ERROR;
-      }
-  }
-
-  else if (strcmp(argv[1], "FSIInterfaceElement2D") == 0) {
-      void *theEle = OPS_FSIInterfaceElement2D();
-      if (theEle != 0) {
-    theElement = (Element*)theEle;
-      } else {
-    opserr<<"tclelementcommand -- unable to create element of type : "
-    <<argv[1]<<endln;
-    return TCL_ERROR;
-      }
-  }
-
-  else if (strcmp(argv[1], "FSIFluidBoundaryElement2D") == 0) {
-      void *theEle = OPS_FSIFluidBoundaryElement2D();
-      if (theEle != 0) {
-    theElement = (Element*)theEle;
-      } else {
-    opserr<<"tclelementcommand -- unable to create element of type : "
-    <<argv[1]<<endln;
-    return TCL_ERROR;
-      }
-  }
-
-  else if (strcmp(argv[1], "SSPtetUP") == 0) {
-      theElement = (Element *)OPS_SSPtetUP();
-      if (theElement == 0) return TCL_ERROR;
-  }
-  else if (strcmp(argv[1], "FourNodeTetrahedron") == 0 || strcmp(argv[1], "SSPtet") == 0) {
-      void *theEle = OPS_FourNodeTetrahedron();
-      if (theEle != 0) 
-      {
-        theElement = (Element*)theEle;
-      } 
-      else 
-      {
-        opserr<<"tclelementcommand -- unable to create element of type : "
-            <<argv[1]<<endln;
-        return TCL_ERROR;
-      }
-
-  }
-  else if (strcmp(argv[1], "TenNodeTetrahedron") == 0) {
-      void *theEle = OPS_TenNodeTetrahedron();
-      if (theEle != 0) 
-      {
-        theElement = (Element*)theEle;
-      } 
-      else 
-      {
-        opserr<<"tclelementcommand -- unable to create element of type : "
-            <<argv[1]<<endln;
-        return TCL_ERROR;
-      }
-
-  }
-  else if (strcmp(argv[1], "TenNodeTetrahedronUP") == 0 ||
-           strcmp(argv[1], "TenNodeTetrahedronStd") == 0) {
-      void *theEle = strcmp(argv[1], "TenNodeTetrahedronUP") == 0
-          ? OPS_TenNodeTetrahedronUP() : OPS_TenNodeTetrahedronStd();
-      if (theEle == nullptr) {
-          opserr << "tclelementcommand -- unable to create element of type : "
-                 << argv[1] << endln;
-          return TCL_ERROR;
-      }
-      theElement = (Element *)theEle;
   }
 
   else if (strcmp(argv[1],"ZeroLengthVG_HG") == 0) {
@@ -1557,132 +658,7 @@ TclModelBuilderElementCommand(ClientData clientData, Tcl_Interp *interp,
     }
   }
 
-  else if (strcmp(argv[1], "twoNodeLink") == 0) {
-  void *theEle = OPS_TwoNodeLink();
-  if (theEle != 0) {
-      theElement = (Element*)theEle;
-  }
-  else {
-      opserr << "tclelementcommand -- unable to create element of type : "
-          << argv[1] << endln;
-      return TCL_ERROR;
-  }
-  }
-
-  else if (strcmp(argv[1], "twoNodeLinkSection") == 0) {
-  void *theEle = OPS_TwoNodeLinkSection();
-  if (theEle != 0) {
-      theElement = (Element*)theEle;
-  }
-  else {
-      opserr << "tclelementcommand -- unable to create element of type : "
-          << argv[1] << endln;
-      return TCL_ERROR;
-  }
-  }
-
-  else if (strcmp(argv[1], "linearElasticSpring") == 0) {
-    void *theEle = OPS_LinearElasticSpring();
-    if (theEle != 0) {
-      theElement = (Element*)theEle;
-    }
-    else {
-      opserr << "tclelementcommand -- unable to create element of type : "
-        << argv[1] << endln;
-      return TCL_ERROR;
-    }
-  }
-
-  else if (strcmp(argv[1], "inerter") == 0) {
-  void *theEle = OPS_Inerter();
-  if (theEle != 0) {
-      theElement = (Element*)theEle;
-  }
-  else {
-      opserr << "tclelementcommand -- unable to create element of type : "
-          << argv[1] << endln;
-      return TCL_ERROR;
-  }
-  }
-
-  else if (strcmp(argv[1], "adapter") == 0) {
-  void *theEle = OPS_Adapter();
-  if (theEle != 0) {
-      theElement = (Element*)theEle;
-  }
-  else {
-      opserr << "tclelementcommand -- unable to create element of type : "
-          << argv[1] << endln;
-      return TCL_ERROR;
-  }
-  }
-
-  else if (strcmp(argv[1], "actuator") == 0) {
-  void *theEle = OPS_Actuator();
-  if (theEle != 0) {
-      theElement = (Element*)theEle;
-  }
-  else {
-      opserr << "tclelementcommand -- unable to create element of type : "
-          << argv[1] << endln;
-      return TCL_ERROR;
-  }
-  }
-
-  else if (strcmp(argv[1], "corotActuator") == 0) {
-  void *theEle = OPS_ActuatorCorot();
-  if (theEle != 0) {
-      theElement = (Element*)theEle;
-  }
-  else {
-      opserr << "tclelementcommand -- unable to create element of type : "
-          << argv[1] << endln;
-      return TCL_ERROR;
-  }
-  }
-
-  else if (strcmp(argv[1], "genericClient") == 0) {
-  void *theEle = OPS_GenericClient();
-  if (theEle != 0) {
-      theElement = (Element*)theEle;
-  }
-  else {
-      opserr << "tclelementcommand -- unable to create element of type : "
-          << argv[1] << endln;
-      return TCL_ERROR;
-  }
-  }
-
-  else if (strcmp(argv[1], "genericCopy") == 0) {
-  void *theEle = OPS_GenericCopy();
-  if (theEle != 0) {
-      theElement = (Element*)theEle;
-  }
-  else {
-      opserr << "tclelementcommand -- unable to create element of type : "
-          << argv[1] << endln;
-      return TCL_ERROR;
-  }
-  }
-
-  else if (strcmp(argv[1], "elastomericBearing") == 0
-  || (strcmp(argv[1], "elastomericBearingPlasticity")) == 0) {
-  Element *theEle = 0;
-  if (OPS_GetNDM() == 2)
-      theEle = (Element *)OPS_ElastomericBearingPlasticity2d();
-  else
-      theEle = (Element *)OPS_ElastomericBearingPlasticity3d();
-  if (theEle != 0)
-      theElement = theEle;
-  else {
-      opserr << "TclElementCommand -- unable to create element of type : "
-          << argv[1] << endln;
-      return TCL_ERROR;
-  }
-  }
-
-  else if (strcmp(argv[1], "elastomericBearingBoucWen") == 0
-  || (strcmp(argv[1], "elastomericBearingBW")) == 0) {
+  else if (strcmp(argv[1], "elastomericBearingBW") == 0) {   // elastomericBearingBoucWen: OPS_Element()
   Element *theEle = 0;
   if (OPS_GetNDM() == 2)
       theEle = (Element *)OPS_ElastomericBearingBoucWen2d();
@@ -1697,38 +673,7 @@ TclModelBuilderElementCommand(ClientData clientData, Tcl_Interp *interp,
   }
   }
 
-  else if (strcmp(argv[1], "elastomericBearingUFRP") == 0) {
-  Element *theEle = 0;
-  if (OPS_GetNDM() == 2)
-      theEle = (Element *)OPS_ElastomericBearingUFRP2d();
-  else
-      //theEle = (Element *)OPS_ElastomericBearingUFRP3d();
-  if (theEle != 0)
-      theElement = theEle;
-  else {
-      opserr << "TclElementCommand -- unable to create element of type : "
-          << argv[1] << endln;
-      return TCL_ERROR;
-  }
-  }
-
-  else if (strcmp(argv[1], "flatSliderBearing") == 0) {
-  Element *theEle = 0;
-  if (OPS_GetNDM() == 2)
-      theEle = (Element *)OPS_FlatSliderSimple2d();
-  else
-      theEle = (Element *)OPS_FlatSliderSimple3d();
-  if (theEle != 0)
-      theElement = theEle;
-  else {
-      opserr << "TclElementCommand -- unable to create element of type : "
-          << argv[1] << endln;
-      return TCL_ERROR;
-  }
-  }
-
-  else if (strcmp(argv[1], "singleFPBearing") == 0
-  || (strcmp(argv[1], "SFPBearing")) == 0
+  else if ((strcmp(argv[1], "SFPBearing")) == 0   // singleFPBearing: OPS_Element()
   || (strcmp(argv[1], "singlePFBearing")) == 0
   || (strcmp(argv[1], "SPFBearing")) == 0) {
   Element *theEle = 0;
@@ -1745,8 +690,7 @@ TclModelBuilderElementCommand(ClientData clientData, Tcl_Interp *interp,
   }
   }
 
-  else if (strcmp(argv[1], "RJWatsonEqsBearing") == 0
-  || strcmp(argv[1], "RJWatsonBearing") == 0
+  else if (strcmp(argv[1], "RJWatsonBearing") == 0   // RJWatsonEqsBearing: OPS_Element()
   || strcmp(argv[1], "EQSBearing") == 0) {
   Element *theEle = 0;
   if (OPS_GetNDM() == 2)
@@ -1760,16 +704,6 @@ TclModelBuilderElementCommand(ClientData clientData, Tcl_Interp *interp,
           << argv[1] << endln;
       return TCL_ERROR;
   }
-  }
-  
-  else if ((strcmp(argv[1],"RockingBC") == 0)) {
-    void *theEle = OPS_RockingBC();
-    if (theEle != 0) 
-      theElement = (Element *)theEle;
-    else {
-      opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
-      return TCL_ERROR;
-    }
   }
 
   //Xinlong Du
@@ -1799,51 +733,6 @@ TclModelBuilderElementCommand(ClientData clientData, Tcl_Interp *interp,
 
   }
   //Xinlong Du
-
-  else if (strcmp(argv[1], "mixedBeamColumn") == 0) {
-    Element* theEle = 0;
-    if (OPS_GetNDM() == 3)
-      theEle = (Element*)OPS_MixedBeamColumn3d();
-    if (OPS_GetNDM() == 2)
-      theEle = (Element*)OPS_MixedBeamColumn2d();    
-    if (theEle != 0)
-      theElement = theEle;
-    else {
-      opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
-      return TCL_ERROR;
-    }
-
-  }
-  
-  else if ((strcmp(argv[1], "InertiaTruss") == 0)) {
-
-  void* theEle = OPS_InertiaTrussElement();
-  if (theEle != 0)
-      theElement = (Element*)theEle;
-  else {
-      opserr << "tclelementcommand -- unable to create element of type : " << argv[1] << endln;
-      return TCL_ERROR;
-  }
-  }
-  
-  else if (strcmp(argv[1], "zeroLengthContactASDimplex") == 0) {
-      void* theEle = OPS_ZeroLengthContactASDimplex();
-      if (theEle != 0)
-          theElement = (Element*)theEle;
-      else {
-          opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
-          return TCL_ERROR;
-      }
-  }
-  else if (strcmp(argv[1],"beamWithHinges") == 0) {
-    void *theEle = OPS_BeamWithHinges();
-    if (theEle != 0) 
-      theElement = (Element *)theEle;
-    else {
-      opserr << "TclElementCommand -- unable to create element of type : " << argv[1] << endln;
-      return TCL_ERROR;    
-    }
-  }
 	
   // if one of the above worked
   if (theElement != 0) {
@@ -2008,17 +897,6 @@ TclModelBuilderElementCommand(ClientData clientData, Tcl_Interp *interp,
     int result = TclModelBuilder_addJoint3D(clientData, interp, argc, argv,
 					    theTclDomain, theTclBuilder);
     return result;
-  }  
-  
-  else if ((strcmp(argv[1],"LehighJoint2D") == 0) ||
-	   (strcmp(argv[1],"LehighJoint2d") == 0)) {
-    void *theEle = OPS_LehighJoint2d();
-    if (theEle != 0)
-      theElement = (Element *)theEle;
-    else {
-      opserr << "TCL -- unable to create element of type: " << argv[1] << endln;
-      return TCL_ERROR;
-    }  
   }
   else if ((strcmp(argv[1], "inelastic2dYS01")== 0) ||
 	     (strcmp(argv[1], "inelastic2dYS02")== 0) ||
@@ -2079,6 +957,20 @@ TclModelBuilderElementCommand(ClientData clientData, Tcl_Interp *interp,
 	}
 
   else {
+
+    //
+    // element types shared with OpenSeesPy: parsed by the OPS_ functions
+    // registered in interpreter/OpenSeesElementCommands.cpp
+    //
+
+    if (OPS_ElementTypeExists(argv[1])) {
+      OPS_ResetInput(clientData, interp, 1, argc, argv, theTclDomain, theTclBuilder);
+      if (OPS_Element() < 0) {
+	opserr << "WARNING could not create element of type: " << argv[1] << endln;
+	return TCL_ERROR;
+      }
+      return TCL_OK;
+    }
 
     //
     // maybe element already loaded as c++ class from a package

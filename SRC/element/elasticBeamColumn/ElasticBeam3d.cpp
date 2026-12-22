@@ -165,15 +165,15 @@ void *OPS_ElasticBeam3d(const ID &info) {
 	    return 0;
 	  }	  
         }
-        if (numArgs == 9) {
+        else if (numArgs == 9) {
         // Read A, E, G, J, Iy, Iz, Avy, Avy (and transf)
 	  numData = 8;
 	  if (OPS_GetDoubleInput(&numData, &data[0]) < 0) {
 	    opserr << "WARNING failed to read doubles\n";
 	    return 0;
-	  }	  
-        }	
-	if (numArgs == 2) {	  
+	  }
+        }
+	else if (numArgs == 2) {
             // Read a section tag (and transf)
             numData = 1;
             if (OPS_GetIntInput(&numData, &sectionTag) < 0) {
@@ -182,11 +182,18 @@ void *OPS_ElasticBeam3d(const ID &info) {
             }
             section = true;
         }
+	else {
+            opserr << "WARNING ElasticBeam3d: " << numArgs
+                   << " arguments after the nodes (not counting options); expected"
+                   << " 7 <A E G J Iy Iz transfTag>, 9 <A E G J Iy Iz Avy Avz transfTag> or 2 <secTag transfTag>\n";
+            return 0;
+        }
 
 	numArgs -= numData;
 
         if (numArgs < 1) {
             opserr << "WARNING: transfTag is needed\n";
+            return 0;
         }
         numData = 1;
         if (OPS_GetIntInput(&numData, &transfTag) < 0) {

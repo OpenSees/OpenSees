@@ -105,6 +105,7 @@ void* OPS_Dodd_Restrepo();
 void* OPS_RambergOsgoodSteel();
 void* OPS_SteelMPF();
 void* OPS_SteelDRC();
+void* OPS_SteelDRCV();
 void* OPS_Concrete02();
 void* OPS_Concrete02IS();
 void* OPS_Concrete04();
@@ -355,6 +356,8 @@ static int setUpUniaxialMaterials(void) {
       std::make_pair("SteelMPF", &OPS_SteelMPF));
   uniaxialMaterialsMap.insert(
       std::make_pair("SteelDRC", &OPS_SteelDRC));
+  uniaxialMaterialsMap.insert(
+      std::make_pair("SteelDRCV", &OPS_SteelDRCV));
   uniaxialMaterialsMap.insert(
       std::make_pair("Concrete02", &OPS_Concrete02));
   uniaxialMaterialsMap.insert(
@@ -753,12 +756,23 @@ static int setUpUnloadingRules(void) {
 
 }  // namespace
 
-int OPS_UniaxialMaterial() {
+static void initUniaxialMaterialsMap() {
   static bool initDone = false;
   if (initDone == false) {
     setUpUniaxialMaterials();
     initDone = true;
   }
+}
+
+// true if OPS_UniaxialMaterial() can parse this material type; lets the Tcl
+// interpreter hand uniaxialMaterial commands it does not parse itself to OPS_UniaxialMaterial()
+bool OPS_UniaxialMaterialTypeExists(const char* type) {
+  initUniaxialMaterialsMap();
+  return uniaxialMaterialsMap.find(type) != uniaxialMaterialsMap.end();
+}
+
+int OPS_UniaxialMaterial() {
+  initUniaxialMaterialsMap();
 
   if (OPS_GetNumRemainingInputArgs() < 2) {
     opserr << "WARNING too few arguments: uniaxialMaterial "

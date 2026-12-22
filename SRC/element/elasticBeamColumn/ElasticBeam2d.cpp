@@ -196,7 +196,7 @@ to get element data
                 return 0;
             }
         }
-	if (numArgs == 6) {
+	else if (numArgs == 6) {
             // Read A, E, Iz, G, Av (and transf)
             numData = 5;
             if (OPS_GetDoubleInput(&numData, &data[0]) < 0) {
@@ -204,7 +204,7 @@ to get element data
                 return 0;
             }
         }
-	if (numArgs == 2) {	  
+	else if (numArgs == 2) {
             // Read a section tag (and transf)
             numData = 1;
             if (OPS_GetIntInput(&numData, &sectionTag) < 0) {
@@ -213,11 +213,18 @@ to get element data
             }
             section = true;
         }
+	else {
+            opserr << "WARNING ElasticBeam2d: " << numArgs
+                   << " arguments after the nodes (not counting options); expected"
+                   << " <A E Iz transfTag>, <A E Iz G Av transfTag> or <secTag transfTag>\n";
+            return 0;
+        }
 
 	numArgs -= numData;
-	
+
         if (numArgs < 1) {
           opserr << "WARNING: transfTag is needed\n";
+          return 0;
         }
         numData = 1;
         if (OPS_GetIntInput(&numData, &transfTag) < 0) {

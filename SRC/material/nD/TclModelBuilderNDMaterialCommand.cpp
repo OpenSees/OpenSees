@@ -30,7 +30,6 @@
 // $Date: 2010-02-05 00:08:35 $
 // $Source: /usr/local/cvs/OpenSees/SRC/material/nD/TclModelBuilderNDMaterialCommand.cpp,v $
 
-
 // Description: This file contains the function invoked when the user invokes
 // the nDMaterial command in the interpreter.
 //
@@ -41,9 +40,6 @@
 #include <packages.h>
 
 #include <MultiaxialCyclicPlasticity.h> //Gang Wang
-
-#include <UniaxialFiber2d.h>
-#include <UniaxialFiber3d.h>
 
 #include <CapPlasticity.h>          // Quan Gu & ZhiJian Qiu  2013
 
@@ -59,77 +55,18 @@
 extern NDMaterial *
 Tcl_addWrapperNDMaterial(matObj *, ClientData, Tcl_Interp *,  int, TCL_Char **, TclModelBuilder *);
 
-extern  void *OPS_ReinforcedConcretePlaneStressMaterial(void);
-extern  void *OPS_FAReinforcedConcretePlaneStressMaterial(void);
-extern  void *OPS_FAFourSteelRCPlaneStressMaterial(void);
-extern  void *OPS_RAFourSteelRCPlaneStressMaterial(void);
-extern  void *OPS_PrestressedConcretePlaneStressMaterial(void);
-extern  void *OPS_FAPrestressedConcretePlaneStressMaterial(void);
-extern  void *OPS_FAFourSteelPCPlaneStressMaterial(void);
-extern  void *OPS_RAFourSteelPCPlaneStressMaterial(void);
-extern  void *OPS_MaterialCMM(void);
-extern  void *OPS_NewMaterialCMM(void);
 extern  void *  OPS_NewPlasticDamageConcrete3d(void);
-extern  void *  OPS_NewPlasticDamageConcretePlaneStress(void);
-extern  void *OPS_ElasticIsotropicMaterial(void);
-extern  void *OPS_ElasticIsotropic3D(void);
 extern  void *OPS_IncrementalElasticIsotropicThreeDimensional(void);
-extern  void *OPS_ElasticOrthotropicMaterial(void);
-extern  void *OPS_DruckerPragerMaterial(void);
-extern  void *OPS_BoundingCamClayMaterial(void);
-extern  void *OPS_ContactMaterial2DMaterial(void);
-extern  void *OPS_ContactMaterial3DMaterial(void);
-extern  void *OPS_InitialStateAnalysisWrapperMaterial(void);
-extern  void *OPS_ManzariDafaliasMaterial(void);
 extern  void *OPS_ManzariDafaliasMaterialRO(void);
-extern  void *OPS_PM4SandMaterial(void);
-extern  void *OPS_PM4SiltMaterial(void);
-extern  void *OPS_LinearElasticGGmaxMaterial(void);
 extern  void *OPS_J2CyclicBoundingSurfaceMaterial(void);
-extern  void *OPS_CycLiqCPMaterial(void);
-extern  void *OPS_CycLiqCPSPMaterial(void);
 extern  void *OPS_InitStressNDMaterial(void);
-extern  void *OPS_InitStrainNDMaterial(void);
-extern  void *OPS_StressDensityMaterial(void);
-extern  void *OPS_SimplifiedJ2(void);
-extern  void *OPS_PlaneStressSimplifiedJ2(void);
-extern  void *OPS_J2Plasticity(void);
-extern  void *OPS_J2PlasticityThermal(void);
-extern  void *OPS_J2BeamFiber2dMaterial(void);
-extern  void *OPS_J2BeamFiber3dMaterial(void);
-extern  void *OPS_J2PlateFibreMaterial(void);
 extern  void *OPS_PlaneStressLayeredMaterial(void);
 extern  void *OPS_PlaneStressRebarMaterial(void);
-extern  void *OPS_PlateFiberMaterial(void);
-extern  void *OPS_PlateFiberMaterialThermal(void);
-extern  void *OPS_BeamFiberMaterial(void);
-extern  void *OPS_PlateRebarMaterial(void);
-extern  void *OPS_PlateRebarMaterialThermal(void);
-extern  void *OPS_PlateFromPlaneStressMaterial(void);
-extern  void *OPS_PlateFromPlaneStressMaterialThermal(void);
-extern  void *OPS_PlaneStrain(void);
-extern  void *OPS_PlaneStress(void);
-extern  void *OPS_PlaneStressUserMaterial(void);
 extern  void *OPS_BeamFiberMaterial2d(void);
 extern  void *OPS_BeamFiberMaterial2dPS(void);
-extern void *OPS_LinearCap(void);
-extern void *OPS_AcousticMedium(void);
-extern void* OPS_UVCmultiaxial(void);
-extern void* OPS_UVCplanestress(void);
-extern  void *OPS_SAniSandMSMaterial(void);
-extern void* OPS_OrthotropicMaterial(void);
-extern void* OPS_Series3DMaterial(void);
-extern void* OPS_Parallel3DMaterial(void);
-extern void* OPS_ASDConcrete3DMaterial(void);
-#ifdef _EIGEN3
-extern void* OPS_AllASDPlasticMaterial3Ds(void);
-#endif // _EIGEN3
 extern  void *OPS_ConcreteMcftNonlinear5(void);
 extern  void *OPS_ConcreteMcftNonlinear7(void);
-extern  void *OPS_ConcreteS(void);
-extern void *OPS_PressureDependentElastic3D(void);
 
-extern  void *OPS_ElasticIsotropicMaterialThermal(void);  //L.Jiang [SIF]
 extern  void *OPS_DruckerPragerMaterialThermal(void);//L.Jiang [SIF]
 //extern  void *OPS_PlasticDamageConcretePlaneStressThermal(void);//L.Jiang [SIF]
 
@@ -138,7 +75,6 @@ extern void *OPS_NewFaria1998Material(void);
 extern void *OPS_NewConcreteMaterial(void);
 #endif
 
-extern  void *OPS_FSAMMaterial(void); // K Kolozvari      
 extern  void *OPS_FAM_CSMaterial(void); // Shaohui Zhang, Xiaodong Ji, Yue Yu - Tsinghua University
 extern void *OPS_OrthotropicRotatingAngleConcreteT2DMaterial01(void); // M. J. Nunez - UChile
 extern void *OPS_SmearedSteelDoubleLayerT2DMaterial01(void);		  // M. J. Nunez - UChile
@@ -154,6 +90,8 @@ TclModelBuilder_addFeapMaterial(ClientData clientData, Tcl_Interp *interp,
 				TclModelBuilder *theTclBuilder);
 #endif // _OPS_Material_FEAP
 
+extern bool OPS_NDMaterialTypeExists(const char *type);   // interpreter/OpenSeesNDMaterialCommands.cpp
+extern int OPS_NDMaterial();
 extern int OPS_ResetInput(ClientData clientData, 
 			  Tcl_Interp *interp,  
 			  int cArg, 
@@ -196,16 +134,7 @@ TclModelBuilderNDMaterialCommand (ClientData clientData, Tcl_Interp *interp, int
 
     // Check argv[1] for ND material type
 
-    if ((strcmp(argv[1],"ReinforcedConcretePlaneStress") == 0) || (strcmp(argv[1],"ReinforceConcretePlaneStress") == 0)) {
-
-      void *theMat = OPS_ReinforcedConcretePlaneStressMaterial();
-      if (theMat != 0) 
-	theMaterial = (NDMaterial *)theMat;
-      else 
-	return TCL_ERROR;
-    }
-
-    else if ((strcmp(argv[1],"PlasticDamageConcrete") == 0) || (strcmp(argv[1],"PlasticDamageConcrete3d") == 0)) {
+    if (strcmp(argv[1],"PlasticDamageConcrete") == 0) {   // PlasticDamageConcrete3d: OPS_NDMaterial()
 
       void *theMat = OPS_NewPlasticDamageConcrete3d();
       if (theMat != 0)  {
@@ -215,24 +144,8 @@ TclModelBuilderNDMaterialCommand (ClientData clientData, Tcl_Interp *interp, int
 	return TCL_ERROR;
     }
 
-    else if ((strcmp(argv[1],"PlasticDamageConcretePlaneStress") == 0)) {
-      void *theMat = OPS_NewPlasticDamageConcretePlaneStress();
-      if (theMat != 0) 
-	theMaterial = (NDMaterial *)theMat;
-      else 
-	return TCL_ERROR;
-    }
-
-    else if ((strcmp(argv[1],"InitStressMaterial") == 0) || (strcmp(argv[1],"InitStress") == 0)) {
+    else if (strcmp(argv[1],"InitStressMaterial") == 0) {   // InitStress: OPS_NDMaterial()
       void *theMat = OPS_InitStressNDMaterial();
-      if (theMat != 0) 
-        theMaterial = (NDMaterial *)theMat;
-      else 
-        return TCL_ERROR;
-    }
-
-    else if (strcmp(argv[1],"InitStrain") == 0) {
-      void *theMat = OPS_InitStrainNDMaterial();
       if (theMat != 0) 
         theMaterial = (NDMaterial *)theMat;
       else 
@@ -249,28 +162,6 @@ TclModelBuilderNDMaterialCommand (ClientData clientData, Tcl_Interp *interp, int
 
     else if (strcmp(argv[1],"PlaneStressRebarMaterial") == 0) {
       void *theMat = OPS_PlaneStressRebarMaterial();
-      if (theMat != 0) 
-        theMaterial = (NDMaterial *)theMat;
-      else 
-        return TCL_ERROR;
-    }
-    
-    
-    else if (strcmp(argv[1],"J2BeamFiber") == 0) {
-      void *theMat = 0;
-      if (theTclBuilder->getNDM() == 2)
-	theMat = OPS_J2BeamFiber2dMaterial();
-      else
-	theMat = OPS_J2BeamFiber3dMaterial();
-
-      if (theMat != 0) 
-        theMaterial = (NDMaterial *)theMat;
-      else 
-        return TCL_ERROR;
-    }
-
-    else if (strcmp(argv[1],"J2PlateFibre") == 0) {
-      void *theMat = OPS_J2PlateFibreMaterial();
       if (theMat != 0) 
         theMaterial = (NDMaterial *)theMat;
       else 
@@ -294,33 +185,6 @@ TclModelBuilderNDMaterialCommand (ClientData clientData, Tcl_Interp *interp, int
     }
 #endif
 
-    else if ((strcmp(argv[1],"FAReinforceConcretePlaneStress") == 0) || (strcmp(argv[1],"FAReinforcedConcretePlaneStress") == 0)) {
-
-      void *theMat = OPS_FAReinforcedConcretePlaneStressMaterial();
-      if (theMat != 0) 
-	theMaterial = (NDMaterial *)theMat;
-      else 
-	return TCL_ERROR;
-    }
-
-    else if ((strcmp(argv[1],"RAFourSteelRCPlaneStress") == 0)){
-
-      void *theMat = OPS_RAFourSteelRCPlaneStressMaterial();
-      if (theMat != 0) 
-	theMaterial = (NDMaterial *)theMat;
-      else 
-	return TCL_ERROR;
-    }
-
-    else if ((strcmp(argv[1],"FAFourSteelRCPlaneStress") == 0)){
-
-      void *theMat = OPS_FAFourSteelRCPlaneStressMaterial();
-      if (theMat != 0) 
-	theMaterial = (NDMaterial *)theMat;
-      else 
-	return TCL_ERROR;
-    }
-
 #ifdef _HAVE_Damage2p
     else if ((strcmp(argv[1],"Damage2p") == 0)){
 
@@ -337,154 +201,12 @@ TclModelBuilderNDMaterialCommand (ClientData clientData, Tcl_Interp *interp, int
     }
 #endif
 
-    else if ((strcmp(argv[1],"PrestressedConcretePlaneStress") == 0)){
-
-      void *theMat = OPS_PrestressedConcretePlaneStressMaterial();
-      if (theMat != 0) 
-	theMaterial = (NDMaterial *)theMat;
-      else 
-	return TCL_ERROR;
-    }
-
-    else if ((strcmp(argv[1],"FAPrestressedConcretePlaneStress") == 0)){
-
-      void *theMat = OPS_FAPrestressedConcretePlaneStressMaterial();
-      if (theMat != 0) 
-	theMaterial = (NDMaterial *)theMat;
-      else 
-	return TCL_ERROR;
-    }
-
-    else if ((strcmp(argv[1],"RAFourSteelPCPlaneStress") == 0)){
-
-      void *theMat = OPS_RAFourSteelPCPlaneStressMaterial();
-      if (theMat != 0) 
-	theMaterial = (NDMaterial *)theMat;
-      else 
-	return TCL_ERROR;
-    }
-
-    else if ((strcmp(argv[1],"FAFourSteelPCPlaneStress") == 0)){
-
-      void *theMat = OPS_FAFourSteelPCPlaneStressMaterial();
-      if (theMat != 0) 
-	theMaterial = (NDMaterial *)theMat;
-      else 
-	return TCL_ERROR;
-    }
-
-
-    else if ((strcmp(argv[1],"DruckerPrager") == 0)){
-
-      void *theMat = OPS_DruckerPragerMaterial();
-      if (theMat != 0) 
-	theMaterial = (NDMaterial *)theMat;
-      else 
-	return TCL_ERROR;
-    }
-
-
-
-    else if ((strcmp(argv[1],"TruncatedDP") == 0)){
-
-      void *theMat = OPS_LinearCap();
-      if (theMat != 0) 
-	theMaterial = (NDMaterial *)theMat;
-      else 
-	return TCL_ERROR;
-    }
-
-
-    // K Kolozvari                                                            
-    else if ((strcmp(argv[1], "FSAM") == 0) || 
-	     (strcmp(argv[1], "FSAM") == 0)) {
-      
-      void *theMat = OPS_FSAMMaterial();
-      if (theMat != 0)
-	theMaterial = (NDMaterial *)theMat;
-      else
-	return TCL_ERROR;
-    }
-
     else if (strcmp(argv[1], "FAM_CS") == 0) {
 
       void *theMat = OPS_FAM_CSMaterial();
       if (theMat != 0)
 	theMaterial = (NDMaterial *)theMat;
       else
-	return TCL_ERROR;
-    }
-    
-
-    else if ((strcmp(argv[1],"AcousticMedium") == 0)){
-
-      void *theMat = OPS_AcousticMedium();
-      if (theMat != 0) 
-	theMaterial = (NDMaterial *)theMat;
-      else 
-	return TCL_ERROR;
-    }
-
-    else if ((strcmp(argv[1],"UVCplanestress") == 0)){
-
-      void *theMat = OPS_UVCplanestress();
-      if (theMat != 0) 
-	theMaterial = (NDMaterial *)theMat;
-      else 
-	return TCL_ERROR;
-    }
-
-    else if ((strcmp(argv[1],"UVCmultiaxial") == 0)){
-
-      void *theMat = OPS_UVCmultiaxial();
-      if (theMat != 0) 
-	theMaterial = (NDMaterial *)theMat;
-      else 
-	return TCL_ERROR;
-    }
-
-	  else if ((strcmp(argv[1],"MaterialCMM") == 0)){
-
-      void *theMat = OPS_MaterialCMM();
-      if (theMat != 0) 
-	theMaterial = (NDMaterial *)theMat;
-      else 
-	return TCL_ERROR;
-    }
-
-    else if ((strcmp(argv[1],"CycLiqCP") == 0)){
-
-      void *theMat = OPS_CycLiqCPMaterial();
-      if (theMat != 0) 
-        theMaterial = (NDMaterial *)theMat;
-      else 
-        return TCL_ERROR;
-    }
-
-    else if ((strcmp(argv[1],"CycLiqCPSP") == 0)){
-
-      void *theMat = OPS_CycLiqCPSPMaterial();
-      if (theMat != 0) 
-        theMaterial = (NDMaterial *)theMat;
-      else 
-        return TCL_ERROR;
-    }
-
-    else if ((strcmp(argv[1],"BoundingCamClay") == 0)){
-
-      void *theMat = OPS_BoundingCamClayMaterial();
-      if (theMat != 0) 
-	theMaterial = (NDMaterial *)theMat;
-      else 
-	return TCL_ERROR;
-    }
-
-    else if ((strcmp(argv[1],"ManzariDafalias") == 0)){
-
-      void *theMat = OPS_ManzariDafaliasMaterial();
-      if (theMat != 0) 
-	theMaterial = (NDMaterial *)theMat;
-      else 
 	return TCL_ERROR;
     }
 
@@ -497,15 +219,6 @@ TclModelBuilderNDMaterialCommand (ClientData clientData, Tcl_Interp *interp, int
 	return TCL_ERROR;
     }	
 
-    else if ((strcmp(argv[1],"PM4Sand") == 0)){
-
-      void *theMat = OPS_PM4SandMaterial();
-      if (theMat != 0) 
-	theMaterial = (NDMaterial *)theMat;
-      else 
-	return TCL_ERROR;
-    }
-
     else if ((strcmp(argv[1], "J2CyclicBoundingSurface") == 0)) {
 
 	void *theMat = OPS_J2CyclicBoundingSurfaceMaterial();
@@ -515,88 +228,6 @@ TclModelBuilderNDMaterialCommand (ClientData clientData, Tcl_Interp *interp, int
 		return TCL_ERROR;
     }
 	
-    else if ((strcmp(argv[1], "PM4Silt") == 0)) {
-
-	void *theMat = OPS_PM4SiltMaterial();
-	if (theMat != 0)
-		theMaterial = (NDMaterial *)theMat;
-	else
-		return TCL_ERROR;
-    }
-
-    else if ((strcmp(argv[1], "LinearElasticGGmax") == 0)) {
-
-	void *theMat = OPS_LinearElasticGGmaxMaterial();
-	if (theMat != 0)
-		theMaterial = (NDMaterial *)theMat;
-	else
-		return TCL_ERROR;
-    }
-
-
-    else if ((strcmp(argv[1],"ContactMaterial2D") == 0)){
-
-      void *theMat = OPS_ContactMaterial2DMaterial();
-      if (theMat != 0)
-    theMaterial = (NDMaterial *)theMat;
-      else
-    return TCL_ERROR;
-    }
-
-    else if ((strcmp(argv[1],"ContactMaterial3D") == 0)){
-
-      void *theMat = OPS_ContactMaterial3DMaterial();
-      if (theMat != 0)
-	theMaterial = (NDMaterial *)theMat;
-      else
-	return TCL_ERROR;
-    }
-
-    else if ((strcmp(argv[1],"InitialStateAnalysisWrapper") == 0)){
-      
-      void *theMat = OPS_InitialStateAnalysisWrapperMaterial();
-      if (theMat != 0)
-	theMaterial = (NDMaterial *)theMat;
-      else
-	return TCL_ERROR;
-    }
-
-    else if ((strcmp(argv[1],"stressDensity") == 0) || (strcmp(argv[1],"StressDensity") == 0)) {
-      
-      void *theMat = OPS_StressDensityMaterial();
-      if (theMat != 0)
-	theMaterial = (NDMaterial *)theMat;
-      else
-	return TCL_ERROR;
-    }
-
-    else if ((strcmp(argv[1],"ElasticIsotropic3D") == 0)) {
-
-      void *theMat = OPS_ElasticIsotropic3D();
-      if (theMat != 0)
-	theMaterial = (NDMaterial *)theMat;
-      else
-	return TCL_ERROR;
-    }
-
-    else if ((strcmp(argv[1],"ElasticIsotropic") == 0)) {
-
-      void *theMat = OPS_ElasticIsotropicMaterial();
-      if (theMat != 0)
-	theMaterial = (NDMaterial *)theMat;
-      else
-	return TCL_ERROR;
-    }
-
-    else if ((strcmp(argv[1],"ElasticOrthotropic3D") == 0) || (strcmp(argv[1],"ElasticOrthotropic") == 0)) {
-
-      void *theMat = OPS_ElasticOrthotropicMaterial();
-      if (theMat != 0)
-	theMaterial = (NDMaterial *)theMat;
-      else
-	return TCL_ERROR;
-    }
-
     else if ((strcmp(argv[1],"IncrementalElasticIsotropic3D") == 0) || (strcmp(argv[1],"incrementalElasticIsotropic3D") == 0)) {
 
       void *theMat = OPS_IncrementalElasticIsotropicThreeDimensional();
@@ -606,25 +237,7 @@ TclModelBuilderNDMaterialCommand (ClientData clientData, Tcl_Interp *interp, int
         return TCL_ERROR;
     }
 
-    else if ((strcmp(argv[1],"SAniSandMS") == 0)){
-
-      void *theMat = OPS_SAniSandMSMaterial();
-      if (theMat != 0) 
-  theMaterial = (NDMaterial *)theMat;
-      else 
-  return TCL_ERROR;
-    }
-
-
-    else if (strcmp(argv[1],"PressureDependentElastic3D") == 0) {
-      void *theMat = OPS_PressureDependentElastic3D();
-      if (theMat != 0) 
-	theMaterial = (NDMaterial *)theMat;
-      else 
-	return TCL_ERROR;
-    }
-
-	else if ((strcmp(argv[1], "OrthotropicRotatingAngleConcreteT2DMaterial01") == 0) || (strcmp(argv[1], "OrthotropicRAConcrete") == 0)) {
+	else if (strcmp(argv[1],"OrthotropicRotatingAngleConcreteT2DMaterial01") == 0) {   // OrthotropicRAConcrete: OPS_NDMaterial()
 		void* theMat = OPS_OrthotropicRotatingAngleConcreteT2DMaterial01();
 		if (theMat != 0)
 			theMaterial = (NDMaterial*)theMat;
@@ -632,46 +245,13 @@ TclModelBuilderNDMaterialCommand (ClientData clientData, Tcl_Interp *interp, int
 			return TCL_ERROR;
 	}
 
-	else if ((strcmp(argv[1], "SmearedSteelDoubleLayerT2DMaterial01") == 0) || (strcmp(argv[1], "SmearedSteelDoubleLayer") == 0)) {
+	else if (strcmp(argv[1],"SmearedSteelDoubleLayerT2DMaterial01") == 0) {   // SmearedSteelDoubleLayer: OPS_NDMaterial()
 		void* theMat = OPS_SmearedSteelDoubleLayerT2DMaterial01();
 		if (theMat != 0)
 			theMaterial = (NDMaterial*)theMat;
 		else
 			return TCL_ERROR;
 	}
-
-    // Check argv[1] for J2PlaneStrain material type
-    else if ((strcmp(argv[1],"J2Plasticity") == 0)  ||
-	     (strcmp(argv[1],"J2") == 0)) {
-
-      void *theMat = OPS_J2Plasticity();
-      if (theMat != 0) 
-	theMaterial = (NDMaterial *)theMat;
-      else 
-	return TCL_ERROR;
-
-    }
-
-	/////////////////////////////////////////////////////////////////
-/*
-   nDmaterial PlaneStressJ2  $matTag  $G  $K  $sig0  $H_kin  $H_iso 
-
-
-     PlaneStress (int tag, 
-				 int nd,
-				 NDMaterial &the3DMaterial);
-
-*/
-
-
-    else if ((strcmp(argv[1],"PlaneStressSimplifiedJ2") == 0)) {
-      void *theMat = OPS_PlaneStressSimplifiedJ2();
-      if (theMat != 0) 
-	theMaterial = (NDMaterial *)theMat;
-      else 
-	return TCL_ERROR;
-    }
-/////////////////////////////////////////////////////////////////
 
     //
     //  MultiAxialCyclicPlasticity Model   by Gang Wang
@@ -717,7 +297,6 @@ TclModelBuilderNDMaterialCommand (ClientData clientData, Tcl_Interp *interp, int
 	return TCL_ERROR;
       }
 
-
       if (Tcl_GetDouble(interp, argv[6], &Su) != TCL_OK) {
 	opserr << "WARNING invalid alpha1\n";
 	opserr << "nDMaterial MultiaxialCyclicPlasticity: " << tag << endln;
@@ -753,7 +332,6 @@ TclModelBuilderNDMaterialCommand (ClientData clientData, Tcl_Interp *interp, int
 	return TCL_ERROR;
       }
 
-
       if (argc > 12 && Tcl_GetDouble(interp, argv[12], &eta) != TCL_OK) {
 	opserr << "WARNING invalid eta\n";
 	opserr << "nDMaterial MultiaxialCyclicPlasticity: " << tag << endln;
@@ -763,7 +341,6 @@ TclModelBuilderNDMaterialCommand (ClientData clientData, Tcl_Interp *interp, int
       theMaterial = new MultiaxialCyclicPlasticity (tag, 0, rho, K, G, Su, Ho, h,m,
 						    beta, Kcoeff, eta);
     }
-
 
     // Pressure Independent Multi-yield, by ZHY
     else if (strcmp(argv[1],"PressureIndependMultiYield") == 0) {
@@ -1080,7 +657,6 @@ TclModelBuilderNDMaterialCommand (ClientData clientData, Tcl_Interp *interp, int
 		}
 	}
 
-
 	PressureDependMultiYield02 * temp =
 	    new PressureDependMultiYield02 (tag, param[0], param[1], param[2],
 					  param[3], param[4], param[5],
@@ -1180,7 +756,6 @@ TclModelBuilderNDMaterialCommand (ClientData clientData, Tcl_Interp *interp, int
 				}
 		}
 
-
 		PressureDependMultiYield03 * temp =
 			new PressureDependMultiYield03(tag, param[0], param[1], param[2],
 				param[3], param[4], param[5],
@@ -1242,81 +817,6 @@ TclModelBuilderNDMaterialCommand (ClientData clientData, Tcl_Interp *interp, int
 	theMaterial = new FluidSolidPorousMaterial (tag, param[0], *soil,
 						    param[2],param[3]);
     }
-
-	else if(strcmp(argv[1], "Orthotropic") == 0) {
-		void *theMat = OPS_OrthotropicMaterial();
-		if (theMat != 0)  {
-			theMaterial = (NDMaterial *)theMat;
-		}
-		else 
-			return TCL_ERROR;
-	}
-
-	else if(strcmp(argv[1], "Series3D") == 0) {
-		void *theMat = OPS_Series3DMaterial();
-		if (theMat != 0)  {
-			theMaterial = (NDMaterial *)theMat;
-		}
-		else 
-			return TCL_ERROR;
-	}
-
-	else if(strcmp(argv[1], "Parallel3D") == 0) {
-		void *theMat = OPS_Parallel3DMaterial();
-		if (theMat != 0)  {
-			theMaterial = (NDMaterial *)theMat;
-		}
-		else 
-			return TCL_ERROR;
-	}
-
-	else if(strcmp(argv[1], "ASDConcrete3D") == 0) {
-		void *theMat = OPS_ASDConcrete3DMaterial();
-		if (theMat != 0)  {
-			theMaterial = (NDMaterial *)theMat;
-		}
-		else 
-			return TCL_ERROR;
-	}
-#ifdef _EIGEN3
-    else if(strcmp(argv[1], "ASDPlasticMaterial3D") == 0 ||
-            strcmp(argv[1], "ASDPlasticMaterial") == 0) {
-    void *theMat = OPS_AllASDPlasticMaterial3Ds();
-    if (theMat != 0)  {
-      theMaterial = (NDMaterial *)theMat;
-    }
-    else 
-      return TCL_ERROR;
-  }
-#endif // _EIGEN3
-    else if (strcmp(argv[1],"PlaneStressMaterial") == 0 ||
- 	     strcmp(argv[1],"PlaneStress") == 0) {
-      void *theMat = OPS_PlaneStress();
-      if (theMat != 0)
-	theMaterial = (NDMaterial *)theMat;
-      else
-	return TCL_ERROR;
-    }
-    
-    // PlaneStrainMaterial
-    else if (strcmp(argv[1],"PlaneStrainMaterial") == 0 ||
-	     strcmp(argv[1],"PlaneStrain") == 0) {
-      void *theMat = OPS_PlaneStrain();
-      if (theMat != 0)
-	theMaterial = (NDMaterial *)theMat;
-      else
-	return TCL_ERROR;
-     }
-    
-     else if (strcmp(argv[1],"PlateFiberMaterial") == 0 ||
-	      strcmp(argv[1],"PlateFiber") == 0) {
-
-       void *theMat = OPS_PlateFiberMaterial();
-       if (theMat != 0) 
-	 theMaterial = (NDMaterial *)theMat;
-       else 
-	 return TCL_ERROR;
-     }
 
     // ----- Cap plasticity model ------    // Quan Gu & ZhiJian Qiu  2013
 
@@ -1434,89 +934,10 @@ TclModelBuilderNDMaterialCommand (ClientData clientData, Tcl_Interp *interp, int
 					    ndm,
 					    tol
 					    ) ;
-       
-       
-     }
-    
-    
-/////////////////////////////////////////////////////////////////
-/*
-   nDmaterial Simplified3DJ2  $matTag  $G  $K  $sig0  $H_kin  $H_iso 
 
-
-    SimplifiedJ2 (int tag, 
-				 int nd,
-				 double G,
-				 double K,
-				 double sigmaY0,
-				 double H_kin,
-				 double H_iso);
-
-*/
- 
-
-    // Check argv[1] for J2PlaneStrain material type
-    else if ((strcmp(argv[1],"Simplified3DJ2") == 0)  || (strcmp(argv[1],"3DJ2") == 0)) {
-       void *theMat = OPS_SimplifiedJ2();
-       if (theMat != 0) 
-	 theMaterial = (NDMaterial *)theMat;
-       else 
-	 return TCL_ERROR;
-    }
-
-
-     else if (strcmp(argv[1],"PlateRebarMaterial") == 0 ||
-	      strcmp(argv[1],"PlateRebar") == 0) {
-       void *theMat = OPS_PlateRebarMaterial();
-       if (theMat != 0) 
-	 theMaterial = (NDMaterial *)theMat;
-       else 
-	 return TCL_ERROR;
      }
 
-    //start Yuli Huang & Xinzheng Lu PlateFromPlaneStressMaterial
-     else if (strcmp(argv[1],"PlateFromPlaneStressMaterial") == 0 ||
-	      strcmp(argv[1],"PlateFromPlaneStress") == 0) {
-       void *theMat = OPS_PlateFromPlaneStressMaterial();
-       if (theMat != 0) 
-	 theMaterial = (NDMaterial *)theMat;
-       else 
-	 return TCL_ERROR;
-     }
-
-
-    //start Yuli Huang & Xinzheng Lu ConcreteS
-     else if (strcmp(argv[1],"ConcreteS") == 0) {
-       void *theMat = OPS_ConcreteS();
-       if (theMat != 0) 
-	 theMaterial = (NDMaterial *)theMat;
-       else 
-	 return TCL_ERROR;
-     }
-    //end Yuli Huang & Xinzheng Lu ConcreteS
-
-    //start Yuli Huang & Xinzheng Lu PlaneStressUserMaterial
-     else if (strcmp(argv[1],"PlaneStressUserMaterial") == 0) {
-       void *theMat = OPS_PlaneStressUserMaterial();
-       if (theMat != 0) 
-	 theMaterial = (NDMaterial *)theMat;
-       else 
-	 return TCL_ERROR;
-     }
-    //end Yuli Huang & Xinzheng Lu PlaneStressUserMaterial
-
-     else if (strcmp(argv[1],"BeamFiberMaterial") == 0 ||
- 	     strcmp(argv[1],"BeamFiber") == 0) {
-
-       void *theMat = OPS_BeamFiberMaterial();
-       if (theMat != 0) 
-	 theMaterial = (NDMaterial *)theMat;
-       else 
-	 return TCL_ERROR;
-     }
-
-     else if (strcmp(argv[1],"BeamFiberMaterial2d") == 0 ||
- 	     strcmp(argv[1],"BeamFiber2d") == 0) {
+     else if (strcmp(argv[1],"BeamFiberMaterial2d") == 0) {   // BeamFiber2d: OPS_NDMaterial()
 
        void *theMat = OPS_BeamFiberMaterial2d();
        if (theMat != 0) 
@@ -1525,8 +946,7 @@ TclModelBuilderNDMaterialCommand (ClientData clientData, Tcl_Interp *interp, int
 	 return TCL_ERROR;
      }
 
-     else if (strcmp(argv[1],"BeamFiberMaterial2dPS") == 0 ||
- 	     strcmp(argv[1],"BeamFiber2dPS") == 0) {
+     else if (strcmp(argv[1],"BeamFiberMaterial2dPS") == 0) {   // BeamFiber2dPS: OPS_NDMaterial()
 
        void *theMat = OPS_BeamFiberMaterial2dPS();
        if (theMat != 0) 
@@ -1535,16 +955,14 @@ TclModelBuilderNDMaterialCommand (ClientData clientData, Tcl_Interp *interp, int
 	 return TCL_ERROR;
      }    
 
-     else if (strcmp(argv[1],"ConcreteMcftNonLinear5") == 0 ||
-	      strcmp(argv[1],"ConcreteMcftNonlinear5") == 0) {
+     else if (strcmp(argv[1],"ConcreteMcftNonLinear5") == 0) {   // ConcreteMcftNonlinear5: OPS_NDMaterial()
        void *theMat = OPS_ConcreteMcftNonlinear5();
        if (theMat != 0) 
 	 theMaterial = (NDMaterial *)theMat;
        else 
 	 return TCL_ERROR;
      }
-     else if (strcmp(argv[1],"ConcreteMcftNonLinear7") == 0 ||
-	      strcmp(argv[1],"ConcreteMcftNonlinear7") == 0) {
+     else if (strcmp(argv[1],"ConcreteMcftNonLinear7") == 0) {   // ConcreteMcftNonlinear7: OPS_NDMaterial()
        void *theMat = OPS_ConcreteMcftNonlinear7();
        if (theMat != 0) 
 	 theMaterial = (NDMaterial *)theMat;
@@ -1577,47 +995,6 @@ TclModelBuilderNDMaterialCommand (ClientData clientData, Tcl_Interp *interp, int
 			return TCL_ERROR;
 	}
     */
-	//-------------------------------------------------------------
-	else if (strcmp(argv[1], "PlateFromPlaneStressThermal") == 0 ) {
-	  void *theMat = OPS_PlateFromPlaneStressMaterialThermal();
-	  if (theMat != 0) 
-	    theMaterial = (NDMaterial *)theMat;
-	  else 
-	    return TCL_ERROR;
-	}
-	else if (strcmp(argv[1], "PlateRebarMaterialThermal") == 0 ||
-		strcmp(argv[1], "PlateRebarThermal") == 0) {
-	  void *theMat = OPS_PlateRebarMaterialThermal();
-	  if (theMat != 0) 
-	    theMaterial = (NDMaterial *)theMat;
-	  else 
-	    return TCL_ERROR;
-	}
-	else if ((strcmp(argv[1], "J2PlasticityThermal") == 0) ||
-		(strcmp(argv[1], "J2Thermal") == 0)) {
-	  void *theMat = OPS_J2PlasticityThermal();
-	  if (theMat != 0) 
-	    theMaterial = (NDMaterial *)theMat;
-	  else 
-	    return TCL_ERROR;
-	}
-	else if (strcmp(argv[1], "PlateFiberMaterialThermal") == 0 ||
-		strcmp(argv[1], "PlateFiberThermal") == 0) {
-	  void *theMat = OPS_PlateFiberMaterialThermal();
-	  if (theMat != 0) 
-	    theMaterial = (NDMaterial *)theMat;
-	  else 
-	    return TCL_ERROR;
-	}
-	//--------End of adding PlateFiberMaterialThermal
-	else if ( (strcmp(argv[1], "ElasticIsotropicThermal") == 0) || (strcmp(argv[1], "ElasticIsotropic3DThermal") == 0)) {
-
-		void *theMat = OPS_ElasticIsotropicMaterialThermal();
-		if (theMat != 0)
-			theMaterial = (NDMaterial *)theMat;
-		else
-			return TCL_ERROR;
-	}
 
 	//end of adding thermo-mechanical nd materials-L.Jiang[SIF]
 
@@ -1630,6 +1007,16 @@ TclModelBuilderNDMaterialCommand (ClientData clientData, Tcl_Interp *interp, int
 						    theTclBuilder);
     }
 #endif // _OPS_Material_FEAP
+
+    // not parsed above: use the parser shared with OpenSeesPy, if it has one
+    if (theMaterial == 0 && OPS_NDMaterialTypeExists(argv[1])) {
+      OPS_ResetInput(clientData, interp, 1, argc, argv, 0, theTclBuilder);
+      if (OPS_NDMaterial() < 0) {
+	opserr << "WARNING could not create nDMaterial of type: " << argv[1] << endln;
+	return TCL_ERROR;
+      }
+      return TCL_OK;
+    }
 
     if (theMaterial == 0) {
       //
@@ -1673,7 +1060,6 @@ TclModelBuilderNDMaterialCommand (ClientData clientData, Tcl_Interp *interp, int
       }
     }
 
-
     //
     // maybe material class exists in a package yet to be loaded
     //
@@ -1708,7 +1094,6 @@ TclModelBuilderNDMaterialCommand (ClientData clientData, Tcl_Interp *interp, int
 	theMaterial = (NDMaterial *)(*funcPtr)();
       }
     }
-
 
     if (theMaterial == 0) {
 	opserr << "WARNING could not create nDMaterial: " << argv[1];

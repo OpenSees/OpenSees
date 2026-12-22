@@ -225,14 +225,29 @@ namespace {
     }
 }
 
-int
-OPS_NDMaterial()
+static void
+initNDMaterialsMap()
 {
     static bool initDone = false;
     if (initDone == false) {
 	setUpNDMaterials();
 	initDone = true;
     }
+}
+
+// true if OPS_NDMaterial() can parse this material type; lets the Tcl
+// interpreter hand nDMaterial commands it does not parse itself to OPS_NDMaterial()
+bool
+OPS_NDMaterialTypeExists(const char *type)
+{
+    initNDMaterialsMap();
+    return nDMaterialsMap.find(type) != nDMaterialsMap.end();
+}
+
+int
+OPS_NDMaterial()
+{
+    initNDMaterialsMap();
 
     if (OPS_GetNumRemainingInputArgs() < 2) {
 	opserr<<"WARNING too few arguments: nDMaterial type? tag? ...\n";
