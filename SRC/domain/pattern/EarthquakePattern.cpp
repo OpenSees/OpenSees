@@ -36,6 +36,7 @@
 #include <Node.h>
 #include <ElementIter.h>
 #include <Element.h>
+#include <Matrix.h>
 #include <stdlib.h>
 #include <Channel.h>
 #include <ErrorHandler.h>
@@ -110,38 +111,92 @@ EarthquakePattern::applyLoadSensitivity(double time)
   if (numMotions == 0)
     return;
 
+  // check if setLoadConstant() has been called
+  if (isConstant != 0)
+    currentTime = time;
+
   Domain *theDomain = this->getDomain();
   if (theDomain == 0)
     return;
 
-
-  // set the vel and accel vector
+  // The load is -M R a, with the ground accelerations a. A parameter of the
+  // motion belongs to its time series and not to this pattern, so da/dh has to
+  // be asked for with every parameter. The first term is -M R da/dh
+  bool motion = false;
   for (int i=0; i<numMotions; i++) {
-    (*uDotG)(i) = theMotions[i]->getVel(time);
-    if (parameterID != 0) { // Something is random in the motions
-      (*uDotDotG)(i) = theMotions[i]->getAccelSensitivity(time);
-    }
-    else {
-      (*uDotDotG)(i) = theMotions[i]->getAccel(time);
-    }
+    (*uDotDotG)(i) = theMotions[i]->getAccelSensitivity(currentTime);
+    if ((*uDotDotG)(i) != 0.0)
+      motion = true;
   }
+  if (motion)
+    this->addInertiaLoadSensitivity(*uDotDotG, false);
 
-  bool somethingRandomInMotions = false;
-  if (parameterID != 0) {
-    somethingRandomInMotions = true;
-  }
+  // and the second term is -(dM/dh) R a
+  for (int i=0; i<numMotions; i++)
+    (*uDotDotG)(i) = theMotions[i]->getAccel(currentTime);
+  this->addInertiaLoadSensitivity(*uDotDotG, true);
+}
 
+void
+EarthquakePattern::addInertiaLoadSensitivity(const Vector &accel, bool massSensitivity)
+{
+  Domain *theDomain = this->getDomain();
 
   NodeIter &theNodes = theDomain->getNodes();
   Node *theNode;
   while ((theNode = theNodes()) != 0) 
-	theNode->addInertiaLoadSensitivityToUnbalance(*uDotDotG, 1.0,  somethingRandomInMotions);
+    theNode->addInertiaLoadSensitivityToUnbalance(accel, 1.0, !massSensitivity);
 
-
+  // the inertia load of an element is put on its nodes, for which only the mass
+  // matrix of the element is needed
   ElementIter &theElements = theDomain->getElements();
   Element *theElement;
-  while ((theElement = theElements()) != 0) 
-	theElement->addInertiaLoadSensitivityToUnbalance(*uDotDotG,  somethingRandomInMotions);
+  while ((theElement = theElements()) != 0) {
+    if (theElement->isSubdomain() || !theElement->isActive())
+      continue;
+
+    // the elements know the active parameter and do not use the gradient index
+    const Matrix &M = massSensitivity ? theElement->getMassSensitivity(0) : theElement->getMass();
+    const int numDOF = M.noRows();
+
+    bool zero = true;
+    for (int j=0; j<numDOF && zero; j++)
+      for (int i=0; i<numDOF && zero; i++)
+	if (M(i,j) != 0.0)
+	  zero = false;
+    if (zero)
+      continue;
+
+    Node **theEleNodes = theElement->getNodePtrs();
+    const int numNodes = theElement->getNumExternalNodes();
+    int size = 0;
+    for (int n=0; n<numNodes; n++)
+      size += theEleNodes[n]->getNumberDOF();
+    if (size != numDOF) {
+      opserr << "WARNING EarthquakePattern::addInertiaLoadSensitivity - mass matrix of element "
+	     << theElement->getTag() << " does not match its nodes" << endln;
+      continue;
+    }
+
+    Vector Ra(numDOF);
+    int loc = 0;
+    for (int n=0; n<numNodes; n++) {
+      const Vector &nodeRa = theEleNodes[n]->getRV(accel);
+      for (int i=0; i<nodeRa.Size(); i++)
+	Ra(loc++) = nodeRa(i);
+    }
+
+    Vector load(numDOF);
+    load.addMatrixVector(0.0, M, Ra, -1.0);
+
+    loc = 0;
+    for (int n=0; n<numNodes; n++) {
+      Vector nodeLoad(theEleNodes[n]->getNumberDOF());
+      for (int i=0; i<nodeLoad.Size(); i++)
+	nodeLoad(i) = load(loc++);
+      theEleNodes[n]->addUnbalancedLoad(nodeLoad);
+    }
+  }
 }
     
 int

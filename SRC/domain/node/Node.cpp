@@ -1256,10 +1256,10 @@ Node::getDampSensitivity(void)
       theMatrices[index]->Zero();
       return *theMatrices[index];
     } else {
+      // the damping is alphaM*mass, see getDamp()
       Matrix &result = *theMatrices[index];
-	  result.Zero();
-      //result = *mass;
-      //result *= alphaM;
+      result = this->getMassSensitivity();
+      result *= alphaM;
       return result;
     } 
 }

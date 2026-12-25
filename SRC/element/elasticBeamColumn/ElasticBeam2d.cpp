@@ -1882,9 +1882,9 @@ ElasticBeam2d::updateParameter (int parameterID, Information &info)
 // DDM sensitivity with respect to the element parameters set by
 // setParameter(): E (id 1), A (2), I (3), rho (4), G (6) and Av (7).
 // The element is linear elastic, so the conditional derivative of the basic
-// forces is dq = dkb*v + dq0 and there is no history to commit.  Not
-// included: sensitivity of inertia loads from rho (addInertiaLoadToUnbalance)
-// and of node coordinates (shape sensitivity).
+// forces is dq = dkb*v + dq0 and there is no history to commit.  The
+// sensitivity of inertia loads from rho is added by EarthquakePattern.  Not
+// included: sensitivity of node coordinates (shape sensitivity).
 
 int
 ElasticBeam2d::activateParameter(int passedParameterID)

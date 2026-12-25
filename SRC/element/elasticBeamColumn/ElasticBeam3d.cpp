@@ -2099,9 +2099,9 @@ ElasticBeam3d::updateParameter (int parameterID, Information &info)
 // derivative of the basic forces is dq = dkb*v + dq0 and there is no history
 // to commit.  The derivatives follow getResistingForce(), getTangentStiff()
 // and getInitialStiff() exactly as they are written, including the moment
-// releases about z, for which getInitialStiff() has no shear factor.  Not
-// included: sensitivity of inertia loads from rho (addInertiaLoadToUnbalance)
-// and of node coordinates (shape sensitivity).
+// releases about z, for which getInitialStiff() has no shear factor.  The
+// sensitivity of inertia loads from rho is added by EarthquakePattern.  Not
+// included: sensitivity of node coordinates (shape sensitivity).
 
 int
 ElasticBeam3d::activateParameter(int passedParameterID)

@@ -225,7 +225,7 @@ DiscretizedRandomProcessSeries::getFactorSensitivity(double time)
 	// So, do the same thing as above, just set x(i-1) equal to 1.0
 	// for i==parameterID
 
-	if (time == 0.0) {
+	if (time == 0.0 || parameterID == 0) {
 		return 0.0;
 	}
 	else if (randomVariables == 0 || kickInTimes == 0) {
