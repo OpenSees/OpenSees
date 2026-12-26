@@ -88,7 +88,8 @@ using std::ios;
 
 #include <packages.h>
 
-extern void *OPS_ElasticSection(void);
+extern void *OPS_ElasticSection2d(void);
+extern void *OPS_ElasticSection3d(void);
 extern void *OPS_ElasticBDShearSection2d(void);
 extern void *OPS_ElasticWarpingShearSection2d();
 extern void *OPS_ElasticTubeSection3d(void);
@@ -170,7 +171,8 @@ TclModelBuilderSectionCommand (ClientData clientData, Tcl_Interp *interp, int ar
 
     // Check argv[1] for section type
     if (strcmp(argv[1],"Elastic") == 0) {
-      void *theMat = OPS_ElasticSection();
+      int NDM = theTclBuilder->getNDM();
+      void *theMat = NDM == 2 ? OPS_ElasticSection2d() : OPS_ElasticSection3d();
       if (theMat != 0) 
 	theSection = (SectionForceDeformation *)theMat;
       else 
