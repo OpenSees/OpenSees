@@ -54,12 +54,32 @@
 
 #include <math.h>
 #include <stdlib.h>
+#include <cstring>
 
 
 // initialize the class wide variables
 Matrix ElasticTimoshenkoBeam2d::theMatrix(6,6);
 Vector ElasticTimoshenkoBeam2d::theVector(6);
 
+
+// The element computes geometric stiffness internally, using the coordinate
+// transformation for the initial geometry only. A negative flag requests
+// the historical default based on the transformation; explicit flags win.
+static int resolveGeometry(CrdTransf &transf, int flag, int tag)
+{
+    const char *type = transf.getClassType();
+    const bool corot = std::strncmp(type, "Corot", 5) == 0;
+    if (flag < 0)
+        flag = (std::strncmp(type, "PDelta", 6) == 0 || corot) ? 1 : 0;
+
+    if (corot) {
+        opserr << "WARNING ElasticTimoshenkoBeam2d " << tag
+               << ": Corotational transformation is not supported; "
+               << (flag ? "using internal geometric stiffness." : "using geometrically linear response.")
+               << endln;
+    }
+    return flag;
+}
 
 void *OPS_ElasticTimoshenkoBeam2d()
 {
@@ -77,7 +97,7 @@ void *OPS_ElasticTimoshenkoBeam2d()
     int transfTag;
     double mass = 0.0;
     int cMass = 0;
-    int geomNonlinear = 0;
+    int geomNonlinear = -1; // infer from transformation unless explicitly set
     bool section = false;
     int sectionTag = -1;
     int numData = 0;
@@ -109,9 +129,14 @@ void *OPS_ElasticTimoshenkoBeam2d()
 	numOptionalArgs++;	
 	cMass = 1;
       }
-      else if (type == "-geomNonlinear") {
-	numOptionalArgs++;	
-	geomNonlinear = 1;
+      else if (type == "-geomNonlinear" || type == "-geomLinear") {
+        const int flag = (type == "-geomNonlinear") ? 1 : 0;
+        if (geomNonlinear >= 0 && geomNonlinear != flag) {
+            opserr << "ERROR ElasticTimoshenkoBeam2d: -geomLinear and -geomNonlinear are mutually exclusive." << endln;
+            return 0;
+        }
+        numOptionalArgs++;
+        geomNonlinear = flag;
       }      
     }
 
@@ -122,7 +147,7 @@ void *OPS_ElasticTimoshenkoBeam2d()
 
     
     if (numArgs != 9 && numArgs != 5)  {
-        opserr << "ERROR not enough args provided, want: element ElasticTimoshenkoBeam2d $tag $iNode $jNode <$E $G $A $Iz $Avy>or<$sectionTag> $transTag <-mass $m> <-cMass> \n";
+        opserr << "ERROR not enough args provided, want: element ElasticTimoshenkoBeam2d $tag $iNode $jNode <$E $G $A $Iz $Avy>or<$sectionTag> $transTag <-mass $m> <-cMass> <-geomNonlinear|-geomLinear> \n";
         return 0;
     }
 
@@ -212,23 +237,8 @@ ElasticTimoshenkoBeam2d::ElasticTimoshenkoBeam2d(int tag, int Nd1, int Nd2,
         exit(-1);
     }
 
-    // Now reading geometric nonlinear flag from user input
-    //
-    /*
-    // get coordinate transformation type and save flag
-    if (strncmp(theCoordTransf->getClassType(),"Linear",6) == 0)  {
-        nlGeo = 0;
-    } else if (strncmp(theCoordTransf->getClassType(),"PDelta",6) == 0)  {
-        nlGeo = 1;
-    } else if (strncmp(theCoordTransf->getClassType(),"Corot",5) == 0)  {
-        nlGeo = 1;
-        opserr << "\nWARNING ElasticTimoshenkoBeam2d::ElasticTimoshenkoBeam2d()"
-            << " - Element: " << this->getTag() << endln
-            << "Unsupported Corotational transformation assigned.\n"
-            << "Using PDelta transformation instead.\n";
-    }
-    */
-    
+    nlGeo = resolveGeometry(*theCoordTransf, nlGeo, this->getTag());
+
     // zero fixed end forces vector
     ql0.Zero();
 }
@@ -311,6 +321,8 @@ ElasticTimoshenkoBeam2d::ElasticTimoshenkoBeam2d(int tag, int Nd1, int Nd2,
     exit(-1);
   }
   
+  nlGeo = resolveGeometry(*theCoordTransf, nlGeo, this->getTag());
+
   // zero fixed end forces vector
   ql0.Zero();
 }
@@ -665,7 +677,10 @@ int ElasticTimoshenkoBeam2d::sendSelf(int commitTag, Channel &sChannel)
     data(6) = Iz;
     data(7) = Avy;
     data(8) = rho;
-    data(9) = cMass;
+    // Keep the existing vector length and cMass in the integer part.
+    // The exact binary fractions 1/4 and 1/2 encode linear/nonlinear
+    // geometry. Older receivers truncate to int and still get cMass.
+    data(9) = (cMass != 0 ? 1.0 : 0.0) + (nlGeo == 1 ? 0.5 : 0.25);
     data(10) = alphaM;
     data(11) = betaK;
     data(12) = betaK0;
@@ -720,6 +735,10 @@ int ElasticTimoshenkoBeam2d::recvSelf(int commitTag, Channel &rChannel,
     Avy = data(7);
     rho = data(8);
     cMass = (int)data(9);
+    const double geometry = data(9) - cMass;
+    // Old records stored only the integer cMass. Their geometry flag
+    // is not recoverable; infer it from the transformation as before.
+    nlGeo = geometry == 0.5 ? 1 : (geometry == 0.25 ? 0 : -1);
     alphaM = data(10);
     betaK  = data(11);
     betaK0 = data(12);
@@ -754,19 +773,8 @@ int ElasticTimoshenkoBeam2d::recvSelf(int commitTag, Channel &rChannel,
         return res;
     }
     
-    // get coordinate transformation type and save flag
-    if (strncmp(theCoordTransf->getClassType(),"Linear",6) == 0)  {
-        nlGeo = 0;
-    } else if (strncmp(theCoordTransf->getClassType(),"PDelta",6) == 0)  {
-        nlGeo = 1;
-    } else if (strncmp(theCoordTransf->getClassType(),"Corot",5) == 0)  {
-        nlGeo = 1;
-        opserr << "\nWARNING ElasticTimoshenkoBeam2d::recvSelf()"
-            << " - Element: " << this->getTag() << endln
-            << "Unsupported Corotational transformation assigned.\n"
-            << "Using PDelta transformation instead.\n";
-    }
-    
+    nlGeo = resolveGeometry(*theCoordTransf, nlGeo, this->getTag());
+
     // revert the CoordTransf to its last committed state
     theCoordTransf->revertToLastCommit();
     
