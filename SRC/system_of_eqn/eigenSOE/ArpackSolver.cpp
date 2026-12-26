@@ -67,7 +67,7 @@ static int sizeWork = 0;
 
 ArpackSolver::ArpackSolver()
 :EigenSolver(EigenSOLVER_TAGS_ArpackSolver),
- theSOE(0), numModesMax(0), numMode(0), size(0),
+ theSOE(0), numModesMax(0), sizeAlloc(0), numMode(0), size(0),
  eigenvalues(0), eigenvectors(0), 
  v(0), workl(0), workd(0), resid(0), select(0)
 {
@@ -160,7 +160,9 @@ ArpackSolver::solve(int numModes, bool generalized, bool findSmallest)
   
   // set up the space for ARPACK functions.
   // this is done each time method is called!! .. this needs to be cleaned up
-  if (numModes > numModesMax) {
+  // the arrays depend on n as well as on the number of modes: reallocate when the size
+  // changes too (e.g. more equations than at the last eigen), or ARPACK writes past them
+  if (numModes > numModesMax || n != sizeAlloc) {
     
     if (v != 0) delete [] v;
     if (workl != 0) delete [] workl;
@@ -187,6 +189,7 @@ ArpackSolver::solve(int numModes, bool generalized, bool findSmallest)
       v[i] = 0;
     
     numModesMax = numModes;
+    sizeAlloc = n;
   }
 
   char which[3];
