@@ -38,7 +38,8 @@ class ElasticShearSection3d : public SectionForceDeformation
 {
  public:
   ElasticShearSection3d(int tag, double E, double A, double Iz, 
-			double Iy, double G, double J, double alphaY, double alphaZ);
+			double Iy, double G, double J,
+			double alphaY, double alphaZ, double Izy = 0.0);
   ElasticShearSection3d(void);
   ~ElasticShearSection3d(void);
   
@@ -78,7 +79,7 @@ class ElasticShearSection3d : public SectionForceDeformation
   
  private:
   
-  double E, A, Iz, Iy, G, J, alphaY, alphaZ;
+  double E, A, Iz, Iy, G, J, alphaY, alphaZ, Izy;
   
   Vector e;			// section trial deformations
   

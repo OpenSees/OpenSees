@@ -39,33 +39,10 @@ Vector ElasticShearSection3d::s(6);
 Matrix ElasticShearSection3d::ks(6,6);
 ID ElasticShearSection3d::code(6);
 
-void* OPS_ElasticShearSection3d()
-{
-    if(OPS_GetNumRemainingInputArgs() < 9) {
-	opserr<<"insufficient arguments for ealstic shear 3d section\n";
-	return 0;
-    }
-
-    // get tag
-    int tag;
-    int numData = 1;
-    if(OPS_GetIntInput(&numData,&tag) < 0) return 0;
-
-    // get data
-    numData = 8;
-    double data[8];
-    if(OPS_GetDoubleInput(&numData,&data[0]) < 0) return 0;
-
-    return new ElasticShearSection3d(tag,data[0],data[1],data[2],
-				     data[3],data[4],data[5],data[6],
-				     data[7]);
-}
-
-
 ElasticShearSection3d::ElasticShearSection3d(void)
 :SectionForceDeformation(0, SEC_TAG_ElasticShear3d),
  E(0.0), A(0.0), Iz(0.0), Iy(0.0), G(0.0), J(0.0),
- alphaY(0.0), alphaZ(0.0), e(6)
+ alphaY(0.0), alphaZ(0.0), Izy(0.0), e(6)
 {
     if (code(0) != SECTION_RESPONSE_P) {
 	code(0) = SECTION_RESPONSE_P;	// P is the first quantity
@@ -79,10 +56,10 @@ ElasticShearSection3d::ElasticShearSection3d(void)
 
 ElasticShearSection3d::ElasticShearSection3d
 (int tag, double E_in, double A_in, double Iz_in, double Iy_in,
- double G_in, double J_in, double alphaY_in, double alphaZ_in)
+ double G_in, double J_in, double alphaY_in, double alphaZ_in, double Izy_in)
 :SectionForceDeformation(tag, SEC_TAG_ElasticShear3d),
  E(E_in), A(A_in), Iz(Iz_in), Iy(Iy_in), G(G_in), J(J_in),
- alphaY(alphaY_in), alphaZ(alphaZ_in), e(6)
+ alphaY(alphaY_in), alphaZ(alphaZ_in), Izy(Izy_in), e(6)
 {
     if (E <= 0.0)  {
       opserr << "ElasticShearSection3d::ElasticShearSection3d -- Input E <= 0.0\n";
@@ -167,8 +144,8 @@ const Vector &
 ElasticShearSection3d::getStressResultant (void)
 {
   s(0) = E*A*e(0);
-  s(1) = E*Iz*e(1);
-  s(3) = E*Iy*e(3);
+  s(1) = E*(Iz*e(1) + Izy*e(3));
+  s(3) = E*(Iy*e(3) + Izy*e(1));
   s(5) = G*J*e(5);
 
   double GA = G*A;
@@ -185,6 +162,8 @@ ElasticShearSection3d::getSectionTangent(void)
   ks(1,1) = E*Iz;
   ks(3,3) = E*Iy;
   ks(5,5) = G*J;
+
+  ks(1,3) = ks(3,1) = E*Izy;
   
   double GA = G*A;
   ks(2,2) = GA*alphaY;
@@ -196,24 +175,18 @@ ElasticShearSection3d::getSectionTangent(void)
 const Matrix &
 ElasticShearSection3d::getInitialTangent(void)
 {
-  ks(0,0) = E*A;
-  ks(1,1) = E*Iz;
-  ks(3,3) = E*Iy;
-  ks(5,5) = G*J;
-  
-  double GA = G*A;
-  ks(2,2) = GA*alphaY;
-  ks(4,4) = GA*alphaZ;
-  
-  return ks;
+  return this->getSectionTangent();
 }
 
 const Matrix &
 ElasticShearSection3d::getSectionFlexibility (void)
 {
   ks(0,0) = 1.0/(E*A);
-  ks(1,1) = 1.0/(E*Iz);
-  ks(3,3) = 1.0/(E*Iy);
+  double det = Iz*Iy - Izy*Izy;
+  det = 1.0/(E*det);
+  ks(1,1) = det*Iy; // 1.0/E*Iy/det;
+  ks(3,3) = det*Iz; // 1.0/E*Iz/det;
+  ks(1,3) = ks(3,1) = -det*Izy; // -1.0/E*Izy/det;
   ks(5,5) = 1.0/(G*J);
 
   double oneOverGA = 1.0/(G*A);
@@ -226,16 +199,7 @@ ElasticShearSection3d::getSectionFlexibility (void)
 const Matrix &
 ElasticShearSection3d::getInitialFlexibility (void)
 {
-  ks(0,0) = 1.0/(E*A);
-  ks(1,1) = 1.0/(E*Iz);
-  ks(3,3) = 1.0/(E*Iy);
-  ks(5,5) = 1.0/(G*J);
-
-  double oneOverGA = 1.0/(G*A);
-  ks(2,2) = oneOverGA/alphaY;
-  ks(4,4) = oneOverGA/alphaZ;
-
-  return ks;
+  return this->getSectionFlexibility();
 }
 
 SectionForceDeformation*
@@ -244,7 +208,7 @@ ElasticShearSection3d::getCopy ()
     // Make a copy of the hinge
     ElasticShearSection3d *theCopy =
 	new ElasticShearSection3d (this->getTag(), E, A, Iz, Iy,
-                               G, J, alphaY, alphaZ);
+				   G, J, alphaY, alphaZ, Izy);
 
     theCopy->parameterID = parameterID;
 
@@ -268,7 +232,7 @@ ElasticShearSection3d::sendSelf(int commitTag, Channel &theChannel)
 {
     int res = 0;
 
-    static Vector data(9);
+    static Vector data(10);
 
     int dataTag = this->getDbTag();
     
@@ -281,6 +245,7 @@ ElasticShearSection3d::sendSelf(int commitTag, Channel &theChannel)
     data(6) = J;
     data(7) = alphaY;
     data(8) = alphaZ;
+    data(9) = Izy;
     
     res += theChannel.sendVector(dataTag, commitTag, data);
     if(res < 0) {
@@ -297,7 +262,7 @@ ElasticShearSection3d::recvSelf(int commitTag, Channel &theChannel,
 {
     int res = 0;
     
-    static Vector data(9);
+    static Vector data(10);
 
     int dataTag = this->getDbTag();
 
@@ -316,6 +281,7 @@ ElasticShearSection3d::recvSelf(int commitTag, Channel &theChannel,
     J = data(6);
     alphaY = data(7);
     alphaZ = data(8);
+    Izy = data(9);
 
     return res;
 }
@@ -388,6 +354,10 @@ ElasticShearSection3d::setParameter(const char **argv, int argc, Parameter &para
 	  param.setValue(alphaZ);
     return param.addObject(8, this);
   }
+  if (strcmp(argv[0],"Izy") == 0 || strcmp(argv[0],"Ixy") == 0) {
+	  param.setValue(Izy);
+    return param.addObject(9, this);
+  }  
   return -1;
 }
 
@@ -410,6 +380,8 @@ ElasticShearSection3d::updateParameter(int paramID, Information &info)
     alphaY = info.theDouble;
   if (paramID == 8)
     alphaZ = info.theDouble;
+  if (paramID == 9)
+    Izy = info.theDouble;  
 
   return 0;
 }
@@ -430,8 +402,8 @@ ElasticShearSection3d::getStressResultantSensitivity(int gradIndex,
 
   if (parameterID == 1) { // E
     s(0) = A*e(0);
-    s(1) = Iz*e(1);
-    s(3) = Iy*e(3);
+    s(1) = Iz*e(1) + Izy*e(3);
+    s(3) = Iy*e(3) + Izy*e(1);
   }
   if (parameterID == 2) { // A
     s(0) = E*e(0);
@@ -453,7 +425,11 @@ ElasticShearSection3d::getStressResultantSensitivity(int gradIndex,
     s(2) = G*A*e(2);
   if (parameterID == 8) // alphaZ
     s(4) = G*A*e(4);
-
+  if (parameterID == 9) { // Izy
+    s(1) = E*e(3);
+    s(3) = E*e(1);    
+  }
+  
   return s;
 }
 
