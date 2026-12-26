@@ -2034,21 +2034,58 @@ PartitionedDomain::getElementResponse(int eleTag, const char **argv, int argc) {
 }
 
 int
-PartitionedDomain::calculateNodalReactions(bool inclInertia)
+PartitionedDomain::calculateNodalReactions(int flag)
 {
-  int res = this->Domain::calculateNodalReactions(inclInertia);
+  // nodes of this domain: nodal term (loads, inertia) + elements kept here
+  int res = this->Domain::calculateNodalReactions(flag);
 
-  // do the same for all the subdomains
-  /*
   if (theSubdomains != 0) {
     ArrayOfTaggedObjectsIter theSubsIter(*theSubdomains);
     TaggedObject *theObject;
     while ((theObject = theSubsIter()) != 0) {
       Subdomain *theSub = (Subdomain *)theObject;
-      res += theSub->calculateNodalReactions(inclInertia);
+
+      // each subdomain computes the reactions at its own nodes; getNodeResponse()
+      // reads the nodes internal to a subdomain from there. A one-way message: this
+      // is also called by recorders during commit, when a subdomain's own recorders
+      // may already have sent their data here, so nothing may be received now
+      res += theSub->calculateNodalReactions(flag);
     }
   }
-  */
+
+  return res;
+}
+
+int
+PartitionedDomain::addSubdomainBoundaryReactions(void)
+{
+  // Call right after calculateNodalReactions(), from a point where no other message
+  // from a subdomain can be pending (the `reactions` command; NOT from a recorder:
+  // in commit a subdomain's recorders send their data here unasked, and the replies
+  // read below would receive that data instead -> MPI "Message truncated").
+  int res = 0;
+
+  if (theSubdomains != 0) {
+    ArrayOfTaggedObjectsIter theSubsIter(*theSubdomains);
+    TaggedObject *theObject;
+    while ((theObject = theSubsIter()) != 0) {
+      Subdomain *theSub = (Subdomain *)theObject;
+
+      // a boundary node lives here and as a copy (no mass, no nodal load) in the
+      // subdomain, so the copy's reaction is just the subdomain's element forces:
+      // add it to the node here so that it holds the full reaction
+      const ID &extNodes = theSub->getExternalNodes();
+      for (int i=0; i<extNodes.Size(); i++) {
+	Node *theNode = this->Domain::getNode(extNodes(i));
+	if (theNode == 0)
+	  continue;
+	const Vector *subReaction = theSub->getNodeResponse(extNodes(i), Reaction);
+	if (subReaction != 0)
+	  theNode->addReactionForce(*subReaction, 1.0);
+      }
+    }
+  }
+
   return res;
 }
 
