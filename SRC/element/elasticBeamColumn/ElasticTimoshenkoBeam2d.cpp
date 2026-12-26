@@ -38,6 +38,7 @@
 // 
 
 #include <ElasticTimoshenkoBeam2d.h>
+#include <ElasticBeamCommon.h>
 
 #include <Domain.h>
 #include <Node.h>
@@ -527,6 +528,28 @@ void ElasticTimoshenkoBeam2d::zeroLoad()
 }
 
 
+// Adds the fixed-end forces of an element load to ql0 (local system).  NI and
+// NJ are the parts of the axial load carried to nodes I and J, V1 and V2 the
+// simply supported reactions of the transverse load (in the sense of the
+// load), and M1 and M2 its Euler-Bernoulli fixed-end moments in the basic
+// system.  The moments are turned into the shear-deformable ones with phi, see
+// elasticBeamEndMoments(); the end shears then follow from equilibrium.
+static void addFixedEndForces(Vector &ql0, double L, double phi,
+                              double NI, double NJ, double V1, double V2,
+                              double M1, double M2)
+{
+    elasticBeamEndMoments(M1, M2, phi, 0);
+    double V = (M1 + M2)/L;
+    
+    ql0(0) -= NI;
+    ql0(1) += V - V1;
+    ql0(2) += M1;
+    ql0(3) -= NJ;
+    ql0(4) -= V + V2;
+    ql0(5) += M2;
+}
+
+
 int ElasticTimoshenkoBeam2d::addLoad(ElementalLoad *load, double loadFactor)
 {
     int type;
@@ -547,6 +570,57 @@ int ElasticTimoshenkoBeam2d::addLoad(ElementalLoad *load, double loadFactor)
         ql0(3) -= P;
         ql0(4) -= V;
         ql0(5) += M;
+    }
+    
+    else if (type == LOAD_TAG_Beam2dPointLoad) {
+        double P = data(0)*loadFactor;  // Transverse (+ve upward)
+        double N = data(1)*loadFactor;  // Axial (+ve from node I to J)
+        double aOverL = data(2);
+    
+        if (aOverL < 0.0 || aOverL > 1.0)
+            return 0;
+    
+        double a = aOverL*L;
+        double b = L - a;
+    
+        // simply supported reactions and Euler-Bernoulli fixed-end moments
+        double V1 = P*(1.0 - aOverL);
+        double V2 = P*aOverL;
+        double M1 = -a*b*b*P/(L*L);
+        double M2 = a*a*b*P/(L*L);
+    
+        addFixedEndForces(ql0, L, phi, N*(1.0 - aOverL), N*aOverL, V1, V2, M1, M2);
+    }
+    
+    else if (type == LOAD_TAG_Beam2dPartialUniformLoad) {
+        double wta = data(0)*loadFactor;  // Transverse at a (+ve upward)
+        double wtb = data(1)*loadFactor;  // Transverse at b
+        double waa = data(2)*loadFactor;  // Axial at a (+ve from node I to J)
+        double wab = data(3)*loadFactor;  // Axial at b
+        double a = data(4)*L;
+        double b = data(5)*L;
+    
+        // The loads vary linearly from a to b.  The integrands below are then
+        // polynomials of degree 4 at most, which three-point Gauss-Legendre
+        // quadrature integrates exactly.
+        static const double xi[3] = {-sqrt(0.6), 0.0, sqrt(0.6)};
+        static const double wi[3] = {5.0/9.0, 8.0/9.0, 5.0/9.0};
+        double NI = 0.0, NJ = 0.0, V1 = 0.0, V2 = 0.0, M1 = 0.0, M2 = 0.0;
+        for (int i = 0; i < 3; i++) {
+            double s = 0.5*(1.0 + xi[i]);  // 0 at a, 1 at b
+            double x = a + s*(b - a);
+            double dx = 0.5*wi[i]*(b - a);
+            double wt = (wta + s*(wtb - wta))*dx;
+            double wa = (waa + s*(wab - waa))*dx;
+            NI += wa*(L - x)/L;
+            NJ += wa*x/L;
+            V1 += wt*(L - x)/L;
+            V2 += wt*x/L;
+            M1 -= wt*x*(L - x)*(L - x)/(L*L);
+            M2 += wt*x*x*(L - x)/(L*L);
+        }
+    
+        addFixedEndForces(ql0, L, phi, NI, NJ, V1, V2, M1, M2);
     }
     
     else {
