@@ -88,6 +88,10 @@ public:
 	const Matrix &getInitialStiff(void);
 	const Matrix &getMass(void);
 
+	// Methods to Apply Element Loads; base class: Element
+	void zeroLoad(void);
+	int addLoad(ElementalLoad *theLoad, double loadFactor);
+
 	// Methods to Obtain Resisting Forces; base class: Element
 	const Vector &getResistingForce(void);
 	const Vector &getResistingForceIncInertia(void);
@@ -161,6 +165,9 @@ private:
 	Vector *d_nl_tot_commit; // committed nonlocal strains
 	Vector *F_ms;			// section forces
 	Vector *F_ms_commit;		// committed section forces
+	Vector *s_p;			// section forces due to element loads (simply supported basic system)
+	Vector *s_p_commit;		// committed section forces due to element loads
+	Vector p0;				// end reactions due to element loads
 	Vector k_init;			// element's initial basic stiffness matrix's diagonal
 	Vector *flex_ms_init;	// sections' flexibility matrix's diagonal
 	Vector *trial_change;
@@ -187,7 +194,7 @@ private:
 	double weightedNorm(const Vector &W, const Vector &V, bool sqRt = true);
 
 	bool qConvergence(const int &iter, const Vector &qt, const Vector &dnl_tot, Vector &Dq, double &dqNorm);
-	bool fConvergence(const int &iter, const Vector &Qt, Vector &DF_ms, double &dfNorm);
+	bool fConvergence(const int &iter, const Vector &Qt, const Vector &Sp, Vector &DF_ms, double &dfNorm);
 
 	// Static Class Wide Variables
 	static Matrix theMatrix;

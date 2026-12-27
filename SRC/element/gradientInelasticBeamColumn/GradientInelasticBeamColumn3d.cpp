@@ -43,6 +43,7 @@
 #include <FEM_ObjectBroker.h>
 #include <Renderer.h>
 #include <Information.h>
+#include <ElementalLoad.h>
 #include <ElementResponse.h>
 
 #include <NewtonCotesBeamIntegration.h>
@@ -228,7 +229,7 @@ GradientInelasticBeamColumn3d::GradientInelasticBeamColumn3d(int tag, int nodeI,
 	B_q(0), B_Q(0), B_q_H_inv_init(0), K0(0),
 	J(0), J_init(0), J_commit(0),
 	k_init(6), flex_ms_init(0), trial_change(0), max_trial_change(0),
-	initialFlag(0), Q(6), Q_commit(6),
+	initialFlag(0), Q(6), Q_commit(6), s_p(0), s_p_commit(0), p0(5),
 	d_sec(0), d_sec_commit(0), d_tot(0), d_tot_commit(0), d_nl_tot(0), d_nl_tot_commit(0),
 	F_ms(0), F_ms_commit(0),
 	iterNo(0), strIterNo(0), totStrIterNo(0), commitNo(0), iters(3)
@@ -316,6 +317,9 @@ GradientInelasticBeamColumn3d::GradientInelasticBeamColumn3d(int tag, int nodeI,
 	F_ms = new Vector(numSections * secOrder);
 	F_ms_commit = new Vector(numSections * secOrder);
 
+	s_p = new Vector(numSections * secOrder);
+	s_p_commit = new Vector(numSections * secOrder);
+
 	// Get Copy of Coordinate Transformation Method 
 	crdTransf = CT.getCopy3d();
 
@@ -345,7 +349,7 @@ GradientInelasticBeamColumn3d::GradientInelasticBeamColumn3d()
 	beamIntegr(0), crdTransf(0), lc(0.0),
 	maxIters(0), minTol(0.0), maxTol(0.0), F_tol_q(0.0), F_tol_f_ms(0.0), correctionControl(0),
 	L(0.0), secOrder(0),
-	initialFlag(0), Q(6), Q_commit(6),
+	initialFlag(0), Q(6), Q_commit(6), s_p(0), s_p_commit(0), p0(5),
 	d_sec(0), d_sec_commit(0)
 	// complete
 {
@@ -414,6 +418,12 @@ GradientInelasticBeamColumn3d::~GradientInelasticBeamColumn3d()
 	
 	if (F_ms_commit != 0)
 		delete F_ms_commit;
+
+	if (s_p != 0)
+		delete s_p;
+
+	if (s_p_commit != 0)
+		delete s_p_commit;
 	
 	if (K0 != 0)
 		delete K0;
@@ -599,6 +609,8 @@ GradientInelasticBeamColumn3d::setDomain(Domain *theDomain)
 		F_ms->Zero();
 		F_ms_commit->Zero();
 
+		s_p_commit->Zero();
+
 		// Compute H_inv and B_q_H_inv
 		if (H_init->Invert(*H_inv) < 0) {
 			opserr << "WARNING! GradientInelasticBeamColumn3d::setDomain() - element: " << this->getTag() << " - could not invert H matrix\n";
@@ -723,6 +735,141 @@ GradientInelasticBeamColumn3d::getNumDOF(void)
 	return 12;
 }
 
+// Definition of Methods Dealing with Element Loads
+void
+GradientInelasticBeamColumn3d::zeroLoad(void)
+{
+	s_p->Zero();
+	p0.Zero();
+}
+
+int
+GradientInelasticBeamColumn3d::addLoad(ElementalLoad *theLoad, double loadFactor)
+{
+	// Accumulates the section forces, {s_p}, and the end reactions, {p0}, of the
+	// simply supported basic system, so that {F_ms} = [B_Q]{Q} + {s_p}
+	int type;
+	const Vector &data = theLoad->getData(type, loadFactor);
+
+	double wya = 0.0, wyb = 0.0, waa = 0.0, wab = 0.0;	// distributed loads at a and b
+	double Py = 0.0, N = 0.0;							// point loads at a
+	double wza = 0.0, wzb = 0.0, Pz = 0.0;
+	double a = 0.0, b = L;
+	bool point = false;
+
+	if (type == LOAD_TAG_Beam3dUniformLoad) {
+		// uniform load over the whole element: a = 0, b = L
+		wya = wyb = data(0) * loadFactor;
+		wza = wzb = data(1) * loadFactor;
+		waa = wab = data(2) * loadFactor;
+	}
+	else if (type == LOAD_TAG_Beam3dPartialUniformLoad) {
+		wya = data(0) * loadFactor;
+		wza = data(1) * loadFactor;
+		waa = data(2) * loadFactor;
+		a = data(3) * L;
+		b = data(4) * L;
+		wyb = data(5) * loadFactor;
+		wzb = data(6) * loadFactor;
+		wab = data(7) * loadFactor;
+	}
+	else if (type == LOAD_TAG_Beam3dPointLoad) {
+		point = true;
+		Py = data(0) * loadFactor;
+		Pz = data(1) * loadFactor;
+		N = data(2) * loadFactor;
+		a = b = data(3) * L;
+	}
+	else {
+		opserr << "WARNING! GradientInelasticBeamColumn3d::addLoad() - element: " << this->getTag() << " - load type " << type << " is not supported\n";
+		return -1;
+	}
+
+	if (a < 0.0 || b > L || b < a) {
+		opserr << "WARNING! GradientInelasticBeamColumn3d::addLoad() - element: " << this->getTag() << " - load is outside of the element\n";
+		return -1;
+	}
+
+	// Resultants, their moments about end 1 and the end reactions
+	const double c = b - a;
+	double Fa = N + 0.5 * (waa + wab) * c;
+	double Fy = Py + 0.5 * (wya + wyb) * c;
+	double VyJ = (Py * a + 0.5 * wya * c * (a + b) + 0.5 * (wyb - wya) * c * (a + 2.0 / 3.0 * c)) / L;
+	double VyI = Fy - VyJ;
+
+	p0(0) -= Fa;
+	p0(1) -= VyI;
+	p0(2) -= VyJ;
+
+	double Fz = Pz + 0.5 * (wza + wzb) * c;
+	double VzJ = (Pz * a + 0.5 * wza * c * (a + b) + 0.5 * (wzb - wza) * c * (a + 2.0 / 3.0 * c)) / L;
+	double VzI = Fz - VzJ;
+
+	p0(3) -= VzI;
+	p0(4) -= VzJ;
+
+	double *secX = new double[numSections];
+	beamIntegr->getSectionLocations(numSections, L, secX);	// relative locations of sections (x/L)
+
+	for (int j = 0; j < numSections; j++) {
+		const ID &code = sections[j]->getType();
+		double x = L * secX[j];
+
+		// Load acting between end 1 and x: resultants (A, Y, Z) and moments about x (MY, MZ)
+		double A = 0.0, Y = 0.0, MY = 0.0;
+		double Z = 0.0, MZ = 0.0;
+
+		if (point) {
+			if (x > a) {
+				A = N;
+				Y = Py;
+				MY = Py * (x - a);
+				Z = Pz;
+				MZ = Pz * (x - a);
+			}
+		}
+		else if (x > a && c > 0.0) {
+			double s = fmin(x, b) - a;			// loaded length
+			double e = x - a - s;				// distance from its end to x
+			double g = 0.5 * s * s / c;			// integral of the linear part
+
+			A = waa * s + (wab - waa) * g;
+			Y = wya * s + (wyb - wya) * g;
+			MY = wya * s * (0.5 * s + e) + (wyb - wya) * g * (s / 3.0 + e);
+			Z = wza * s + (wzb - wza) * g;
+			MZ = wza * s * (0.5 * s + e) + (wzb - wza) * g * (s / 3.0 + e);
+		}
+
+		for (int i = 0; i < secOrder; i++) {
+			double &sp = (*s_p)(j * secOrder + i);
+
+			switch (code(i)) {
+			case SECTION_RESPONSE_P:
+				sp += Fa - A;
+				break;
+			case SECTION_RESPONSE_MZ:
+				sp += MY - VyI * x;
+				break;
+			case SECTION_RESPONSE_VY:
+				sp += VyI - Y;		// sign as in [B_Q]
+				break;
+			case SECTION_RESPONSE_MY:
+				sp += VzI * x - MZ;
+				break;
+			case SECTION_RESPONSE_VZ:
+				sp += VzI - Z;		// sign as in [B_Q]
+				break;
+			default:
+				break;
+			}
+		}
+	}
+
+	delete[] secX;
+
+	return 0;
+}
+
 // Definition of Methods Dealing with Element's State
 int
 GradientInelasticBeamColumn3d::commitState(void)
@@ -748,6 +895,7 @@ GradientInelasticBeamColumn3d::commitState(void)
 	*d_nl_tot_commit = *d_nl_tot;
 
 	*F_ms_commit = *F_ms;
+	*s_p_commit = *s_p;
 
 	// Commit Coordinate Transformation Object
 	if ((err = crdTransf->commitState()))
@@ -840,6 +988,9 @@ GradientInelasticBeamColumn3d::revertToStart(void)
 	// Revert Element State Variables to Start
 	Q.Zero();
 	Q_commit.Zero();
+	s_p->Zero();
+	s_p_commit->Zero();
+	p0.Zero();
 
 	// Zero iteration numbers
 	totStrIterNo = 0;
@@ -928,8 +1079,14 @@ GradientInelasticBeamColumn3d::update(void)
 	const Vector &q_inc = crdTransf->getBasicIncrDisp();		// increment from last committed step
 	static Vector q(6);											// trial for each iteration (could be smaller than target)
 
-	if (initialFlag != 0 && q_inc.Norm() <= DBL_EPSILON)
+	// Element loads change the section forces even if the nodes do not move
+	const bool loaded = (s_p->Norm() > 0.0 || s_p_commit->Norm() > 0.0);
+
+	if (initialFlag != 0 && !loaded && q_inc.Norm() <= DBL_EPSILON)
 		return 0;
+
+	Vector s_p_inc = (*s_p) - (*s_p_commit);		// increment from last committed step
+	Vector s_p_r(numSections * secOrder);			// trial for each sub-step
 
 	// Declare Previous Step Variables for Subdivision
 	Vector d_tot_prev(numSections * secOrder);
@@ -973,6 +1130,7 @@ GradientInelasticBeamColumn3d::update(void)
 
 		// Determine Current Trial Basic Displacements
 		q = q_t - (1.0 - r) * q_inc;
+		s_p_r = (*s_p) - (1.0 - r) * s_p_inc;
 
 		//std::cout << "q =      " << q(0) << ", " << q(1) << ", " << q(2) << "\n" << endln;
 
@@ -1039,7 +1197,7 @@ GradientInelasticBeamColumn3d::update(void)
 				// Check Convergence
 				bothConverged = false;
 
-				if (this->qConvergence(iter, q, *d_nl_tot, dq, dq_norm) && this->fConvergence(iter, Q, dF_ms, dF_ms_norm)) {
+				if (this->qConvergence(iter, q, *d_nl_tot, dq, dq_norm) && this->fConvergence(iter, Q, s_p_r, dF_ms, dF_ms_norm)) {
 					bothConverged = true;
 
 					iterNo += iter;
@@ -1223,11 +1381,11 @@ GradientInelasticBeamColumn3d::qConvergence(const int &iter, const Vector &qt, c
 }
 
 bool
-GradientInelasticBeamColumn3d::fConvergence(const int &iter, const Vector &Qt, Vector &DF_ms, double &dfNorm)
+GradientInelasticBeamColumn3d::fConvergence(const int &iter, const Vector &Qt, const Vector &Sp, Vector &DF_ms, double &dfNorm)
 {
 	bool F_ms_converged;
 
-	Vector F_ms_trial = (*B_Q) * Q;
+	Vector F_ms_trial = (*B_Q) * Q + Sp;
 	DF_ms = F_ms_trial - (*F_ms);
 
 	dfNorm = this->weightedNorm(*flex_ms_init, DF_ms);
@@ -1330,12 +1488,8 @@ GradientInelasticBeamColumn3d::getMass(void)
 const Vector &
 GradientInelasticBeamColumn3d::getResistingForce(void)
 {
-	double Q0[6];
-	Vector Q0Vec(Q0, 6);
-	Q0Vec.Zero();
-
 	crdTransf->update();
-	return crdTransf->getGlobalResistingForce(Q, Q0Vec);
+	return crdTransf->getGlobalResistingForce(Q, p0);
 }
 
 const Vector &
@@ -1498,14 +1652,14 @@ GradientInelasticBeamColumn3d::getResponse(int responseID, Information &eleInfo)
 	case 2: // Local Forces
 		theVector.Zero();
 
-		theVector(0) = -Q(0);		// N_1
+		theVector(0) = -Q(0) + p0(0);		// N_1
 		theVector(6) = Q(0);		// N_2
 
-		theVector(3) = (Q(1) + Q(2)) / L;		// Vy_1
-		theVector(9) = -(Q(1) + Q(2)) / L;		// Vy_2
+		theVector(3) = (Q(1) + Q(2)) / L + p0(1);		// Vy_1
+		theVector(9) = -(Q(1) + Q(2)) / L + p0(2);		// Vy_2
 
-		theVector(4) = -(Q(3) + Q(4)) / L;		// Vz_1
-		theVector(10) = (Q(3) + Q(4)) / L;		// Vz_2
+		theVector(4) = -(Q(3) + Q(4)) / L + p0(3);		// Vz_1
+		theVector(10) = (Q(3) + Q(4)) / L + p0(4);		// Vz_2
 
 		theVector(1) = Q(3);		// My_1
 		theVector(7) = Q(4);		// My_2
