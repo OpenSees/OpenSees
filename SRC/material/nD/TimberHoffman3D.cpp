@@ -125,7 +125,7 @@ TimberHoffman3D::TimberHoffman3D()
   C0(6,6), Cdam(6,6), P(6,6), Q0(6), Z(6,6),
   strainTrial(6), stressTrial(6), effectiveStressTrial(6),
   plasticStrainTrial(6),
-  eqpTrial(0.0), damageTTrial(3), damageC1Trial(0.0),
+  eqpTrial(0.0), dLambdaTrial(0.0), damageTTrial(3), damageC1Trial(0.0),
   damageVTrial(3), FmaxTTrial(3), FmaxC1Trial(1.0),
   strainCommit(6), stressCommit(6), effectiveStressCommit(6),
   plasticStrainCommit(6),
@@ -166,7 +166,7 @@ TimberHoffman3D::TimberHoffman3D(
   C0(6,6), Cdam(6,6), P(6,6), Q0(6), Z(6,6),
   strainTrial(6), stressTrial(6), effectiveStressTrial(6),
   plasticStrainTrial(6),
-  eqpTrial(0.0), damageTTrial(3), damageC1Trial(0.0),
+  eqpTrial(0.0), dLambdaTrial(0.0), damageTTrial(3), damageC1Trial(0.0),
   damageVTrial(3), FmaxTTrial(3), FmaxC1Trial(1.0),
   strainCommit(6), stressCommit(6), effectiveStressCommit(6),
   plasticStrainCommit(6),
@@ -208,9 +208,10 @@ void TimberHoffman3D::buildElasticStiffness()
     S(1,2)=-nu32/E3;
     S(2,1)=-nu23/E2;
 
+    // OpenSees order: 11, 22, 33, 12, 23, 31
     S(3,3)=1.0/G12;
-    S(4,4)=1.0/G13;
-    S(5,5)=1.0/G23;
+    S(4,4)=1.0/G23;
+    S(5,5)=1.0/G13;
 
     if (S.Invert(C0) < 0) {
         opserr << "WARNING TimberHoffman3D failed to invert elastic compliance matrix\n";
@@ -250,8 +251,8 @@ void TimberHoffman3D::buildHoffmanPQ()
     P(1,2)=P(2,1)=-2.0*a23;
 
     P(3,3)=6.0*a44;
-    P(4,4)=6.0*a55;
-    P(5,5)=6.0*a66;
+    P(4,4)=6.0*a66;    // 23
+    P(5,5)=6.0*a55;    // 31
 
     Q0.Zero();
     Q0(0)=a11;
@@ -360,58 +361,63 @@ if (!longitudinalCompression ||
     return 0;
 }
 
-    double lo = 0.0;
-    double hi = 1.0e-12;
+    // f decreases with dLambda. The first Newton step from the trial state starts the bracket.
+    Vector g(6), Cg(6);
+    flowDirection(sigmaTrial, eqpCommit, g);
+    Cg.addMatrixVector(0.0, C0, g, 1.0);
 
-    Vector sHi(6), dpHi(6);
-    double kHi = eqpCommit;
+    double lo = 0.0;
+    double fLo = yieldFunction(sigmaTrial, eqpCommit);
+    double hi = fLo / (g ^ Cg);
+    double fHi = 0.0;
+    if (!(hi > 0.0) || !std::isfinite(hi)) hi = 1.0e-12;
 
     bool bracketed = false;
     double invalid = -1.0;
     for (int i=0;i<140;++i) {
-        if (stateForLambda(sigmaTrial,hi,sHi,kHi,dpHi) < 0) {
+        if (stateForLambda(sigmaTrial,hi,sigmaNew,eqpNew,depsP) < 0) {
             invalid = hi;
         } else {
-            if (yieldFunction(sHi,kHi) <= 0.0) {
+            fHi = yieldFunction(sigmaNew,eqpNew);
+            if (fHi <= 0.0) {
                 bracketed = true;
                 break;
             }
             lo = hi;
+            fLo = fHi;
         }
         hi = (invalid < 0.0) ? 2.0*hi : 0.5*(lo+invalid);
     }
 
     if (!bracketed) return -2;
 
-    Vector sMid(6), dpMid(6);
-    double kMid = eqpCommit;
+    // False position (Illinois), with bisection every fourth step as a safeguard
+    int side = 0;
+    for (int i=0;i<2*maxIter;++i) {
+        double mid = (lo*fHi-hi*fLo)/(fHi-fLo);
+        if (i%4 == 3 || !(mid > lo && mid < hi)) mid = 0.5*(lo+hi);
 
-    for (int i=0;i<maxIter;++i) {
-        const double mid = 0.5*(lo+hi);
-
-        if (stateForLambda(sigmaTrial,mid,sMid,kMid,dpMid) < 0)
+        if (stateForLambda(sigmaTrial,mid,sigmaNew,eqpNew,depsP) < 0)
             return -3;
 
-        const double f = yieldFunction(sMid,kMid);
+        const double f = yieldFunction(sigmaNew,eqpNew);
+        dLambda = mid;
 
-        if (std::fabs(f) <= std::max(tol,1e-12*sigmaEk(kMid)*sigmaEk(kMid))) {
-            sigmaNew = sMid;
-            eqpNew = kMid;
-            depsP = dpMid;
-            dLambda = mid;
+        if (std::fabs(f) <= std::max(tol,1e-12*sigmaEk(eqpNew)*sigmaEk(eqpNew)))
             return 0;
-        }
 
-        if (f > 0.0) lo = mid;
-        else hi = mid;
+        if (f > 0.0) {
+            lo = mid; fLo = f;
+            if (side == 1) fHi *= 0.5;
+            side = 1;
+        } else {
+            hi = mid; fHi = f;
+            if (side == -1) fLo *= 0.5;
+            side = -1;
+        }
     }
 
-    dLambda = 0.5*(lo+hi);
-    if (stateForLambda(sigmaTrial,dLambda,sigmaNew,eqpNew,depsP) < 0)
-        return -4;
-
-    return (std::fabs(yieldFunction(sigmaNew,eqpNew)) <=
-        std::max(tol,1e-12*sigmaEk(eqpNew)*sigmaEk(eqpNew))) ? 0 : -5;
+    return -5;
 }
 
 void TimberHoffman3D::failureIndices(
@@ -430,14 +436,14 @@ void TimberHoffman3D::failureIndices(
         Ft(1) =
             std::pow(s(1)/ft2,2.0) +
             std::pow(s(3)/f12,2.0) +
-            std::pow(s(5)/f23,2.0);
+            std::pow(s(4)/f23,2.0);
     }
 
     if (s(2) > 0.0) {
         Ft(2) =
             std::pow(s(2)/ft3,2.0) +
-            std::pow(s(4)/f13,2.0) +
-            std::pow(s(5)/f23,2.0);
+            std::pow(s(5)/f13,2.0) +
+            std::pow(s(4)/f23,2.0);
     }
 }
 
@@ -533,8 +539,8 @@ void TimberHoffman3D::buildDamagedStiffness(const Vector &d)
     Cdam(1,2)=Cdam(2,1)=(1.0-d2)*(1.0-d3)*C0(1,2);
 
     Cdam(3,3)=(1.0-d1)*(1.0-d2)*C0(3,3);
-    Cdam(4,4)=(1.0-d1)*(1.0-d3)*C0(4,4);
-    Cdam(5,5)=(1.0-d2)*(1.0-d3)*C0(5,5);
+    Cdam(4,4)=(1.0-d2)*(1.0-d3)*C0(4,4);    // 23
+    Cdam(5,5)=(1.0-d1)*(1.0-d3)*C0(5,5);    // 31
 }
 
 int TimberHoffman3D::setTrialStrain(const Vector &strain)
@@ -564,6 +570,7 @@ int TimberHoffman3D::setTrialStrain(const Vector &strain)
     ) < 0)
         return -2;
 
+    dLambdaTrial=dLambda;
     plasticStrainTrial=plasticStrainCommit;
     plasticStrainTrial += depsP;
 
@@ -606,10 +613,124 @@ const Vector &TimberHoffman3D::getStrain(void)
 
 const Matrix &TimberHoffman3D::getTangent(void)
 {
-    // IMPORTANT:
-    // This is the damaged elastic tangent, NOT yet the
-    // fully consistent elastoplastic-damage algorithmic tangent.
-    return Cdam;
+    // Algorithmic tangent d(stress)/d(strain) of the return map and of the damage update.
+    // It is not symmetric once crushing or damage is active.
+    static Matrix T(6,6);
+    static Matrix D(6,6);
+
+    // 1. Effective stress: T = d(effective stress)/d(strain)
+    T = C0;
+    if (dLambdaTrial > 0.0) {
+        static Matrix A(8,8);
+        static Matrix B(8,6);
+        static Matrix X(8,6);
+        const Vector &s = effectiveStressTrial;
+        const double sek = sigmaEk(eqpTrial);
+        const double dr = hardeningModulus/sigmaE0;    // d(sek/sigmaE0)/d(eqp)
+
+        Vector g(6), Zg(6), PZg(6), CQ(6), Cg(6);
+        flowDirection(s, eqpTrial, g);
+        Zg.addMatrixVector(0.0, Z, g, 1.0);
+        PZg.addMatrixVector(0.0, P, Zg, 1.0);
+        CQ.addMatrixVector(0.0, C0, Q0, 1.0);
+        Cg.addMatrixVector(0.0, C0, g, 1.0);
+        const double phi = std::sqrt((2.0/3.0)*(g ^ Zg));
+
+        static Matrix CP(6,6);
+        CP.addMatrixProduct(0.0, C0, P, 1.0);
+        A.Zero();
+        B.Zero();
+        for (int i=0;i<6;++i) {
+            for (int j=0;j<6;++j) {
+                A(i,j) = dLambdaTrial*CP(i,j) + (i==j ? 1.0 : 0.0);
+                B(i,j) = C0(i,j);
+            }
+            A(i,6) = dLambdaTrial*dr*CQ(i);
+            A(i,7) = Cg(i);
+            A(6,i) = -dLambdaTrial*(2.0/3.0)*PZg(i)/phi;
+            A(7,i) = g(i);
+        }
+        A(6,6) = 1.0 - dLambdaTrial*(2.0/3.0)*dr*(Zg ^ Q0)/phi;
+        A(6,7) = -phi;
+        A(7,6) = dr*(s ^ Q0) - 2.0*sek*hardeningModulus;
+
+        if (A.Solve(B, X) < 0)
+            return Cdam;
+        for (int i=0;i<6;++i)
+            for (int j=0;j<6;++j)
+                T(i,j) = X(i,j);
+    }
+
+    // 2. Nominal stress at fixed damage: Cdam * d(elastic strain), with d(elastic strain) = inv(C0)*T
+    static Matrix S(6,6);
+    S.Zero();
+    S(0,0)=1.0/E1; S(1,1)=1.0/E2; S(2,2)=1.0/E3;
+    S(0,1)=S(1,0)=-nu12/E1;
+    S(0,2)=S(2,0)=-nu13/E1;
+    S(1,2)=S(2,1)=-nu23/E2;
+    S(3,3)=1.0/G12; S(4,4)=1.0/G23; S(5,5)=1.0/G13;
+    static Matrix CS(6,6);
+    CS.addMatrixProduct(0.0, Cdam, S, 1.0);
+    D.addMatrixProduct(0.0, CS, T, 1.0);
+
+    // 3. Growth of damage in this step
+    const Vector &s = effectiveStressTrial;
+    const double dtEff = (ops_Dt > 0.0) ? ops_Dt : dt;
+    const double aNew = dtEff/(eta + dtEff);
+    Vector elasticStrain(strainTrial);
+    elasticStrain.addVector(1.0, plasticStrainTrial, -1.0);
+
+    for (int i=0;i<3;++i) {
+        if (damageVTrial(i) <= damageVCommit(i) || damageVTrial(i) >= 0.999999)
+            continue;
+
+        double dF[6] = {0.0,0.0,0.0,0.0,0.0,0.0};    // d(raw damage)/d(effective stress)
+        if (i == 0 && damageC1Trial > damageTTrial(0)) {
+            if (FmaxC1Trial <= FmaxC1Commit) continue;
+            const double F = FmaxC1Trial;
+            dF[0] = -((1.0-Acomp)/(F*F) + Acomp*Bcomp*std::exp(Bcomp*(1.0-F)))/fc1;
+        } else {
+            if (FmaxTTrial(i) <= FmaxTCommit(i)) continue;
+            const double F = FmaxTTrial(i);
+            const double E = (i==0) ? E1 : (i==1) ? E2 : E3;
+            const double ft = (i==0) ? ft1 : (i==1) ? ft2 : ft3;
+            const double Gf = (i==0) ? Gf1t : (i==1) ? Gf2t : Gf3t;
+            const double c = Lc*ft*ft/(E*Gf);
+            const double dd = std::exp((1.0-F)*c)*(1.0/F + c)/F;
+            if (i == 0) {
+                dF[0] = dd/ft1;
+            } else {
+                const int k = (i==1) ? 3 : 5;              // 12 or 31
+                const double fs = (i==1) ? f12 : f13;
+                dF[i] = dd*2.0*s(i)/(ft*ft);
+                dF[k] = dd*2.0*s(k)/(fs*fs);
+                dF[4] = dd*2.0*s(4)/(f23*f23);
+            }
+        }
+
+        double row[6];
+        for (int j=0;j<6;++j) {
+            row[j] = 0.0;
+            for (int k=0;k<6;++k) row[j] += aNew*dF[k]*T(k,j);
+        }
+
+        // d(Cdam)/d(damage i) * elastic strain: every term of Cdam with (1-d_i) as a factor
+        const double q = -1.0/(1.0-damageVTrial(i));
+        double col[6] = {0.0,0.0,0.0,0.0,0.0,0.0};
+        for (int j=0;j<3;++j) {
+            col[i] += q*Cdam(i,j)*elasticStrain(j);
+            if (j != i) col[j] = q*Cdam(j,i)*elasticStrain(i);
+        }
+        if (i == 0 || i == 1) col[3] = q*Cdam(3,3)*elasticStrain(3);
+        if (i == 1 || i == 2) col[4] = q*Cdam(4,4)*elasticStrain(4);
+        if (i == 0 || i == 2) col[5] = q*Cdam(5,5)*elasticStrain(5);
+
+        for (int j=0;j<6;++j)
+            for (int k=0;k<6;++k)
+                D(j,k) += col[j]*row[k];
+    }
+
+    return D;
 }
 
 const Matrix &TimberHoffman3D::getInitialTangent(void)
@@ -644,6 +765,7 @@ int TimberHoffman3D::revertToLastCommit(void)
     plasticStrainTrial=plasticStrainCommit;
 
     eqpTrial=eqpCommit;
+    dLambdaTrial=0.0;
 
     damageTTrial=damageTCommit;
     damageC1Trial=damageC1Commit;
@@ -670,6 +792,7 @@ int TimberHoffman3D::revertToStart(void)
     plasticStrainCommit.Zero();
 
     eqpTrial=0.0;
+    dLambdaTrial=0.0;
     eqpCommit=0.0;
 
     damageTTrial.Zero();
@@ -707,7 +830,8 @@ NDMaterial *TimberHoffman3D::getCopy(const char *type)
         strcmp(type,"3D")==0)
         return getCopy();
 
-    return nullptr;
+    // BeamFiber, PlaneStress, PlateFiber, ... are condensed wrappers of the 3D material
+    return NDMaterial::getCopy(type);
 }
 
 const char *TimberHoffman3D::getType(void) const
@@ -805,6 +929,7 @@ int TimberHoffman3D::recvSelf(int commitTag, Channel &theChannel, FEM_ObjectBrok
     effectiveStressTrial = effectiveStressCommit;
     plasticStrainTrial = plasticStrainCommit;
     eqpTrial = eqpCommit;
+    dLambdaTrial = 0.0;
     damageTTrial = damageTCommit;
     damageC1Trial = damageC1Commit;
     damageVTrial = damageVCommit;

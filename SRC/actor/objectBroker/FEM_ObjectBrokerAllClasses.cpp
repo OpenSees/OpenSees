@@ -245,6 +245,7 @@
 #include "ElasticIsotropicAxiSymm.h"
 #include "ElasticIsotropicThreeDimensional.h"
 #include "ElasticOrthotropicThreeDimensional.h"
+#include "TimberHoffman3D.h"
 #include "ElasticOrthotropicPlaneStress.h"
 #include "J2PlaneStrain.h"
 #include "J2PlaneStress.h"
@@ -2280,6 +2281,9 @@ FEM_ObjectBrokerAllClasses::getNewNDMaterial(int classTag)
 
   case ND_TAG_ElasticOrthotropicThreeDimensional:
     return new ElasticOrthotropicThreeDimensional();
+
+  case ND_TAG_TimberHoffman3D:
+    return new TimberHoffman3D();
 
   case ND_TAG_ElasticOrthotropicPlaneStress:
     return new ElasticOrthotropicPlaneStress();    

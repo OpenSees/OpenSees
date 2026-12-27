@@ -9,6 +9,8 @@
 
 
 
+// Stress and strain components are in the OpenSees order 11, 22, 33, 12, 23, 31.
+// Direction 1 is along the grain. The input order of the shear values is 12, 13, 23.
 class TimberHoffman3D : public NDMaterial
 {
 public:
@@ -133,6 +135,7 @@ private:
     Vector plasticStrainTrial;
 
     double eqpTrial;
+    double dLambdaTrial;    // plastic multiplier of the step, for the tangent
     Vector damageTTrial;
     double damageC1Trial;
     Vector damageVTrial;
