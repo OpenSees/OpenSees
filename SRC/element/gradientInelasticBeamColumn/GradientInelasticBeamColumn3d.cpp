@@ -1504,8 +1504,8 @@ GradientInelasticBeamColumn3d::getResponse(int responseID, Information &eleInfo)
 		theVector(3) = (Q(1) + Q(2)) / L;		// Vy_1
 		theVector(9) = -(Q(1) + Q(2)) / L;		// Vy_2
 
-		theVector(4) = (Q(3) + Q(4)) / L;		// Vz_1
-		theVector(10) = -(Q(3) + Q(4)) / L;		// Vz_2
+		theVector(4) = -(Q(3) + Q(4)) / L;		// Vz_1
+		theVector(10) = (Q(3) + Q(4)) / L;		// Vz_2
 
 		theVector(1) = Q(3);		// My_1
 		theVector(7) = Q(4);		// My_2
