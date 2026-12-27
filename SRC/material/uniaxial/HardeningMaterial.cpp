@@ -132,9 +132,15 @@ HardeningMaterial::setTrialStrain (double strain, double strainRate)
     // Compute yield criterion
     double f = fabs(xsi) - (sigmaY + Hiso*Chardening);
 
-    // Elastic step ... no updates required
+    // Elastic step ... the internal variables keep their committed values
     if (f <= -DBL_EPSILON * E) {
     //if (f <= 1.0e-8) {
+	// A previous trial since the last commit may have been plastic (an
+	// abandoned Newton iteration): reset its internal variables, or
+	// commitState would commit them
+	TplasticStrain = CplasticStrain;
+	Thardening = Chardening;
+
 	// Set trial tangent
 	Ttangent = E;
     }
