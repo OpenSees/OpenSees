@@ -2139,7 +2139,8 @@ TclCommand_addElementalLoad(ClientData clientData, Tcl_Interp *interp, int argc,
       }
 
       for (int i=0; i<theEleTags.Size(); i++) {
-        if (aL > 0.0 || bL < 1.0)
+        // a trapezoid over the whole length is also a partial load, as in the 2d case above
+        if (aL > 0.0 || bL < 1.0 || wyb != wy || wzb != wz || wxb != wx)
           theLoad = new Beam3dPartialUniformLoad(eleLoadTag, wy, wz, wx, aL, bL, wyb, wzb, wxb, theEleTags(i));
         else 
           theLoad = new Beam3dUniformLoad(eleLoadTag, wy, wz, wx, theEleTags(i));            
