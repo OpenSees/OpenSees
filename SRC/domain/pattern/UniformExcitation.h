@@ -67,6 +67,8 @@ class UniformExcitation : public EarthquakePattern
  protected:
     
  private:
+    void setInfluence(void); // sets R at the nodes for this pattern
+
     GroundMotion *theMotion; // the ground motion
     int theDof;      // the dof corresponding to the ground motion
     double vel0;     // the initial velocity, should be neg of ug dot(0)

@@ -60,6 +60,7 @@ UPDATES, ENHANCEMENTS, OR MODIFICATIONS.
 #include <ShellNLDKGQ.h>
 #include <FourNodeTetrahedron.h>
 #include <TenNodeTetrahedron.h>
+#include <TenNodeTetrahedronUP.h>
 
 #include <BeamIntegration.h>
 #include <LobattoBeamIntegration.h>
@@ -238,7 +239,11 @@ void* OPS_MultipleNormalSpring();
 void* OPS_KikuchiBearing();
 void* OPS_YamamotoBiaxialHDR();
 void* OPS_FourNodeTetrahedron();
+void* OPS_SSPtetUP();
+void* OPS_Tri31UP();
 void* OPS_TenNodeTetrahedron();
+void* OPS_TenNodeTetrahedronStd();
+void* OPS_TenNodeTetrahedronUP();
 void* OPS_CatenaryCableElement();
 void *OPS_ASDEmbeddedNodeElement(void);
 void* OPS_GradientInelasticBeamColumn2d();
@@ -786,6 +791,7 @@ namespace {
 	functionMap.insert(std::make_pair("BeamEndContact3Dp", &OPS_BeamEndContact3Dp));
 	functionMap.insert(std::make_pair("Tri31", &OPS_Tri31NoInfo));
 	functionMap.insert(std::make_pair("tri31", &OPS_Tri31NoInfo));
+	functionMap.insert(std::make_pair("Tri31UP", &OPS_Tri31UP));
 	functionMap.insert(std::make_pair("SSPquad", &OPS_SSPquad));
 	functionMap.insert(std::make_pair("SSPQuad", &OPS_SSPquad));
 	functionMap.insert(std::make_pair("SSPquadUP", &OPS_SSPquadUP));
@@ -815,7 +821,12 @@ namespace {
 	functionMap.insert(std::make_pair("zeroLengthSection", &OPS_ZeroLengthSection));
 	functionMap.insert(std::make_pair("zeroLengthND", &OPS_ZeroLengthND));
 	functionMap.insert(std::make_pair("FourNodeTetrahedron", &OPS_FourNodeTetrahedron));
+	// SSPtet is the existing exactly integrated constant-strain tetrahedron.
+	functionMap.insert(std::make_pair("SSPtet", &OPS_FourNodeTetrahedron));
+	functionMap.insert(std::make_pair("SSPtetUP", &OPS_SSPtetUP));
 	functionMap.insert(std::make_pair("TenNodeTetrahedron", &OPS_TenNodeTetrahedron));
+	functionMap.insert(std::make_pair("TenNodeTetrahedronStd", &OPS_TenNodeTetrahedronStd));
+	functionMap.insert(std::make_pair("TenNodeTetrahedronUP", &OPS_TenNodeTetrahedronUP));
 	functionMap.insert(std::make_pair("CatenaryCable", &OPS_CatenaryCableElement));
 	functionMap.insert(std::make_pair("ASDEmbeddedNodeElement", &OPS_ASDEmbeddedNodeElement));
 	functionMap.insert(std::make_pair("gradientInelasticBeamColumn", &OPS_GradientInelasticBeamColumn));
@@ -845,14 +856,29 @@ namespace {
     }
 }
 
-int
-OPS_Element()
+static void
+initFunctionMap()
 {
     static bool initDone = false;
     if (initDone == false) {
 	setUpFunctions();
 	initDone = true;
     }
+}
+
+// true if OPS_Element() can parse this element type; lets the Tcl
+// interpreter hand element commands it does not parse itself to OPS_Element()
+bool
+OPS_ElementTypeExists(const char *type)
+{
+    initFunctionMap();
+    return functionMap.find(type) != functionMap.end();
+}
+
+int
+OPS_Element()
+{
+    initFunctionMap();
 
     if (OPS_GetNumRemainingInputArgs() < 2) {
 	opserr<<"WARNING too few arguments: element type? tag? ...\n";
@@ -1077,6 +1103,11 @@ int OPS_doBlock2D()
 	    opserr<<"WARNING failed to get node tag\n";
 	    return -1;
 	}
+	// fmk - check the block point tag, as in block3D; haveNode(tag-1) was written out of bounds
+	if (tag < 1 || tag > 9) {
+	    opserr << "WARNING block2D - invalid block point tag " << tag << ", must be 1 through 9\n";
+	    return -1;
+	}
 	haveNode(tag-1) = tag;
 
 	Vector crds(ndm);
@@ -1127,7 +1158,9 @@ int OPS_doBlock2D()
     // create the elements: numX*numY elements to be created if 4 node elements
     //                      numX/2 * numY /2 nodes to be created if 9 node elements
     int eleID = idata[3];
-    if (numnodes == 9) {
+    // fmk - was (numnodes == 9), the number of block coordinate points given, which halved
+    //   numX and numY whenever all 9 block points were given for a curved block
+    if (numEleNodes == 9) {
 	idata[0] /= 2;
 	idata[1] /= 2;
     }

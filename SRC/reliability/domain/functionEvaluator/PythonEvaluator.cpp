@@ -47,6 +47,44 @@
 
 #include <string>
 
+// Python stable ABI (abi3): PyRun_SimpleString/PyRun_String are not in the
+// limited C API, so use equivalents built from Py_CompileString + PyEval_EvalCode.
+
+// like PyRun_SimpleString: run in __main__, print any exception, 0 ok / -1 error
+static int ops_PyRunSimpleString(const char *cmd)
+{
+    PyObject *py_main = PyImport_AddModule("__main__");   // borrowed
+    if (py_main == NULL) {
+        PyErr_Print();
+        return -1;
+    }
+    PyObject *py_dict = PyModule_GetDict(py_main);       // borrowed
+    PyObject *code = Py_CompileString(cmd, "<string>", Py_file_input);
+    if (code == NULL) {
+        PyErr_Print();
+        return -1;
+    }
+    PyObject *res = PyEval_EvalCode(code, py_dict, py_dict);
+    Py_DECREF(code);
+    if (res == NULL) {
+        PyErr_Print();
+        return -1;
+    }
+    Py_DECREF(res);
+    return 0;
+}
+
+// like PyRun_String: returns new reference, or NULL with exception set
+static PyObject *ops_PyRunString(const char *str, int start, PyObject *globals, PyObject *locals)
+{
+    PyObject *code = Py_CompileString(str, "<string>", start);
+    if (code == NULL)
+        return NULL;
+    PyObject *res = PyEval_EvalCode(code, globals, locals);
+    Py_DECREF(code);
+    return res;
+}
+
 PythonEvaluator::PythonEvaluator(
     ReliabilityDomain *passedReliabilityDomain,
     Domain *passedOpenSeesDomain, const char *passed_fileName)
@@ -165,15 +203,15 @@ double PythonEvaluator::evaluateExpression() {
 
     // add imports
     if (moduleName == "opensees") {
-        PyRun_SimpleString("import opensees");
-        PyRun_SimpleString("import opensees as ops");
+        ops_PyRunSimpleString("import opensees");
+        ops_PyRunSimpleString("import opensees as ops");
     } else {
-        PyRun_SimpleString("import openseespy.opensees as ops");
-        PyRun_SimpleString("import openseespy.opensees as opensees");
+        ops_PyRunSimpleString("import openseespy.opensees as ops");
+        ops_PyRunSimpleString("import openseespy.opensees as opensees");
     }
-    PyRun_SimpleString("from math import *");
-    PyRun_SimpleString("import math");
-    PyRun_SimpleString("par = opensees.OpenSeesParameter");
+    ops_PyRunSimpleString("from math import *");
+    ops_PyRunSimpleString("import math");
+    ops_PyRunSimpleString("par = opensees.OpenSeesParameter");
 
     // run the string and get results
     PyObject *py_main, *py_dict;
@@ -190,7 +228,7 @@ double PythonEvaluator::evaluateExpression() {
         return -1;
     }
     PyObject *PyRes =
-        PyRun_String(theExpression, Py_eval_input, py_dict, py_dict);
+        ops_PyRunString(theExpression, Py_eval_input, py_dict, py_dict);
 
     if (PyRes == NULL) {
         opserr << "WARNING: "
@@ -247,19 +285,19 @@ int PythonEvaluator::runAnalysis() {
 
         // add imports
         if (moduleName == "opensees") {
-            PyRun_SimpleString("import opensees");
-            PyRun_SimpleString("import opensees as ops");
+            ops_PyRunSimpleString("import opensees");
+            ops_PyRunSimpleString("import opensees as ops");
         } else {
-            PyRun_SimpleString("import openseespy.opensees as ops");
-            PyRun_SimpleString("import openseespy.opensees as opensees");
+            ops_PyRunSimpleString("import openseespy.opensees as ops");
+            ops_PyRunSimpleString("import openseespy.opensees as opensees");
         }
-        PyRun_SimpleString("from math import *");
-        PyRun_SimpleString("import math");
-        PyRun_SimpleString("par = opensees.OpenSeesParameter");
+        ops_PyRunSimpleString("from math import *");
+        ops_PyRunSimpleString("import math");
+        ops_PyRunSimpleString("par = opensees.OpenSeesParameter");
 
         // add imports
 
-        if (PyRun_SimpleString(fileName) < 0) {
+        if (ops_PyRunSimpleString(fileName) < 0) {
             opserr << "WARNING: "
                       "PythonEvaluator::runAnalysis -- "
                       "fileName \""
@@ -560,10 +598,10 @@ std::vector<PyObject *> PythonEvaluator::loadModuleDict() {
         }
 
         // loop over the keys
-        auto keysize = PyList_GET_SIZE(keys);
+        auto keysize = PyList_Size(keys);
         for (decltype(keysize) i = 0; i < keysize; ++i) {
-            auto *key = PyList_GET_ITEM(keys, i);
-            const char *s = PyUnicode_AsUTF8(key);
+            auto *key = PyList_GetItem(keys, i);
+            const char *s = PyUnicode_AsUTF8AndSize(key, NULL);
             if (strcmp(s, "opensees") == 0 ||
                 strcmp(s, "openseespy.opensees") == 0) {
                 moduleName = s;

@@ -53,6 +53,7 @@ OBJS       = UniaxialMaterial.o \
         HystereticMaterial.o \
 	HystereticSMMaterial.o \
         SteelDRC.o \
+	SteelDRCV.o \
 	EPPGapMaterial.o \
         ViscousMaterial.o \
 	SeriesMaterial.o \
@@ -170,6 +171,8 @@ OBJS       = UniaxialMaterial.o \
 	APDVFD.o \
 	QbSandCPT.o \
 	TzSandCPT.o \
+	FrictionSpringDamper.o \
+	GPCConcrete01.o \
     TclModelBuilderUniaxialMaterialCommand.o
 
 all:         $(OBJS)

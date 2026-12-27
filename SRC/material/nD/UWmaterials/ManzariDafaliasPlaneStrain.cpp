@@ -41,7 +41,7 @@ ManzariDafaliasPlaneStrain::ManzariDafaliasPlaneStrain(int tag, double G0, doubl
 
 // null constructor
 ManzariDafaliasPlaneStrain::ManzariDafaliasPlaneStrain() 
-  : ManzariDafalias()
+  : ManzariDafalias(ND_TAG_ManzariDafaliasPlaneStrain)
 {  
 }
 
@@ -56,6 +56,7 @@ ManzariDafaliasPlaneStrain::getCopy()
 { 
     ManzariDafaliasPlaneStrain  *clone;
     clone = new ManzariDafaliasPlaneStrain();
+    getOrCreateStageIndex();
     *clone = *this;
     return clone;
 }
@@ -78,6 +79,7 @@ ManzariDafaliasPlaneStrain::getOrder() const
 int 
 ManzariDafaliasPlaneStrain::setTrialStrain(const Vector &strain_from_element) 
 {
+    applyMaterialStage();
 	mEpsilon.Zero();
 	mEpsilon(0) = -1.0 * strain_from_element(0); // -1.0 is for geotechnical sign convention
 	mEpsilon(1) = -1.0 * strain_from_element(1);
@@ -110,6 +112,7 @@ ManzariDafaliasPlaneStrain::getStrain()
 const Vector& 
 ManzariDafaliasPlaneStrain::getStress() 
 {
+    applyMaterialStage();
 	mSigma_M(0) = -1.0 * mSigma(0); // -1.0 is for geotechnical sign convention
 	mSigma_M(1) = -1.0 * mSigma(1);
 	mSigma_M(2) = -1.0 * mSigma(3);
@@ -121,6 +124,7 @@ ManzariDafaliasPlaneStrain::getStress()
 const Vector&
 ManzariDafaliasPlaneStrain::getStressToRecord()
 {
+    applyMaterialStage();
 	rSigma(0) = -1.0 * mSigma(0); // -1.0 is for geotechnical sign convention
 	rSigma(1) = -1.0 * mSigma(1);
 	rSigma(2) = -1.0 * mSigma(2);
@@ -133,6 +137,7 @@ ManzariDafaliasPlaneStrain::getStressToRecord()
 const Matrix& 
 ManzariDafaliasPlaneStrain::getTangent() 
 {
+    applyMaterialStage();
 	Matrix C(6,6);
 	if (mTangType == 0)
 		C = mCe;
@@ -158,6 +163,7 @@ ManzariDafaliasPlaneStrain::getTangent()
 const Matrix& 
 ManzariDafaliasPlaneStrain::getInitialTangent() 
 {
+    applyMaterialStage();
 	mTangent_init(0,0) = mCe(0,0);
 	mTangent_init(0,1) = mCe(0,1);
 	mTangent_init(0,2) = mCe(0,3);

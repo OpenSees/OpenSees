@@ -64,6 +64,10 @@ public:
     void resetCommandLine(int nArgs, int cArg, PyObject* argv);
     void resetCommandLine(int cArg);
 
+    // keep a trimmed string alive until the next command starts
+    void keepTrimmedString(PyObject* obj);
+    void clearTrimmedStrings();
+
     // wrapper commands
     void addOpenSeesCommands();
     void addCommand(const char* name, PyCFunction proc);
@@ -102,5 +106,8 @@ private:
     std::vector<PyMethodDef> methodsOpenSees;
     const char* opensees_docstring;
     PyObject* currentResult;
+
+    // trimmed argument strings owned until the next command
+    std::vector<PyObject*> trimmedStrings;
 };
 #endif

@@ -161,7 +161,19 @@ class ManzariDafalias : public NDMaterial
 	double	mEPS;			// machine epsilon (for FD jacobian)
 	double	m_Pmin;			// Minimum allowable mean effective stress
     double  m_Presidual;    // small residual pressure (due to cohesion)
-	static char unsigned mElastFlag;	// 1: enforce elastic response
+    // The RO variant uses its original class-wide stage.
+    static unsigned char mElastFlag;
+    int getOrCreateStageIndex();
+    void applyMaterialStage();
+
+  private:
+    bool usesSharedStage() const;
+    int getMaterialStage() const;
+    int mStageIndex = -1;
+    int mAppliedStageRevision = 0;
+
+  protected:
+	bool mPressureDependentElastic = false;
 
 	static Vector mI1;			// 2nd Order Identity Tensor
 	static Matrix mIIco;		// 4th-order identity tensor, covariant

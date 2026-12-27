@@ -57,9 +57,9 @@ if ("${CMAKE_CXX_COMPILER_ID}" MATCHES "Clang")
  set(BUILD_SHARED_LIBS OFF)
 
  # 1. Ask gfortran for the absolute path to the static (.a) files
- execute_process(COMMAND gfortran --print-file-name=libgfortran.a OUTPUT_VARIABLE GF_STATIC OUTPUT_STRIP_TRAILING_WHITESPACE)
- execute_process(COMMAND gfortran --print-file-name=libquadmath.a OUTPUT_VARIABLE QM_STATIC OUTPUT_STRIP_TRAILING_WHITESPACE)
- execute_process(COMMAND gfortran --print-file-name=libgcc.a OUTPUT_VARIABLE GCC_STATIC OUTPUT_STRIP_TRAILING_WHITESPACE)
+ execute_process(COMMAND ${CMAKE_Fortran_COMPILER} --print-file-name=libgfortran.a OUTPUT_VARIABLE GF_STATIC OUTPUT_STRIP_TRAILING_WHITESPACE)
+ execute_process(COMMAND ${CMAKE_Fortran_COMPILER} --print-file-name=libquadmath.a OUTPUT_VARIABLE QM_STATIC OUTPUT_STRIP_TRAILING_WHITESPACE)
+ execute_process(COMMAND ${CMAKE_Fortran_COMPILER} --print-file-name=libgcc.a OUTPUT_VARIABLE GCC_STATIC OUTPUT_STRIP_TRAILING_WHITESPACE)
 
  # 2. CLEAR THE IMPLICIT DYNAMIC FLAGS
  # This prevents CMake from adding '-lgfortran -lquadmath' to the end of the command
@@ -83,6 +83,25 @@ elseif ("${CMAKE_CXX_COMPILER_ID}" MATCHES "GNU")
  add_compile_options(-fPIC)
  set(CMAKE_POSITION_INDEPENDENT_CODE ON)
  set(CMAKE_EXE_LINKER_FLAGS "-static-libgcc -static-libstdc++")
+ set(CMAKE_SHARED_LINKER_FLAGS "-static-libgcc -static-libstdc++")
+
+ # Executables: link the Fortran runtime statically (as on macOS) so users don't need libgfortran5.
+ # libgfortran.a from gcc-toolset is not -fPIC, so it can't go into OpenSeesPy.so; shared libs keep
+ # the dynamic runtime. Trick: GNU ld resolves -lgfortran from the first -L dir holding a match, so
+ # executables get an -L dir containing only the .a archives (the implicit -lgfortran stays at the
+ # end of the link line, where static archive order needs it).
+ execute_process(COMMAND ${CMAKE_Fortran_COMPILER} -print-file-name=libgfortran.a OUTPUT_VARIABLE GF_STATIC OUTPUT_STRIP_TRAILING_WHITESPACE)
+ execute_process(COMMAND ${CMAKE_Fortran_COMPILER} -print-file-name=libquadmath.a OUTPUT_VARIABLE QM_STATIC OUTPUT_STRIP_TRAILING_WHITESPACE)
+ if (IS_ABSOLUTE "${GF_STATIC}" AND EXISTS "${GF_STATIC}")
+   set(OPS_STATIC_FORTRAN_DIR "${CMAKE_BINARY_DIR}/static_fortran")
+   file(MAKE_DIRECTORY "${OPS_STATIC_FORTRAN_DIR}")
+   file(COPY "${GF_STATIC}" DESTINATION "${OPS_STATIC_FORTRAN_DIR}")
+   if (IS_ABSOLUTE "${QM_STATIC}" AND EXISTS "${QM_STATIC}")
+     file(COPY "${QM_STATIC}" DESTINATION "${OPS_STATIC_FORTRAN_DIR}")
+   endif()
+   string(APPEND CMAKE_EXE_LINKER_FLAGS " -L${OPS_STATIC_FORTRAN_DIR}")
+   message(STATUS "Fortran runtime linked statically into executables: ${GF_STATIC}")
+ endif()
  MESSAGE("COMPILER: GNU")
 
 elseif ("${CMAKE_CXX_COMPILER_ID}" MATCHES "Intel")
@@ -392,10 +411,34 @@ else()
    set (LAPACK_FOUND TRUE CACHE BOOL "providing own lapack lib")
 endif()
 
+# OpenSeesPy stable ABI (abi3): one opensees module works with every Python >= 3.11
+# (compiled against the limited C API, not linked to a specific libpython)
+option(OPS_PYTHON_STABLE_ABI "Build OpenSeesPy against the Python stable ABI (abi3, Python >= 3.11)" ON)
+if (OPS_PYTHON_STABLE_ABI AND CMAKE_VERSION VERSION_LESS 3.26)
+   message(WARNING "OPS_PYTHON_STABLE_ABI needs CMake >= 3.26; building version-specific OpenSeesPy")
+   set(OPS_PYTHON_STABLE_ABI OFF)
+endif()
+
 if (NOT DEFINED Python_LIBRARIES)
-   find_package(Python COMPONENTS Interpreter Development)
+   if (OPS_PYTHON_STABLE_ABI)
+      find_package(Python 3.11 COMPONENTS Interpreter Development.Module Development.SABIModule)
+   else()
+      find_package(Python COMPONENTS Interpreter Development)
+   endif()
 else()
+   set(OPS_PYTHON_STABLE_ABI OFF)   # user supplied their own python lib
    set (PYTHON_FOUND TRUE CACHE BOOL "providing own python lib")
+endif()
+
+# OpenSeesPy reliability: functionEvaluator Python, PythonRV 
+if(Python_FOUND)
+  add_compile_definitions(_PYTHON3)
+  include_directories(${Python_INCLUDE_DIRS})
+  if (OPS_PYTHON_STABLE_ABI)
+    # applies to every file including Python.h (OpenSeesPy, SysOfEqnPython, PythonRV, ...)
+    add_compile_definitions(Py_LIMITED_API=0x030B0000)
+    message(STATUS "OpenSeesPy: building for Python stable ABI (abi3, >= 3.11)")
+  endif()
 endif()
 
 
@@ -429,7 +472,19 @@ endif()
 if(MPI_FOUND)
   message(STATUS "MPI was found.")
   message(STATUS "MPI was found .. path added ${MPI_C_INCLUDE_DIRS} ${MPI_FOUND}")
-  include_directories(SYSTEM ${MPI_C_INCLUDE_DIRS})
+  if(WIN32)
+    set(_mpi_incdirs "")
+    foreach(_d ${MPI_C_INCLUDE_DIRS})
+      string(REPLACE "Program Files (x86)" "PROGRA~2" _d "${_d}")
+      string(REPLACE "Program Files" "PROGRA~1" _d "${_d}")
+      list(APPEND _mpi_incdirs "${_d}")
+    endforeach()
+    include_directories(SYSTEM ${_mpi_incdirs})
+    unset(_mpi_incdirs)
+    unset(_d)
+  else()
+    include_directories(SYSTEM ${MPI_C_INCLUDE_DIRS})
+  endif()
   #add_subdirectory("${PROJECT_SOURCE_DIR}/OTHER/MUMPS_5.4.1")
   #if(NOT CMAKE_SYSTEM_NAME STREQUAL "Windows")
   if (NOT DEFINED MUMPS_DIR)
@@ -448,7 +503,7 @@ if(MPI_FOUND)
   else()
      set (MUMPS_FLAG -D_MUMPS)
      if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
-       set (MUMPS_LIBRARIES "${MUMPS_DIR}/dmumps;${MUMPS_DIR}/mumps_common;${MUMPS_DIR}/pord")
+       set (MUMPS_LIBRARIES "${MUMPS_DIR}/dmumps.lib;${MUMPS_DIR}/mumps_common.lib;${MUMPS_DIR}/pord.lib")
      else()
        set (MUMPS_LIBRARIES "${MUMPS_DIR}/libdmumps.a;${MUMPS_DIR}/libmumps_common.a;${MUMPS_DIR}/libpord.a")
      endif()
@@ -459,6 +514,14 @@ if(MPI_FOUND)
   add_subdirectory("${PROJECT_SOURCE_DIR}/OTHER/METIS")
 else()
   message(STATUS "MPI was NOT found.")
+endif()
+
+# OpenSeesSP & OpenSeesMP need MPI and a MUMPS install (-DMUMPS_DIR=)
+if(MPI_FOUND AND DEFINED MUMPS_DIR)
+  set(OPS_BUILD_PARALLEL TRUE)
+else()
+  set(OPS_BUILD_PARALLEL FALSE)
+  message(STATUS "MPI or MUMPS_DIR missing .. OpenSeesSP and OpenSeesMP will not be built")
 endif()
 
 
@@ -476,7 +539,9 @@ if(MKL_FOUND)
       message(FATAL_ERROR "MKL libraries not found in expected locations")
     endif()
 
-    set (SCALAPACK_LIBRARIES "${MKL_LPATH}/mkl_scalapack_ilp64.lib;${MKL_LPATH}/mkl_intel_ilp64.lib;${MKL_LPATH}/mkl_sequential.lib;${MKL_LPATH}/mkl_core.lib;${MKL_LPATH}/mkl_blacs_intelmpi_ilp64.lib")
+    # lp64 (32-bit ints) to match MKL_INTERFACE_FULL=intel_lp64 and a default MUMPS build;
+    # ilp64 here makes MUMPS's BLAS/ScaLAPACK calls read garbage arguments and crash
+    set (SCALAPACK_LIBRARIES "${MKL_LPATH}/mkl_scalapack_lp64.lib;${MKL_LPATH}/mkl_intel_lp64.lib;${MKL_LPATH}/mkl_sequential.lib;${MKL_LPATH}/mkl_core.lib;${MKL_LPATH}/mkl_blacs_intelmpi_lp64.lib")
   endif()
 
 else()
@@ -707,13 +772,19 @@ target_link_libraries(OpenSees
   Eigen3::Eigen
 )
 
+# OPS_INTERPRETER may reference PythonEvaluator when _PYTHON3 is set; that object
+# is only linked into OpenSeesPy (macOS extension modules resolve at load time).
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND Python_FOUND)
+  set_target_properties(OpenSees PROPERTIES LINK_FLAGS "-undefined dynamic_lookup")
+endif()
+
 
 #
 # OpenSeesSP Tcl Parallel Interpreter
 #
 
 
-if(MPI_FOUND)
+if(OPS_BUILD_PARALLEL)
 
     add_executable(OpenSeesSP EXCLUDE_FROM_ALL
       ${OPS_SRC_DIR}/tcl/mpiMain.cpp
@@ -777,7 +848,7 @@ endif()
 # OpenSeesMP Tcl MPI Interpreter
 #
 
-if(MPI_FOUND)
+if(OPS_BUILD_PARALLEL)
 
     add_executable(OpenSeesMP EXCLUDE_FROM_ALL
       ${OPS_SRC_DIR}/tcl/mpiParameterMain.cpp
@@ -802,9 +873,6 @@ if(MPI_FOUND)
 
     target_compile_options(OpenSeesMP PRIVATE ${MPI_CXX_COMPILE_FLAGS})
 
-    if (NOT DEFINED MUMPS_DIR)
-        add_dependencies(OpenSeesMP mumps)
-    endif()
 
     if (DEFINED OPENMPI)
         target_compile_definitions(OpenSeesMP
@@ -860,8 +928,14 @@ target_link_libraries(OpenSeesPy
    HDF5::HDF5	
    ZLIB::ZLIB	
    Eigen3::Eigen	
-   ${Python_LIBRARIES}
 )
+if (OPS_PYTHON_STABLE_ABI)
+  # links python3.lib on Windows; no libpython on Linux/macOS (symbols come from the
+  # interpreter that loads the module; macOS gets -undefined dynamic_lookup)
+  target_link_libraries(OpenSeesPy Python::SABIModule)
+else()
+  target_link_libraries(OpenSeesPy ${Python_LIBRARIES})
+endif()
 
 
 #
@@ -869,25 +943,23 @@ target_link_libraries(OpenSeesPy
 #
 
 install (TARGETS OpenSees DESTINATION bin)
-
-#if (TCL_INIT_FILE)
-#   install(FILES "${TCL_INIT_FILE}"
-#       DESTINATION lib/tcl8.6 
-#   )
-#endif()
-
-install (TARGETS OpenSees DESTINATION bin)
 if (TCL_INIT_FILE)
    install(FILES "${TCL_INIT_FILE}"
-       DESTINATION library 
+       DESTINATION library
    )
 endif()
 
+# python module must be named opensees.pyd on Windows, opensees.so elsewhere
+if (WIN32)
+  set(OPS_PYTHON_MODULE_NAME opensees.pyd)
+else()
+  set(OPS_PYTHON_MODULE_NAME opensees.so)
+endif()
 install(PROGRAMS $<TARGET_FILE:OpenSeesPy>
         DESTINATION bin
-        RENAME opensees.so)
+        RENAME ${OPS_PYTHON_MODULE_NAME})
 
-if (MPI_FOUND)
+if (OPS_BUILD_PARALLEL)
     install(TARGETS OpenSeesSP DESTINATION bin OPTIONAL)
     install(TARGETS OpenSeesMP DESTINATION bin OPTIONAL)
 endif()
@@ -898,6 +970,11 @@ set_target_properties(${OPS_FINAL_TARGET} PROPERTIES EXCLUDE_FROM_ALL OFF)
 
 # Add sources to targets
 add_subdirectory(${OPS_SRC_DIR})
+
+include(CTest)
+if(BUILD_TESTING)
+  add_subdirectory(${PROJECT_SOURCE_DIR}/tests)
+endif()
 
 
 

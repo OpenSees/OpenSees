@@ -72,6 +72,10 @@ class EarthquakePattern : public LoadPattern
     int numMotions;
 
   private:
+    // adds -M R accel, or with massSensitivity -(dM/dh) R accel, to the unbalanced
+    // loads of the nodes, for the masses of the nodes and of the elements
+    void addInertiaLoadSensitivity(const Vector &accel, bool massSensitivity);
+
     Vector *uDotG, *uDotDotG;
     double currentTime;
 

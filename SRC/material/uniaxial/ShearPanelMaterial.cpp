@@ -123,9 +123,9 @@ void* OPS_ShearPanelMaterial()
 				      datan[4], datan[5], datan[6], datan[7],
 				      dataP[0], dataP[1], dataP[2],
 				      dataN[0], dataN[1], dataN[2],
-				      data[0], data[0], data[0], data[0], data[0],
-				      data[0], data[0], data[0], data[0], data[0],
-				      data[0], data[0], data[0], data[0], data[0],
+				      data[0], data[1], data[2], data[3], data[4],
+				      data[5], data[6], data[7], data[8], data[9],
+				      data[10], data[11], data[12], data[13], data[14],
 				      data[15], data[16]);
     }
     else {
@@ -133,9 +133,9 @@ void* OPS_ShearPanelMaterial()
 				      datap[0], datap[1], datap[2], datap[3], 
 				      datap[4], datap[5], datap[6], datap[7],
 				      dataP[0], dataP[1], dataP[2],
-				      data[0], data[0], data[0], data[0], data[0],
-				      data[0], data[0], data[0], data[0], data[0],
-				      data[0], data[0], data[0], data[0], data[0],
+				      data[0], data[1], data[2], data[3], data[4],
+				      data[5], data[6], data[7], data[8], data[9],
+				      data[10], data[11], data[12], data[13], data[14],
 				      data[15], data[16]);
     }
 }

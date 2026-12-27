@@ -410,7 +410,8 @@ AcceleratedNewton::solveCurrentStep(void)
   int k = 1;
 
   int result = -1;
-
+  numIterations = 0;
+	
   do {
 
     //solveTimer.start();

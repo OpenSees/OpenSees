@@ -96,6 +96,7 @@ void* OPS_Steel02Fatigue();
 void* OPS_Steel03();
 void* OPS_SPSW02();
 void* OPS_Concrete01();
+void* OPS_GPCConcrete01();
 void* OPS_Steel4();
 void* OPS_HystereticMaterial();
 void* OPS_HystereticSMMaterial();
@@ -104,6 +105,7 @@ void* OPS_Dodd_Restrepo();
 void* OPS_RambergOsgoodSteel();
 void* OPS_SteelMPF();
 void* OPS_SteelDRC();
+void* OPS_SteelDRCV();
 void* OPS_Concrete02();
 void* OPS_Concrete02IS();
 void* OPS_Concrete04();
@@ -217,6 +219,7 @@ void* OPS_FRCC();
 void* OPS_ConcreteZBH_original();
 void* OPS_ConcreteZBH_fitted();
 void* OPS_ConcreteZBH_smoothed();
+void* OPS_FrictionSpringDamper();
 
 void *OPS_ArctangentBackbone(void);
 void *OPS_ManderBackbone(void);
@@ -330,6 +333,8 @@ static int setUpUniaxialMaterials(void) {
   uniaxialMaterialsMap.insert(
       std::make_pair("Concrete01", &OPS_Concrete01));
   uniaxialMaterialsMap.insert(
+      std::make_pair("GPCConcrete01", &OPS_GPCConcrete01));
+  uniaxialMaterialsMap.insert(
       std::make_pair("Steel4", &OPS_Steel4));
   uniaxialMaterialsMap.insert(
       std::make_pair("Hysteretic", &OPS_HystereticMaterial));
@@ -351,6 +356,8 @@ static int setUpUniaxialMaterials(void) {
       std::make_pair("SteelMPF", &OPS_SteelMPF));
   uniaxialMaterialsMap.insert(
       std::make_pair("SteelDRC", &OPS_SteelDRC));
+  uniaxialMaterialsMap.insert(
+      std::make_pair("SteelDRCV", &OPS_SteelDRCV));
   uniaxialMaterialsMap.insert(
       std::make_pair("Concrete02", &OPS_Concrete02));
   uniaxialMaterialsMap.insert(
@@ -652,6 +659,10 @@ static int setUpUniaxialMaterials(void) {
       std::make_pair("JankowskiImpact", &OPS_JankowskiImpact));
   uniaxialMaterialsMap.insert(
       std::make_pair("ViscoelasticGap", &OPS_ViscoelasticGap));
+  uniaxialMaterialsMap.insert(
+      std::make_pair("FrictionSpringDamper", &OPS_FrictionSpringDamper));
+  uniaxialMaterialsMap.insert(
+      std::make_pair("frictionSpringDamper", &OPS_FrictionSpringDamper));    
   uniaxialMaterialsMap.insert(std::make_pair("Masonry", &OPS_Masonry));
   uniaxialMaterialsMap.insert(std::make_pair("Masonryt", &OPS_Masonryt));
   uniaxialMaterialsMap.insert(std::make_pair("Trilinwp", &OPS_Trilinwp));
@@ -745,12 +756,23 @@ static int setUpUnloadingRules(void) {
 
 }  // namespace
 
-int OPS_UniaxialMaterial() {
+static void initUniaxialMaterialsMap() {
   static bool initDone = false;
   if (initDone == false) {
     setUpUniaxialMaterials();
     initDone = true;
   }
+}
+
+// true if OPS_UniaxialMaterial() can parse this material type; lets the Tcl
+// interpreter hand uniaxialMaterial commands it does not parse itself to OPS_UniaxialMaterial()
+bool OPS_UniaxialMaterialTypeExists(const char* type) {
+  initUniaxialMaterialsMap();
+  return uniaxialMaterialsMap.find(type) != uniaxialMaterialsMap.end();
+}
+
+int OPS_UniaxialMaterial() {
+  initUniaxialMaterialsMap();
 
   if (OPS_GetNumRemainingInputArgs() < 2) {
     opserr << "WARNING too few arguments: uniaxialMaterial "

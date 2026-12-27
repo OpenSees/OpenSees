@@ -127,17 +127,17 @@ MumpsSolver::initializeMumps(void)
     id.job = 1;
     dmumps_c(&id);
 
+    // decrement row and col A values by 1 to return to C++ indexing
+    for (int i = 0; i < nnz; i++) {
+      rowA[i]--;
+      colA[i]--;
+    }
+
     int info = id.infog[0];
     if (info != 0) {
       opserr << "WARNING MumpsSolver::setSize(void)- ";
       opserr << " Error " << info << " returned in substitution dmumps()\n";
       return info;
-    }
-    
-    // decrement row and col A values by 1 to return to C++ indexing
-    for (int i = 0; i < nnz; i++) {
-      rowA[i]--;
-      colA[i]--;
     }
     
     needsSetSize = false;
@@ -184,7 +184,8 @@ MumpsSolver::solveAfterInitialization(void)
     id.job = 5;
     dmumps_c(&id);
 
-    theMumpsSOE->factored = true;
+    // only a successful factorization may be reused by a later job 3
+    theMumpsSOE->factored = (id.infog[0] >= 0);
   } else {
     // factor the matrix
     id.n   = theMumpsSOE->size; 
@@ -203,6 +204,13 @@ MumpsSolver::solveAfterInitialization(void)
 
 
   
+  // decrement row and col A values by 1 to return to C++ indexing (also on failure: a
+  // later solve increments them again)
+  for (int i=0; i<nnz; i++) {
+    rowA[i]--;
+    colA[i]--;
+  }
+
   info = id.infog[0];
   if (info != 0) {	
     opserr << "WARNING MumpsSolver::solve(void)- ";
@@ -224,12 +232,6 @@ MumpsSolver::solveAfterInitialization(void)
 		  ;
 	}
     return info;
-  }
-
-  // decrement row and col A values by 1 to return to C++ indexing
-  for (int i=0; i<nnz; i++) {
-    rowA[i]--;
-    colA[i]--;
   }
 
   return 0;

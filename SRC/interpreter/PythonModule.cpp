@@ -58,7 +58,7 @@ PythonModule::PythonModule()
 }
 
 PythonModule::~PythonModule() {
-    // does nothing
+    wrapper.clearTrimmedStrings();
 }
 
 int
@@ -123,8 +123,13 @@ const char *PythonModule::trimSpaces(PyObject *o) {
     return s;
   }
 
-  const char* news = PyUnicode_AsUTF8(newo);
-  Py_DECREF(newo);
+  // news points into newo, so keep newo until the next command starts
+  const char* news = PyUnicode_AsUTF8AndSize(newo, NULL);
+  if (news == NULL) {
+    Py_DECREF(newo);
+    return 0;
+  }
+  wrapper.keepTrimmedString(newo);
   return news;
 }
 
@@ -356,7 +361,10 @@ PythonModule::evalDoubleStringExpression(const char* theExpression, double& curr
         opserr << "OPS_EvalDoubleStringExpression Error: cannot get dict of module __main__\n";
         return -1;
     }
-    PyObject* PyRes = PyRun_String(theExpression, Py_eval_input, py_dict, py_dict);
+    // stable ABI: PyRun_String is not in the limited API, so compile then evaluate
+    PyObject* code = Py_CompileString(theExpression, "<string>", Py_eval_input);
+    PyObject* PyRes = (code != NULL) ? PyEval_EvalCode(code, py_dict, py_dict) : NULL;
+    Py_XDECREF(code);
 
     if (PyRes == NULL) {
         opserr << "OPS_EvalDoubleStringExpression Error: failed to evaluate expression\n";
@@ -459,7 +467,27 @@ int PythonModule::setGenericDict(GenericDict& data) {
 
 int
 PythonModule::runCommand(const char *cmd) {
-    return PyRun_SimpleString(cmd);
+    // stable ABI equivalent of PyRun_SimpleString(cmd): run in __main__,
+    // print any exception, return 0 on success and -1 on error
+    PyObject* py_main = PyImport_AddModule("__main__");   // borrowed
+    if (py_main == NULL) {
+        PyErr_Print();
+        return -1;
+    }
+    PyObject* py_dict = PyModule_GetDict(py_main);       // borrowed
+    PyObject* code = Py_CompileString(cmd, "<string>", Py_file_input);
+    if (code == NULL) {
+        PyErr_Print();
+        return -1;
+    }
+    PyObject* res = PyEval_EvalCode(code, py_dict, py_dict);
+    Py_DECREF(code);
+    if (res == NULL) {
+        PyErr_Print();
+        return -1;
+    }
+    Py_DECREF(res);
+    return 0;
 }
 
 static PythonModule *module = 0;

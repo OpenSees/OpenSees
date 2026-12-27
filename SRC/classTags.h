@@ -153,6 +153,7 @@
 #define MAT_TAG_Bond_SP01                       27
 #define MAT_TAG_Hysteretic2			28
 #define MAT_TAG_SteelDRC			29
+#define MAT_TAG_SteelDRCV			35
 #define MAT_TAG_Concrete04                      30
 #define MAT_TAG_SecantConcrete                  31
 #define MAT_TAG_ContinuumUniaxial               32
@@ -247,6 +248,7 @@
 #define MAT_TAG_PlateBearingConnectionThermal 216
 #define MAT_TAG_ASD_SMA_3K                    217
 #define MAT_TAG_SteelFractureDI			218 // galvisf
+#define MAT_TAG_SteelFractureDI_Mod 2180
 #define MAT_TAG_Masonry 219
 #define MAT_TAG_Masonryt 220
 #define MAT_TAG_Trilinwp 221
@@ -265,6 +267,7 @@
 #define MAT_TAG_QbSandCPT 234
 #define MAT_TAG_ASDSteel1DMaterial 235
 #define MAT_TAG_CreepShrinkageACI209 236
+#define MAT_TAG_FrictionSpringDamper 237
 
 #define MAT_TAG_FedeasMaterial    1000
 #define MAT_TAG_FedeasBond1       1001
@@ -300,6 +303,8 @@
 
 #define MAT_TAG_ECC01 3010
 #define MAT_TAG_Concrete01WithSITC 3011
+
+#define MAT_TAG_GPCConcrete01   9001
 
 #define MAT_TAG_KikuchiAikenHDR 6102
 #define MAT_TAG_KikuchiAikenLRB 6105
@@ -570,6 +575,8 @@
 #define ND_TAG_InitStrainNDMaterial 7020 // Massimo Petracca ASDEA Software
 #define ND_TAG_TimberHoffman3D 7021
 #define ND_TAG_ASDPlasticMaterial3D 10000 // For ASDPlasticity-class material
+
+#define ND_TAG_FAM_CS 40801 // Shaohui Zhang, Xiaodong Ji - Tsinghua University
 
 
 #define FIBER_TAG_Uniaxial2d	1
@@ -907,6 +914,9 @@
 #define ELE_TAG_CurvedPipe                      270
 #define ELE_TAG_PML3DVISCOUS               271 // Amin Pakzad
 #define ELE_TAG_MEFI_3D        			  272 // C. N. Lopez
+#define ELE_TAG_TenNodeTetrahedronUP       273
+#define ELE_TAG_SSPtetUP                   274
+#define ELE_TAG_Tri31UP                    275
 
 #define FRN_TAG_Coulomb            1
 #define FRN_TAG_VelDependent       2
@@ -956,15 +966,18 @@
 
 #define CRDTR_TAG_LinearCrdTransf2d 1
 #define CRDTR_TAG_PDeltaCrdTransf2d 2
-#define CRDTR_TAG_ModerateDispCrdTransf2d 8
 #define CRDTR_TAG_CorotCrdTransf2d  3
-#define CRDTR_TAG_CorotCrdTransfWarping2d 31
 #define CRDTR_TAG_LinearCrdTransf3d 4
 #define CRDTR_TAG_PDeltaCrdTransf3d 5
-#define CRDTR_TAG_ModerateDispCrdTransf3d 9
 #define CRDTR_TAG_CorotCrdTransf3d  6
-#define CRDTR_TAG_CorotCrdTransfWarping3d  61
 #define CRDTR_TAG_LinearCrdTransf2dInt 7
+#define CRDTR_TAG_ModerateDispCrdTransf2d 8
+#define CRDTR_TAG_ModerateDispCrdTransf3d 9
+#define CRDTR_TAG_Corot3DBattini 10
+#define CRDTR_TAG_CorotCrdTransfWarping2d 31
+#define CRDTR_TAG_CorotCrdTransfWarping3d  61
+
+
 
 #define DMP_TAG_UniformDamping 1
 #define DMP_TAG_SecStifDamping 2

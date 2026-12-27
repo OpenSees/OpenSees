@@ -151,6 +151,9 @@ namespace {
 	nDMaterialsMap.insert(std::make_pair("ContactMaterial3D", &OPS_ContactMaterial3DMaterial));
 	nDMaterialsMap.insert(std::make_pair("InitialStateAnalysisWrapper", &OPS_InitialStateAnalysisWrapperMaterial));
 	nDMaterialsMap.insert(std::make_pair("StressDensityModel", &OPS_StressDensityMaterial));
+	// fmk - also accept stressDensity and StressDensity, the Tcl names
+	nDMaterialsMap.insert(std::make_pair("stressDensity", &OPS_StressDensityMaterial));
+	nDMaterialsMap.insert(std::make_pair("StressDensity", &OPS_StressDensityMaterial));
 	nDMaterialsMap.insert(std::make_pair("ElasticIsotropic", &OPS_ElasticIsotropicMaterial));
 	nDMaterialsMap.insert(std::make_pair("ElasticIsotropic3D", &OPS_ElasticIsotropic3D));
 	nDMaterialsMap.insert(std::make_pair("ElasticIsotropicThermal", &OPS_ElasticIsotropicMaterialThermal));
@@ -224,14 +227,29 @@ namespace {
     }
 }
 
-int
-OPS_NDMaterial()
+static void
+initNDMaterialsMap()
 {
     static bool initDone = false;
     if (initDone == false) {
 	setUpNDMaterials();
 	initDone = true;
     }
+}
+
+// true if OPS_NDMaterial() can parse this material type; lets the Tcl
+// interpreter hand nDMaterial commands it does not parse itself to OPS_NDMaterial()
+bool
+OPS_NDMaterialTypeExists(const char *type)
+{
+    initNDMaterialsMap();
+    return nDMaterialsMap.find(type) != nDMaterialsMap.end();
+}
+
+int
+OPS_NDMaterial()
+{
+    initNDMaterialsMap();
 
     if (OPS_GetNumRemainingInputArgs() < 2) {
 	opserr<<"WARNING too few arguments: nDMaterial type? tag? ...\n";

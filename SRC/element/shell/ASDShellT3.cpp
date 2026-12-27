@@ -1249,7 +1249,7 @@ int  ASDShellT3::recvSelf(int commitTag, Channel& theChannel, FEM_ObjectBroker& 
     int NLoad = has_load ? 18 : 0;
     int Nnldrill = use_nldrill ? 18 : 0;
     int NT = m_transformation->internalDataSize();
-    Vector vectData(4 + 3 + 1 + 1 + Nnldrill + NLoad + NT);
+    Vector vectData(4 + 3 + 1 + 1 + Nlocalx + Nnldrill + NLoad + NT);
     res = theChannel.recvVector(dataTag, commitTag, vectData);
     if (res < 0) {
         opserr << "WARNING ASDShellT3::recvSelf() - " << this->getTag() << " failed to receive Vector\n";

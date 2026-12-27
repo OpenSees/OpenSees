@@ -33,7 +33,8 @@ target_sources(OPS_Material
       ResilienceLow.cpp
       Steel2.cpp
       SteelMPF.cpp
-      SteelDRC.cpp      
+      SteelDRC.cpp
+      SteelDRCV.cpp
       UVCuniaxial.cpp
       UniaxialMaterial.cpp
     PUBLIC
@@ -63,7 +64,8 @@ target_sources(OPS_Material
       ResilienceLow.h
       Steel2.h
       SteelMPF.h
-      SteelDRC.h      
+      SteelDRC.h
+      SteelDRCV.h
       UVCuniaxial.h
       UniaxialMaterial.h
 )
@@ -86,6 +88,7 @@ target_sources(OPS_Material
       CableMaterial.cpp
       Cast.cpp
       Concrete01.cpp
+      GPCConcrete01.cpp
       Concrete01WithSITC.cpp
       Concrete02.cpp
       Concrete02IS.cpp
@@ -120,6 +123,7 @@ target_sources(OPS_Material
       FatigueMaterial.cpp
       #FedeasMaterial.cpp
       FlagShapeMaterial.cpp
+      FrictionSpringDamper.cpp
       GMG_CyclicReinforcedConcrete.cpp
       GNGMaterial.cpp
       HardeningMaterial.cpp
@@ -214,6 +218,7 @@ target_sources(OPS_Material
       CableMaterial.h
       Cast.h
       Concrete01.h
+      GPCConcrete01.h
       Concrete01WithSITC.h
       Concrete02.h
       Concrete02IS.h
@@ -248,6 +253,7 @@ target_sources(OPS_Material
       FatigueMaterial.h
       #FedeasMaterial.h
       FlagShapeMaterial.h
+      FrictionSpringDamper.h
       GNGMaterial.h
       GMG_CyclicReinforcedConcrete.h
       HardeningMaterial.h

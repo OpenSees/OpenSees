@@ -161,7 +161,7 @@ void* OPS_Joint3D()
 
     Joint3D *theJoint3D;
     // Decide to use which constructor, based on the number of arguments
-    if (OPS_GetNumRemainingInputArgs() == 12 ) {
+    if (OPS_GetNumRemainingInputArgs() == 0 ) {
 
   // Using Joint3D constructor without damage
       UniaxialMaterial* springModels[3] = { MatX, MatY, MatZ };

@@ -67,8 +67,9 @@ MPIDiagonalSolver::setLinearSOE(MPIDiagonalSOE &theSetSOE)
 int 
 MPIDiagonalSolver::setSize(void)
 {
-  //int size = theSOE->size;
-  //int processID = theSOE->processID;
+  // the system was (re)sized: exchange the shared DOFs and invert A again
+  // at the next solve
+  notSet = true;
   return 0;
 }
 
@@ -85,8 +86,8 @@ MPIDiagonalSolver::solve(void)
   //MPI_Request requests[2*numNeighbours];
   //MPI_Status statuses[2*numNeighbours];
   bool debug_on = false;
-  static int size = theSOE->size;
-  static int numShared = theSOE->numShared;
+  int size = theSOE->size;
+  int numShared = theSOE->numShared;
   bool isAfactored = theSOE->isAfactored;
   ID &myDOFs = theSOE->myDOFs;
   ID &myDOFsShared = theSOE->myDOFsShared;
@@ -106,8 +107,6 @@ MPIDiagonalSolver::solve(void)
   int* myNeighbors = theSOE->myNeighbors;
   int* myNeighborsSizes = theSOE->myNeighborsSizes;
   int maxNeighbors = theSOE->maxNeighbors;
-  int* tmpnumShared = new int[1];
-  *tmpnumShared = numShared;
 
   if (notSet) {
     for (int i=0; i<maxNeighbors; i++) {
@@ -134,6 +133,7 @@ MPIDiagonalSolver::solve(void)
 
 	 //	 int* data = new int[2*myNeighborsSizes[i]];
 	 int* data = new int[myNeighborsSizes[i]];
+	 delete [] theSOE->myActualNeighborsBsToSend[i];
 	 theSOE->myActualNeighborsBsToSend[i]= new double[myNeighborsSizes[i]];
 	 intersectionsAB(myDOFs, (theSOE->myActualNeighborsSharedDOFs).find(i)->second, size, myNeighborsSizes[i], A, maxSharedA, B, maxSharedB,data,i);
        }
@@ -153,6 +153,8 @@ MPIDiagonalSolver::solve(void)
       notSet = false;
       theSOE->isAfactored = true;
     }
+    delete [] theRequests;
+    delete [] theStatuses;
     return 0;
   }
   else {

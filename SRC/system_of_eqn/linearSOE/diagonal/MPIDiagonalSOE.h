@@ -72,6 +72,9 @@ class MPIDiagonalSOE : public LinearSOE
   protected:
     
   private:
+    // frees and clears the per-neighbor buffers of the three maps below
+    void freeNeighborBuffers(void);
+
     int actualNeighbors;
     //
     bool updateA;

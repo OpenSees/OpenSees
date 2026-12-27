@@ -110,6 +110,9 @@ class J2Plasticity : public NDMaterial {
 
   double getRho(void) {return rho;}
 
+  virtual Response *setResponse(const char **argv, int argc, OPS_Stream &s);
+  virtual int getResponse(int responseID, Information &matInfo);
+
   virtual int setParameter(const char **argv, int argc, Parameter &param);
   virtual int updateParameter(int parameterID, Information &info);
   virtual int activateParameter(int paramID);
