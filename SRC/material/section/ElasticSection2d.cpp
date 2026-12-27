@@ -94,7 +94,7 @@ void *OPS_ElasticSection(void)
 
 ElasticSection2d::ElasticSection2d(void)
 :SectionForceDeformation(0, SEC_TAG_Elastic2d),
- E(0.0), A(0.0), I(0.0), e(2)
+ E(0.0), A(0.0), I(0.0), e(2), parameterID(0)
 {
   if (code(0) != SECTION_RESPONSE_P) {
     code(0) = SECTION_RESPONSE_P;	// P is the first quantity
@@ -105,7 +105,7 @@ ElasticSection2d::ElasticSection2d(void)
 ElasticSection2d::ElasticSection2d
 (int tag, double E_in, double A_in, double I_in)
 :SectionForceDeformation(tag, SEC_TAG_Elastic2d),
- E(E_in), A(A_in), I(I_in), e(2)
+ E(E_in), A(A_in), I(I_in), e(2), parameterID(0)
 {
   if (E <= 0.0)  {
     //opserr << "ElasticSection2d::ElasticSection2d -- Input E <= 0.0\n";

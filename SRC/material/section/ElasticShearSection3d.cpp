@@ -65,7 +65,7 @@ void* OPS_ElasticShearSection3d()
 ElasticShearSection3d::ElasticShearSection3d(void)
 :SectionForceDeformation(0, SEC_TAG_ElasticShear3d),
  E(0.0), A(0.0), Iz(0.0), Iy(0.0), G(0.0), J(0.0),
- alphaY(0.0), alphaZ(0.0), e(6)
+ alphaY(0.0), alphaZ(0.0), e(6), parameterID(0)
 {
     if (code(0) != SECTION_RESPONSE_P) {
 	code(0) = SECTION_RESPONSE_P;	// P is the first quantity
@@ -82,7 +82,7 @@ ElasticShearSection3d::ElasticShearSection3d
  double G_in, double J_in, double alphaY_in, double alphaZ_in)
 :SectionForceDeformation(tag, SEC_TAG_ElasticShear3d),
  E(E_in), A(A_in), Iz(Iz_in), Iy(Iy_in), G(G_in), J(J_in),
- alphaY(alphaY_in), alphaZ(alphaZ_in), e(6)
+ alphaY(alphaY_in), alphaZ(alphaZ_in), e(6), parameterID(0)
 {
     if (E <= 0.0)  {
       opserr << "ElasticShearSection3d::ElasticShearSection3d -- Input E <= 0.0\n";
