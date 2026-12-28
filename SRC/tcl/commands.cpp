@@ -8051,6 +8051,14 @@ sensSectionForce(ClientData clientData, Tcl_Interp *interp, int argc, TCL_Char *
 
   const Vector &theVec = *(info.theVector);
 
+  int ndof = theVec.Size();
+  if (dof < 1 || dof > ndof) {
+    opserr << "WARNING sensSectionForce dof " << dof << " out of range, section has " << ndof << " forces\n";
+    theParam->activate(false);
+    delete theResponse;
+    return TCL_ERROR;
+  }
+
   char buffer[40];
   sprintf(buffer,"%12.8g",theVec(dof-1));
 
