@@ -57,7 +57,7 @@ int FE_Element::numFEs(0);           // number of objects
 FE_Element::FE_Element(int tag, Element *ele)
   :TaggedObject(tag),
    myDOF_Groups((ele->getExternalNodes()).Size()), myID(ele->getNumDOF()), 
-   numDOF(ele->getNumDOF()), theModel(0), myEle(ele), 
+   numDOF(ele->getNumDOF()), theModel(0), myEle(ele), constraintFact(0.0),
    theResidual(0), theTangent(0), theIntegrator(0)
 {
   if (numDOF <= 0) {
@@ -167,7 +167,7 @@ FE_Element::FE_Element(int tag, Element *ele)
 FE_Element::FE_Element(int tag, int numDOF_Group, int ndof)
   :TaggedObject(tag),
    myDOF_Groups(numDOF_Group), myID(ndof), numDOF(ndof), theModel(0),
-   myEle(0), theResidual(0), theTangent(0), theIntegrator(0)
+   myEle(0), constraintFact(0.0), theResidual(0), theTangent(0), theIntegrator(0)
 {
     // this is for a subtype, the subtype must set the myDOF_Groups ID array
     numFEs++;
@@ -308,6 +308,27 @@ FE_Element::getTangent(Integrator *theNewIntegrator)
     }
 }
 
+// Constraint FE_Elements contribute to the stiffness only, never to the mass or
+// damping matrices.
+//   - with an Integrator the whole constraint tangent is returned: it has to be
+//     enforced whatever combination of K, C and M the Integrator uses (explicit
+//     schemes, for example, never ask for K).
+//   - with no Integrator the caller has built the tangent itself, using
+//     zeroTangent() and add*ToTang(). This is how the eigenvalue analysis forms K
+//     and M separately, so only the stiffness that was asked for is returned.
+
+const Matrix &
+FE_Element::getConstraintTangent(Integrator *theNewIntegrator, const Matrix &constraintTang)
+{
+    if (theNewIntegrator != 0 || constraintFact == 1.0)
+	return constraintTang;
+
+    static Matrix scaledTang;
+    scaledTang = constraintTang;
+    scaledTang *= constraintFact;
+    return scaledTang;
+}
+
 const Vector &
 FE_Element::getResidual(Integrator *theNewIntegrator)
 {
@@ -338,6 +359,8 @@ FE_Element::getResidual(Integrator *theNewIntegrator)
 void  
 FE_Element::zeroTangent(void)
 {
+    constraintFact = 0.0;
+
     if (myEle != 0) {
 	if (myEle->isSubdomain() == false)
 	    theTangent->Zero();
@@ -351,6 +374,11 @@ FE_Element::zeroTangent(void)
 void  
 FE_Element::addKtToTang(double fact)
 {
+    if (myEle == 0) {
+      constraintFact += fact;
+      return;
+    }
+
     if (myEle != 0 && myEle->isActive()) {
 	
 	// check for a quick return	
@@ -406,6 +434,11 @@ FE_Element::addMtoTang(double fact)
 void
 FE_Element::addKiToTang(double fact)
 {
+  if (myEle == 0) {
+    constraintFact += fact;
+    return;
+  }
+
   if (myEle != 0 && myEle->isActive()) {
     // check for a quick return	
     if (fact == 0.0) 
