@@ -8001,20 +8001,25 @@ sensSectionForce(ClientData clientData, Tcl_Interp *interp, int argc, TCL_Char *
     return TCL_ERROR;	        
   }
 
-  ParameterIter &pIter = theDomain.getParameters();
-  Parameter *theParam;
-  while ((theParam = pIter()) != 0)
-    theParam->activate(false);
-
-  theParam = theDomain.getParameter(paramTag);
-  int gradIndex = theParam->getGradIndex();
-  theParam->activate(true);
-
   Element *theElement = theDomain.getElement(tag);
   if (theElement == 0) {
     opserr << "WARNING sensSectionForce element with tag " << tag << " not found in domain \n";
     return TCL_ERROR; 
   }
+
+  Parameter *theParam = theDomain.getParameter(paramTag);
+  if (theParam == 0) {
+    opserr << "sensSectionForce: parameter " << paramTag << " not found" << endln;
+    return TCL_ERROR;
+  }
+
+  ParameterIter &pIter = theDomain.getParameters();
+  Parameter *otherParam;
+  while ((otherParam = pIter()) != 0)
+    otherParam->activate(false);
+
+  int gradIndex = theParam->getGradIndex();
+  theParam->activate(true);
 
   char a[80] = "section";
   char b[80];
@@ -8034,6 +8039,7 @@ sensSectionForce(ClientData clientData, Tcl_Interp *interp, int argc, TCL_Char *
 
   Response *theResponse = theElement->setResponse(argvv, argcc, dummy);
   if (theResponse == 0) {
+    theParam->activate(false);
     char buffer [10];
     sprintf(buffer,"%.2f", 0.0);	    
     Tcl_SetResult(interp, buffer, TCL_VOLATILE);
