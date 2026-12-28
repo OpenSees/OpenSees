@@ -3532,21 +3532,26 @@ int OPS_sensSectionForce()
     Domain* domain = OPS_GetDomain();
     if (domain == 0) return 0;
 
-    ParameterIter &pIter = domain->getParameters();
-    Parameter *theParam;
-    while ((theParam = pIter()) != 0) {
-	theParam->activate(false);
-    }
-
-    theParam = domain->getParameter(paramTag);
-    int gradIndex = theParam->getGradIndex();
-    theParam->activate(true);
-
     Element *theElement = domain->getElement(tag);
     if (theElement == 0) {
 	opserr << "WARNING sensSectionForce element with tag " << tag << " not found in domain \n";
 	return -1;
     }
+
+    Parameter *theParam = domain->getParameter(paramTag);
+    if (theParam == 0) {
+	opserr << "sensSectionForce: parameter " << paramTag << " not found" << "\n";
+	return -1;
+    }
+
+    ParameterIter &pIter = domain->getParameters();
+    Parameter *otherParam;
+    while ((otherParam = pIter()) != 0) {
+	otherParam->activate(false);
+    }
+
+    int gradIndex = theParam->getGradIndex();
+    theParam->activate(true);
 
     char a[80] = "section";
     char b[80];
@@ -3566,6 +3571,7 @@ int OPS_sensSectionForce()
 
     Response *theResponse = theElement->setResponse(argvv, argcc, dummy);
     if (theResponse == 0) {
+	theParam->activate(false);
 	numdata = 1;
 	double res = 0.0;
 	if (OPS_SetDoubleOutput(&numdata, &res, true) < 0) {
