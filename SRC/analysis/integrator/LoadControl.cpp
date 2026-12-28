@@ -44,6 +44,7 @@
 #include <FE_Element.h>
 #include <FE_EleIter.h>
 #include <Node.h>
+#include <NodeIter.h>
 #include <DOF_Group.h>
 #include <DOF_GrpIter.h>
 #include <LoadPattern.h>
@@ -258,39 +259,24 @@ LoadControl::formSensitivityRHS(int passedGradNumber)
       theSOE->addB(  elePtr->getResidual(this),  elePtr->getID()  );
     }
 
-    // Loop through the loadPatterns and add the dPext/dh contributions
-    static Vector oneDimVectorWithOne(1);
-    oneDimVectorWithOne(0) = 1.0;
-    static ID oneDimID(1);
-
-    Node *aNode;
-    DOF_Group *aDofGroup;
-    int nodeNumber, dofNumber, relevantID, i, sizeRandomLoads, numRandomLoads;
-    LoadPattern *loadPatternPtr;
-
+    // Loop through the loadPatterns and add the dPext/dh contributions: the
+    // derivatives of the nodal loads and of the load factors are put on the
+    // nodes by the patterns and assembled from there
     Domain *theDomain = theAnalysisModel->getDomainPtr();
+    Node *nodePtr;
+    NodeIter &theNodes = theDomain->getNodes();
+    while((nodePtr = theNodes()) != 0)
+      nodePtr->zeroUnbalancedLoad();
+
+    LoadPattern *loadPatternPtr;
     LoadPatternIter &thePatterns = theDomain->getLoadPatterns();
-    while((loadPatternPtr = thePatterns()) != 0) {
-	const Vector &randomLoads = loadPatternPtr->getExternalForceSensitivity(gradNumber);
-	sizeRandomLoads = randomLoads.Size();
-	if (sizeRandomLoads == 1) {
-	    // No random loads in this load pattern
-	}
-	else {
-	    // Random loads: add contributions to the 'B' vector
-	    numRandomLoads = (int)(sizeRandomLoads/2);
-	    for (i=0; i<numRandomLoads*2; i=i+2) {
-		nodeNumber = (int)randomLoads(i);
-		dofNumber = (int)randomLoads(i+1);
-		aNode = theDomain->getNode(nodeNumber);
-		aDofGroup = aNode->getDOF_GroupPtr();
-		const ID &anID = aDofGroup->getID();
-		relevantID = anID(dofNumber-1);
-		oneDimID(0) = relevantID;
-		theSOE->addB(oneDimVectorWithOne, oneDimID);
-	    }
-	}
-    }
+    while((loadPatternPtr = thePatterns()) != 0)
+      loadPatternPtr->applyLoadSensitivity(theDomain->getCurrentTime());
+
+    DOF_Group *dofPtr;
+    DOF_GrpIter &theDOFs = theAnalysisModel->getDOFs();
+    while((dofPtr = theDOFs()) != 0)
+      theSOE->addB(  dofPtr->getUnbalance(this),  dofPtr->getID()  );
 
     // reset sensitivity flag
     sensitivityFlag = 0;
@@ -433,6 +419,9 @@ LoadControl::computeSensitivities(void)
 	  theParam->activate(false);
 	//  opserr<<"LoadControl::..........ComputeSensitivities. end"<<endln;
 	}
+
+	// put the loads back on the nodes, see formSensitivityRHS()
+	theDomain->applyLoad(theDomain->getCurrentTime());
 
 	return 0;
 }
