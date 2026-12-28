@@ -3584,17 +3584,27 @@ int OPS_sensSectionForce()
     theResponse->getResponseSensitivity(gradIndex);
     Information &info = theResponse->getInformation();
 
-    Vector theVec = *(info.theVector);
+    const Vector &theVec = *(info.theVector);
 
-    numdata = theVec.Size();
-    if (OPS_SetDoubleOutput(&numdata, &theVec(dof-1), false) < 0) {
-	opserr<<"WARNING failed to set output\n";
+    int ndof = theVec.Size();
+    if (dof < 1 || dof > ndof) {
+	opserr << "WARNING sensSectionForce dof " << dof << " out of range, section has " << ndof << " forces\n";
+	theParam->activate(false);
+	delete theResponse;
 	return -1;
     }
+
+    double value = theVec(dof-1);
 
     theParam->activate(false);
 
     delete theResponse;
+
+    numdata = 1;
+    if (OPS_SetDoubleOutput(&numdata, &value, true) < 0) {
+	opserr<<"WARNING failed to set output\n";
+	return -1;
+    }
 
     return 0;
 }
