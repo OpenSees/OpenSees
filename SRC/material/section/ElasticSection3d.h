@@ -38,7 +38,7 @@ class ElasticSection3d : public SectionForceDeformation
 {
  public:
   ElasticSection3d(int tag, double E, double A, double Iz, 
-		   double Iy, double G, double J);
+		   double Iy, double G, double J, double Izy = 0.0);
   ElasticSection3d(void);
   ~ElasticSection3d(void);
   
@@ -78,7 +78,7 @@ class ElasticSection3d : public SectionForceDeformation
   
  private:
   
-  double E, A, Iz, Iy, G, J;
+  double E, A, Iz, Iy, G, J, Izy;
   
   Vector e;			// section trial deformations
   
