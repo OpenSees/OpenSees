@@ -166,6 +166,11 @@ CorotCrdTransf2d::commitState(void)
 int
 CorotCrdTransf2d::revertToLastCommit(void)
 {
+    // A transformation received in recvSelf() has no nodes until
+    // initialize() is called, and recvSelf() has already restored its state
+    if (nodeIPtr == 0 || nodeJPtr == 0)
+        return 0;
+    
     ub = ubcommit;
     alphaChord = alphaChordCommit;
     
