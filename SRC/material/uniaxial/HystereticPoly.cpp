@@ -91,6 +91,13 @@ OPS_HystereticPoly()
 		opserr << "uniaxialMaterial HystereticPoly a must be positive and <> 1" << endln;
 		return 0;
 	}
+	if (dData[2] < 1.0) {
+		opserr << "WARNING uniaxialMaterial HystereticPoly " << iData[0] << ": a < 1, the limit force depends on tol and grows without bound as tol decreases; ";
+		opserr << "the response tends to be linear with stiffness kb and may be affected by round-off or not finite" << endln;
+	}
+	else if (dData[2] <= 1.1) {
+		opserr << "WARNING uniaxialMaterial HystereticPoly " << iData[0] << ": 1 < a <= 1.1, the response is almost linear with stiffness kb" << endln;
+	}
 
 
 	// Parsing was successful, allocate the material
