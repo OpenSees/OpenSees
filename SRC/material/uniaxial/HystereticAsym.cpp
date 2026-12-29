@@ -463,6 +463,10 @@ HystereticAsym::updateParameter(int parameterID, Information &info)
 		return -1;
 	}
 
+	// Auxiliary parameters, as in the constructor
+	a = (ka - kb) * 0.5 / fo;
+	InitTangent = 0.5 * (ka + kb);
+
 
 	
 	Ttangent = InitTangent;	// Initial stiffness
