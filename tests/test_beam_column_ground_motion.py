@@ -10,13 +10,19 @@ import pytest
 # with the mass in the elements, and with the same mass at the nodes. These elements
 # have a lumped mass, so the two models are equal. Every step must give the same
 # displacements at the free nodes and the same reactions at the support.
+#
+# The cantilever is inclined and the ground also rotates. So the two ends of an
+# element have different ground accelerations in every direction, and the test fails
+# if an element uses the acceleration of the wrong node.
 
 ELEMENTS_2D = ['forceBeamColumn', 'forceBeamColumnCBDI', 'forceBeamColumnCSBDI',
                'forceBeamColumnThermal', 'elasticForceBeamColumn', 'mixedBeamColumn']
 ELEMENTS_3D = ELEMENTS_2D + ['mixedBeamColumnAsym']
 CASES = [(name, 2) for name in ELEMENTS_2D] + [(name, 3) for name in ELEMENTS_3D]
 
-GROUND_ACCELERATIONS = [2.0, -3.0, 4.0]   # amplitudes in directions 1, 2 and 3
+# Amplitudes of the translations, then of the rotations
+GROUND_ACCELERATIONS = {2: [2.0, -3.0, 0.5],
+                        3: [2.0, -3.0, 4.0, 0.4, -0.2, 0.5]}
 MASS_PER_LENGTH = 0.8
 ELEMENT_LENGTH = 1.5
 NUM_NODES = 3
@@ -50,7 +56,8 @@ def cantilever_response(name, ndm, mass_in_elements):
    ops.wipe()
    ops.model('basic', '-ndm', ndm, '-ndf', ndf)
    for tag in range(1, NUM_NODES + 1):
-      ops.node(tag, (tag - 1)*ELEMENT_LENGTH, *[0.0]*(ndm - 1))
+      s = (tag - 1)*ELEMENT_LENGTH
+      ops.node(tag, *[0.6*s, 0.8*s, 0.0][:ndm])
    ops.fix(1, *[1]*ndf)
 
    define_section(name, ndm)
@@ -65,9 +72,8 @@ def cantilever_response(name, ndm, mass_in_elements):
             mass = ops.nodeMass(node, 1) + half
             ops.mass(node, *[mass]*ndm, *[0.0]*(ndf - ndm))
 
-   for direction in range(1, ndm + 1):
-      ops.timeSeries('Trig', direction, 0.0, 10.0, 0.25,
-                     '-factor', GROUND_ACCELERATIONS[direction - 1])
+   for direction, amplitude in enumerate(GROUND_ACCELERATIONS[ndm], start=1):
+      ops.timeSeries('Trig', direction, 0.0, 10.0, 0.25, '-factor', amplitude)
       ops.pattern('UniformExcitation', direction, direction, '-accel', direction)
 
    ops.constraints('Plain')
