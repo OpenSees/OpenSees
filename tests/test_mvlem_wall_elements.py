@@ -13,6 +13,8 @@ import pytest
 # to a global axis. So the nodes of an element have different ground accelerations, and
 # the test fails if an element uses the acceleration of the wrong node.
 #
+# Local forces: the forces at the bottom of each wall must balance the loads above it.
+#
 # The loads are small. Under larger loads, rounding errors can change the response of the
 # concrete in the SFI walls.
 
@@ -127,3 +129,21 @@ def test_element_mass_equals_nodal_mass(name, load):
       largest = max(abs(value) for value in expected)
       assert largest > 1.0e-6
       assert values == pytest.approx(expected, rel=0.0, abs=1.0e-8*largest)
+
+
+@pytest.mark.parametrize('name', WALLS_3D)
+def test_local_forces_balance_the_loads(name):
+   _, levels = define_model(name, False)
+   ops.timeSeries('Constant', 1)
+   ops.pattern('Plain', 1, 1)
+   for nodes in levels[1:]:
+      ops.load(nodes[0], *FORCE, 0.0, 0.0, 0.0)
+   define_analysis('Static', 'LoadControl', 1.0)
+   assert ops.analyze(1) == 0
+
+   # Loads along the wall, upwards, and out of the plane of the wall
+   load = [0.8*FORCE[0] + 0.6*FORCE[1], FORCE[2], 0.6*FORCE[0] - 0.8*FORCE[1]]
+   for wall, num_loads in ((1, 2), (2, 1)):
+      forces = ops.eleResponse(wall, 'localForce')
+      bottom = [forces[i] + forces[i + 6] for i in range(3)]
+      assert bottom == pytest.approx([-num_loads*value for value in load], abs=1.0e-9)

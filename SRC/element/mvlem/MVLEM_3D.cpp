@@ -3175,6 +3175,9 @@ int MVLEM_3D::getResponse(int responseID, Information &eleInfo)
 // Return element local forces
 Vector MVLEM_3D::getResistingForceLocal(void)
 {
+	// All elements of this class share MVLEM_3DRlocal, so compute it for this element
+	this->getResistingForce();
+
 	return MVLEM_3DRlocal;
 }
 
