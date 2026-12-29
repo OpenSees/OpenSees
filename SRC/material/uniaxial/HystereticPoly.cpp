@@ -117,14 +117,7 @@ HystereticPoly::HystereticPoly(int tag, double K1, double K2, double A, double C
 	
 	// Parameters:
 
-	uo = 0.5*(pow((k1-k2)/tol, (1/a))-1);
-	Fbar = 0.5*(k1 - k2)*(pow(1+2*uo, (1-a))-1) / (1 - a);
-
-	k12 = k1 - k2;
-	Uoa = pow(1 + 2 * uo, 1 - a);
-	am1 = 1 / (1 - a);
-	Uo = 1 + 2 * uo;
-	a1 = 1 - a;
+	setAuxiliaryParameters();
 
 	uj = Uo - pow(a1 / k12*(  k12*am1*Uoa / st - Fbar), am1);
 
@@ -166,6 +159,18 @@ HystereticPoly::~HystereticPoly ()
 	if (SHVs != 0) 
 		delete SHVs;
 // AddingSensitivity:END //////////////////////////////////////
+}
+
+void HystereticPoly::setAuxiliaryParameters(void)
+{
+	uo = 0.5*(pow((k1-k2)/tol, (1/a))-1);
+	Fbar = 0.5*(k1 - k2)*(pow(1+2*uo, (1-a))-1) / (1 - a);
+
+	k12 = k1 - k2;
+	Uoa = pow(1 + 2 * uo, 1 - a);
+	am1 = 1 / (1 - a);
+	Uo = 1 + 2 * uo;
+	a1 = 1 - a;
 }
 
 int HystereticPoly::setTrialStrain (double strain, double strainRate)
@@ -339,14 +344,8 @@ int HystereticPoly::recvSelf (int commitTag, Channel& theChannel,
    // New variables
    tol = data(9);
 
-   // Auxiliary parameters, as in the constructor
-   uo = 0.5*(pow((k1-k2)/tol, (1/a))-1);
-   Fbar = 0.5*(k1 - k2)*(pow(1+2*uo, (1-a))-1) / (1 - a);
-   k12 = k1 - k2;
-   Uoa = pow(1 + 2 * uo, 1 - a);
-   am1 = 1 / (1 - a);
-   Uo = 1 + 2 * uo;
-   a1 = 1 - a;
+   // Auxiliary parameters
+   setAuxiliaryParameters();
 
    // History variables
    sc = 1.0;
@@ -429,9 +428,14 @@ HystereticPoly::updateParameter(int parameterID, Information &info)
 	case 5:
 		this->d = info.theDouble;
 		break;
+	case 6:
+		this->tol = info.theDouble;
+		break;
 	default:
 		return -1;
 	}
+
+	setAuxiliaryParameters();
 
 	Ttangent = k1;          // Initial stiffness
 

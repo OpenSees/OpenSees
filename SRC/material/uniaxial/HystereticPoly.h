@@ -133,6 +133,7 @@ class HystereticPoly : public UniaxialMaterial
                      // for convenience
 
 	double signum(double value);
+	void setAuxiliaryParameters(void); // quantities derived from k1, k2, a and tol
 
 // AddingSensitivity:BEGIN //////////////////////////////////////////
     int parameterID;
