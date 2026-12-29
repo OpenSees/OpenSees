@@ -1228,6 +1228,8 @@ ShellNLDKGT::addInertiaLoadToUnbalance(const Vector &accel)
       r(count++) = Raccel(j);
   }
 
+  // use the geometry of the last commit, as the inertia forces of this step do
+  updateBasis( ) ;
   formInertiaTerms( tangFlag ) ;
   if (load == 0) 
     load = new Vector(18);
