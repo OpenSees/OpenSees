@@ -39,6 +39,7 @@
 #include <Information.h>
 #include <Parameter.h>
 
+#include <stdlib.h>
 #include <math.h>
 #include <float.h>
 
@@ -75,22 +76,6 @@ OPS_HystereticPoly()
 		opserr << "Invalid data for uniaxial HystereticPoly " << iData[0] << endln;
 		return 0;
 	}
-	if (dData[0] <= 0.0) {
-		opserr << "uniaxialMaterial HystereticPoly ka must be positive" << endln;
-		return 0;
-	}
-	if (dData[1] >= dData[0]) {
-		opserr << "uniaxialMaterial HystereticPoly kb must be < ka" << endln;
-		return 0;
-	}
-	if (dData[2] <= 0.0) {
-		opserr << "uniaxialMaterial HystereticPoly a must be positive and <> 1" << endln;
-		return 0;
-	}
-	if (dData[2] == 1.0) {
-		opserr << "uniaxialMaterial HystereticPoly a must be positive and <> 1" << endln;
-		return 0;
-	}
 
 	// Parsing was successful, allocate the material
 	theMaterial = new HystereticPoly(iData[0], dData[0], dData[1], dData[2], dData[3], dData[4], dData[5]);
@@ -116,6 +101,18 @@ HystereticPoly::HystereticPoly(int tag, double K1, double K2, double A, double C
 	
 	// Parameters:
 
+	if (k1 <= 0.0) {
+		opserr << "ERROR HystereticPoly::HystereticPoly -- tag " << tag << ": ka must be positive" << endln;
+		exit(-1);
+	}
+	if (k2 >= k1) {
+		opserr << "ERROR HystereticPoly::HystereticPoly -- tag " << tag << ": kb must be < ka" << endln;
+		exit(-1);
+	}
+	if (a <= 0.0 || a == 1.0) {
+		opserr << "ERROR HystereticPoly::HystereticPoly -- tag " << tag << ": a must be positive and <> 1" << endln;
+		exit(-1);
+	}
 	if (a < 1.0) {
 		opserr << "WARNING HystereticPoly::HystereticPoly -- tag " << tag << ": a < 1, the limit force depends on tol and grows without bound as tol decreases; ";
 		opserr << "the response tends to be linear with stiffness kb and may be affected by round-off or not finite" << endln;
