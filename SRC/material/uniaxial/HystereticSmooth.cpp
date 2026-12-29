@@ -407,6 +407,11 @@ HystereticSmooth::updateParameter(int parameterID, Information& info)
 		return -1;
 	}
 
+	// Auxiliary parameters, as in the constructor
+	kab = ka - kb;
+	a = (ka - kb) * 0.5 / Fbar;
+	InitTangent = 0.5 * (ka + kb);
+
 	Ttangent = InitTangent;          // Initial stiffness
 
 	return 0;
