@@ -205,10 +205,10 @@ CableMaterial::evalStress(double stress)
     if (stress <= 0) {return -10;}
 		
     // Elastic Part
-    strainE = 1 / E * (stress - Ps) * (1 + Mue * Mue * L * L / (24 * stress));
+    strainE = 1 / E * (stress - Ps) * (1 + Mue * Mue * L * L / (24 * stress * stress));
 
     // Geometric Part
-    strainG = 1 / 24 * Mue * Mue * L * L * (1 / (Ps * Ps) - 1 / (stress * stress));
+    strainG = 1 / 24. * Mue * Mue * L * L * (1 / (Ps * Ps) - 1 / (stress * stress));
 
     return strainE + strainG;
 }
