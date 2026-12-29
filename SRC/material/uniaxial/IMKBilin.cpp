@@ -388,6 +388,7 @@ int IMKBilin::commitState(void)
     cFi	        = Fi;
 // 1 Stiffness
     cKunload	= Kunload;
+    cKgetTangent = KgetTangent;
 // 2 Energy
     cEngAcml	= engAcml;
     cEngDspt	= engDspt;
@@ -423,6 +424,7 @@ int IMKBilin::revertToLastCommit(void)
     Fi	            = cFi;
 // 1 Stiffness
     Kunload	        = cKunload;
+    KgetTangent     = cKgetTangent;
 // 2 Energy
     engAcml	        = cEngAcml;
     engDspt	        = cEngDspt;
@@ -474,7 +476,7 @@ int IMKBilin::revertToStart(void)
     Fi 	        = cFi 	        = 0;
 // 2 Stiffness
     Kunload	    = cKunload	    = Ke;
-    KgetTangent = Ke;
+    KgetTangent = cKgetTangent = Ke;
 // 2 Energy
     engAcml 	= cEngAcml	    = 0.0;
     engDspt	    = cEngDspt	    = 0.0;
@@ -501,7 +503,7 @@ int IMKBilin::sendSelf(int cTag, Channel &theChannel)
 {
     int res = 0;
 
-    static Vector data(57);
+    static Vector data(58);
     data(0) = this->getTag();
 // 21 Fixed Input Material Parameters 1-25
     data(1)  	= Ke;
@@ -597,6 +599,7 @@ int IMKBilin::sendSelf(int cTag, Channel &theChannel)
 // 2 Flag 135 136
     data(55)	= cFailure_State;
     data(56)	= cOnBackbone ? 1.0 : -1.0 ;
+    data(57)	= cKgetTangent;
     res = theChannel.sendVector(this->getDbTag(), cTag, data);
     if (res < 0)
         opserr << "IMKBilin::sendSelf() - failed to send data\n";
@@ -607,7 +610,7 @@ int IMKBilin::sendSelf(int cTag, Channel &theChannel)
 int IMKBilin::recvSelf(int cTag, Channel &theChannel, FEM_ObjectBroker &theBroker)
 {
     int res = 0;
-    static Vector data(57);
+    static Vector data(58);
     res = theChannel.recvVector(this->getDbTag(), cTag, data);
 
     if (res < 0) {
@@ -710,6 +713,7 @@ int IMKBilin::recvSelf(int cTag, Channel &theChannel, FEM_ObjectBroker &theBroke
     // 2 Flag
         cFailure_State	= int(data(55));
         cOnBackbone		= data(56) > 0.0 ? true : false;
+        cKgetTangent	= data(57);
 
 	this->revertToLastCommit();
     }

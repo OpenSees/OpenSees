@@ -111,7 +111,7 @@ private:
     double  Ui,             cUi;
     double  Fi,             cFi;
 // 2 Stiffness
-    double  KgetTangent;
+    double  KgetTangent,    cKgetTangent;
     double  Kunload,        cKunload;
 // 2 Energy
     double  engAcml,        cEngAcml;
