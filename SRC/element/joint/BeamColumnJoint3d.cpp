@@ -1142,15 +1142,17 @@ double BeamColumnJoint3d::getStepSize(double s0,double s1,Vector uExt,Vector duE
 const Matrix &
 BeamColumnJoint3d::getDamp(void)
 {
-	// yet to do (stiffness being returned)
-	return K;
+	// the element has no damping
+	static Matrix zeroDamp(24,24);
+	return zeroDamp;
 }
 
 const Matrix &
 BeamColumnJoint3d::getMass(void)
 { 
-	// yet to do (stiffness being returned)
-	return K;
+	// the element has no mass
+	static Matrix zeroMass(24,24);
+	return zeroMass;
 }
 
 void 
