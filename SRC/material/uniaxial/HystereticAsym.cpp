@@ -330,6 +330,10 @@ int HystereticAsym::recvSelf (int commitTag, Channel& theChannel,
    Ctangent = data(9);
    InitTangent = data(10);
 
+   // Auxiliary parameter and history variable, as in the constructor
+   a = (ka - kb) * 0.5 / fo;
+   st = 1.0;
+
    // New variables
 
 
