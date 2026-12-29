@@ -91,14 +91,6 @@ OPS_HystereticPoly()
 		opserr << "uniaxialMaterial HystereticPoly a must be positive and <> 1" << endln;
 		return 0;
 	}
-	if (dData[2] < 1.0) {
-		opserr << "WARNING uniaxialMaterial HystereticPoly " << iData[0] << ": a < 1, the limit force depends on tol and grows without bound as tol decreases; ";
-		opserr << "the response tends to be linear with stiffness kb and may be affected by round-off or not finite" << endln;
-	}
-	else if (dData[2] <= 1.1) {
-		opserr << "WARNING uniaxialMaterial HystereticPoly " << iData[0] << ": 1 < a <= 1.1, the response is almost linear with stiffness kb" << endln;
-	}
-
 
 	// Parsing was successful, allocate the material
 	theMaterial = new HystereticPoly(iData[0], dData[0], dData[1], dData[2], dData[3], dData[4], dData[5]);
@@ -123,6 +115,14 @@ HystereticPoly::HystereticPoly(int tag, double K1, double K2, double A, double C
    st = 1.0;
 	
 	// Parameters:
+
+	if (a < 1.0) {
+		opserr << "WARNING HystereticPoly::HystereticPoly -- tag " << tag << ": a < 1, the limit force depends on tol and grows without bound as tol decreases; ";
+		opserr << "the response tends to be linear with stiffness kb and may be affected by round-off or not finite" << endln;
+	}
+	else if (a <= 1.1) {
+		opserr << "WARNING HystereticPoly::HystereticPoly -- tag " << tag << ": 1 < a <= 1.1, the response is almost linear with stiffness kb" << endln;
+	}
 
 	setAuxiliaryParameters();
 
@@ -285,7 +285,22 @@ int HystereticPoly::revertToStart ()
 
 UniaxialMaterial* HystereticPoly::getCopy ()
 {
-   HystereticPoly* theCopy = new HystereticPoly(this->getTag(), k1, k2, a, c, d, tol);
+   // The default constructor is used so that the warnings on the input data
+   // are not repeated for each copy, i.e. at each integration point.
+   HystereticPoly* theCopy = new HystereticPoly();
+
+   theCopy->setTag(this->getTag());
+   theCopy->k1 = k1;
+   theCopy->k2 = k2;
+   theCopy->a = a;
+   theCopy->c = c;
+   theCopy->d = d;
+   theCopy->tol = tol;
+   theCopy->setAuxiliaryParameters();
+
+   // History variables
+   theCopy->sc = 1.0;
+   theCopy->st = 1.0;
 
    // State variables
    theCopy->Cstrain = Cstrain;
