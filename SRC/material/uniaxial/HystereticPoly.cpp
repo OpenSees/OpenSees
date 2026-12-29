@@ -337,6 +337,19 @@ int HystereticPoly::recvSelf (int commitTag, Channel& theChannel,
    // New variables
    tol = data(9);
 
+   // Auxiliary parameters, as in the constructor
+   uo = 0.5*(pow((k1-k2)/tol, (1/a))-1);
+   Fbar = 0.5*(k1 - k2)*(pow(1+2*uo, (1-a))-1) / (1 - a);
+   k12 = k1 - k2;
+   Uoa = pow(1 + 2 * uo, 1 - a);
+   am1 = 1 / (1 - a);
+   Uo = 1 + 2 * uo;
+   a1 = 1 - a;
+
+   // History variables
+   sc = 1.0;
+   st = 1.0;
+
       // Copy converged state values into trial values
       Tstrain = Cstrain;
       Tstress = Cstress;
