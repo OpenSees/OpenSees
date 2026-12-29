@@ -87,6 +87,7 @@ class CableMaterial : public UniaxialMaterial
     double Mue;
     double L;
     double trialStrain;
+    double commitStrain;
     
     double evalStress(double stress);
     double abs(double value);

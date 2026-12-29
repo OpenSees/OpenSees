@@ -9,6 +9,9 @@ unit weight w the stress s follows from
 1. Stress: the material returns the root of this equation.
 2. Units: the same cable gives the same stress in N, kN and MN.
 3. Tangent: it matches a central finite difference of the stress.
+4. No weight: a linear bar, and no stress or stiffness once it is slack.
+5. Start: before any strain is set the stress is the prestress.
+6. Input: prestress and E must be greater than zero.
 """
 
 import pytest
@@ -23,7 +26,7 @@ except ModuleNotFoundError:
 PRESTRESS, E, WEIGHT, LENGTH = 400.0e6, 195.0e9, 77.0e3, 200.0
 
 # strain, stress in MPa
-EXPECTED = [(-0.001, 229.5556), (0.0003, 455.7319), (0.001, 588.5149)]
+EXPECTED = [(-0.05, 14.3497), (-0.001, 229.5556), (0.0003, 455.7319), (0.001, 588.5149)]
 
 
 def cable(strain, unit=1.0):
@@ -47,3 +50,32 @@ def test_tangent(strain):
     h = 1.0e-6
     slope = (cable(strain + h)[0] - cable(strain - h)[0]) / (2.0 * h)
     assert cable(strain)[1] == pytest.approx(slope, rel=1.0e-3)
+
+
+@pytest.mark.parametrize("strain", [-0.03, -0.003, -0.001, 0.0, 0.001])
+def test_no_weight(strain):
+    # Slack below -PRESTRESS/E = -0.00205
+    ops.wipe()
+    ops.uniaxialMaterial("Cable", 1, PRESTRESS, E, 0.0, LENGTH)
+    ops.testUniaxialMaterial(1)
+    ops.setStrain(strain)
+    taut = strain > -PRESTRESS / E
+    assert ops.getStress() == pytest.approx(PRESTRESS + E * strain if taut else 0.0, rel=1.0e-6)
+    assert ops.getTangent() == pytest.approx(E if taut else 0.0, rel=1.0e-6)
+
+
+def test_starts_at_prestress():
+    ops.wipe()
+    ops.uniaxialMaterial("Cable", 1, PRESTRESS, E, WEIGHT, LENGTH)
+    ops.testUniaxialMaterial(1)
+    wl2 = (WEIGHT * LENGTH) ** 2
+    tangent = 1.0 / ((1.0 + wl2 / (24.0 * PRESTRESS**2)) / E + wl2 / (12.0 * PRESTRESS**3))
+    assert ops.getStress() == pytest.approx(PRESTRESS, rel=1.0e-6)
+    assert ops.getTangent() == pytest.approx(tangent, rel=1.0e-6)
+
+
+@pytest.mark.parametrize("prestress, modulus", [(0.0, E), (-PRESTRESS, E), (PRESTRESS, 0.0), (PRESTRESS, -E)])
+def test_invalid_input(prestress, modulus):
+    ops.wipe()
+    with pytest.raises(ops.OpenSeesError):
+        ops.uniaxialMaterial("Cable", 1, prestress, modulus, WEIGHT, LENGTH)
