@@ -571,64 +571,8 @@ HystereticPoly::getStressSensitivity(int gradIndex, bool conditional)
 double
 HystereticPoly::getInitialTangentSensitivity(int gradIndex)
 {
-	
-	// Initialize return value
-	double gradient = 0.0;
-
-
-	// Pick up sensitivity history variables
-	Duc = 0.0;
-	Dfc = 0.0;
-	Dut = 0.0;
-
-
-	// Assign values to parameter derivatives (depending on what's random)
-	Dk1 = 0.0;
-	Dk2 = 0.0;
-	Da = 0.0;
-	Dc = 0.0;
-	Dd = 0.0;
-	Dtol = 0.0;
-
-	if (parameterID == 1) {
-		Dk1 = 1.0;
-	}
-	else if (parameterID == 2) {
-		Dk2 = 1.0;
-	}
-	else if (parameterID == 3) {
-		Da = 1.0;
-	}
-	else if (parameterID == 4) {
-		Dc = 1.0;
-	}
-	else if (parameterID == 5) {
-		Dd = 1.0;
-	}
-	else if (parameterID == 6) {
-		Dtol = 1.0;
-	}
-
-
-	double Duo = 0.5*uo / a * (tol / (k1 - k2) * ((Dk1 - Dk2) / tol - (k1 - k2) / pow(tol, 2)*Dtol) - Da / a* log((k1 - k2) / tol));
-	double DFbar = 0.5*(Dk1 - Dk2) * (pow(1 + 2 * uo, 1 - a) - 1) / (1 - a) +
-		0.5*(k1 - k2) * (pow(1 + 2 * uo, 1 - a) / (1 - a) * (2 * Duo*(1 - a) / (1 + 2 * uo) - Da*log(1 + 2 * uo)) + Da*(pow(1 + 2 * uo, 1 - a) - 1) / pow(1 - a, 2));
-	double Delta1 = st*(1 - a) / (k1 - k2);
-	double Delta3 = (k1 - k2)*pow(1 + 2 * uo, 1 - a) / st / (1 - a);
-	double Delta2 = -1* st*Fbar + Delta3;
-	double DD1 = (st*Da * (k1 - k2) + st*(1 - a)*(Dk1 - Dk2)) / pow(k1 - k2, 2);
-	double DD3 = (Dk1 - Dk2)*pow(1 + 2 * uo, 1 - a) / st / (1 - a) + (k1 - k2)*pow(1 + 2 * uo, 1 - a) / pow(st, 2) / pow(1 - a, 2)*Da +
-		Delta3 * (2 * Duo*(1 - a) / (1 + 2 * uo) - Da*log(1 + 2 * uo));
-
-	double DD2 = Dfc -  k2*Duc - st*DFbar + DD3;
-	double Duj = Duc + 2 * st*Duo - st*pow(Delta1*Delta2, 1 / (1 - a)) * (Da*log(Delta1*Delta2) / pow(1 - a, 2) + (DD1*Delta2 + Delta1*DD2) / (Delta1*Delta2*(1 - a)));
-
-	gradient = (st * (Dk1 - Dk2)*(1 - a) - st*Da*(k1 - k2))*pow(1 - st*uj + 2 * uo, -1 * a) -
-		st*(k1 - k2)*(1 - a)*pow(1 - st*uj + 2 * uo, -1 * a) * (Da * log(1 - st*uj + 2 * uo) + a / (1 - st*uj + 2 * uo)*(2 * Duo - st*Duj));
-
-
-
-	return gradient;
+	// getInitialTangent returns k1
+	return (parameterID == 1) ? 1.0 : 0.0;
 }
 
 
