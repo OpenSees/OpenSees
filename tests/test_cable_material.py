@@ -12,7 +12,10 @@ unit weight w the stress s follows from
 4. No weight: a linear bar, and no stress or stiffness once it is slack.
 5. Start: before any strain is set the stress is the prestress.
 6. Input: prestress and E must be greater than zero.
+7. Print: the JSON output of the model is valid.
 """
+
+import json
 
 import pytest
 
@@ -49,6 +52,7 @@ def test_stress(strain, expected, unit):
 def test_tangent(strain):
     h = 1.0e-6
     slope = (cable(strain + h)[0] - cable(strain - h)[0]) / (2.0 * h)
+    assert slope > 0.0
     assert cable(strain)[1] == pytest.approx(slope, rel=1.0e-3)
 
 
@@ -79,3 +83,16 @@ def test_invalid_input(prestress, modulus):
     ops.wipe()
     with pytest.raises(ops.OpenSeesError):
         ops.uniaxialMaterial("Cable", 1, prestress, modulus, WEIGHT, LENGTH)
+
+
+def test_print_json(tmp_path):
+    ops.wipe()
+    ops.model("basic", "-ndm", 1, "-ndf", 1)
+    ops.uniaxialMaterial("Cable", 1, PRESTRESS, E, WEIGHT, LENGTH)
+    path = tmp_path / "model.json"
+    ops.printModel("-JSON", "-file", str(path))
+    ops.wipe()
+    (material,) = json.loads(path.read_text())["StructuralAnalysisModel"]["properties"]["uniaxialMaterials"]
+    assert material["name"] in (1, "1")
+    assert material["type"] == "CableMaterial"
+    assert [material[key] for key in ("prestress", "E", "effUnitWeight", "L")] == pytest.approx([PRESTRESS, E, WEIGHT, LENGTH])

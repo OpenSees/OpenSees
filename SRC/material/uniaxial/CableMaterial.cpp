@@ -302,8 +302,19 @@ CableMaterial::recvSelf(int cTag, Channel &theChannel,
 void 
 CableMaterial::Print(OPS_Stream &s, int flag)
 {
-   s << "CableMaterial tag: " << this->getTag() << endln;
-    s << "  E: " << E << " Prestress: " << Ps << endln;
+  if (flag == OPS_PRINT_PRINTMODEL_JSON) {
+    s << "\t\t\t{";
+    s << "\"name\": \"" << this->getTag() << "\", ";
+    s << "\"type\": \"CableMaterial\", ";
+    s << "\"prestress\": " << Ps << ", ";
+    s << "\"E\": " << E << ", ";
+    s << "\"effUnitWeight\": " << Mue << ", ";
+    s << "\"L\": " << L << "}";
+    return;
+  }
+
+  s << "CableMaterial tag: " << this->getTag() << endln;
+  s << "  E: " << E << " Prestress: " << Ps << endln;
 }
 
 //int
