@@ -273,7 +273,7 @@ ForceBeamColumnCBDI3d::ForceBeamColumnCBDI3d():
   kv(NEBD,NEBD), Se(NEBD),
   kvcommit(NEBD,NEBD), Secommit(NEBD),
   fs(0), vs(0), Ssr(0), vscommit(0), 
-  numEleLoads(0), sizeEleLoads(0), eleLoads(0), eleLoadFactors(0),
+  numEleLoads(0), sizeEleLoads(0), eleLoads(0), eleLoadFactors(0), load(12),
   Ki(0), parameterID(0)
 {
   theNodes[0] = 0;  
@@ -296,7 +296,7 @@ ForceBeamColumnCBDI3d::ForceBeamColumnCBDI3d (int tag, int nodeI, int nodeJ,
   kv(NEBD,NEBD), Se(NEBD), 
   kvcommit(NEBD,NEBD), Secommit(NEBD),
   fs(0), vs(0),Ssr(0), vscommit(0), 
-  numEleLoads(0), sizeEleLoads(0), eleLoads(0), eleLoadFactors(0),
+  numEleLoads(0), sizeEleLoads(0), eleLoads(0), eleLoadFactors(0), load(12),
   Ki(0), parameterID(0)
 {
   theNodes[0] = 0;
@@ -740,7 +740,12 @@ ForceBeamColumnCBDI3d::getResistingForce(void)
   if (numEleLoads > 0)
     this->computeReactions(p0);
 
-  return crdTransf->getGlobalResistingForce(Se, p0Vec);
+  theVector = crdTransf->getGlobalResistingForce(Se, p0Vec);
+
+  if (rho != 0.0)
+    theVector.addVector(1.0, load, -1.0);
+
+  return theVector;
 }
 
 void
@@ -1447,6 +1452,8 @@ ForceBeamColumnCBDI3d::getMass(void)
 void 
 ForceBeamColumnCBDI3d::zeroLoad(void)
 {
+  load.Zero();
+
   // This is a semi-hack -- MHS
   numEleLoads = 0;
 
@@ -1847,15 +1854,12 @@ ForceBeamColumnCBDI3d::addInertiaLoadToUnbalance(const Vector &accel)
   double L = crdTransf->getInitialLength();
   double m = 0.5*rho*L;
 
-  // Should be done through p0[0]
-  /*
   load(0) -= m*Raccel1(0);
   load(1) -= m*Raccel1(1);
   load(2) -= m*Raccel1(2);
   load(6) -= m*Raccel2(0);
   load(7) -= m*Raccel2(1);
   load(8) -= m*Raccel2(2);
-  */
 
   return 0;
 }

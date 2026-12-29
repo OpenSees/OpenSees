@@ -264,7 +264,7 @@ MixedBeamColumn2d::MixedBeamColumn2d (int tag, int nodeI, int nodeJ, int numSec,
   naturalForce(NDM_NATURAL), committedNaturalForce(NDM_NATURAL),
   internalForce(NDM_NATURAL), committedInternalForce(NDM_NATURAL),
   lastNaturalDisp(NDM_NATURAL), committedLastNaturalDisp(NDM_NATURAL),
-  sp(0),
+  sp(0), load(6),
   Hinv(NDM_NATURAL,NDM_NATURAL), committedHinv(NDM_NATURAL,NDM_NATURAL),
   GMH(NDM_NATURAL,NDM_NATURAL), committedGMH(NDM_NATURAL,NDM_NATURAL),
   kv(NDM_NATURAL,NDM_NATURAL),
@@ -436,7 +436,7 @@ MixedBeamColumn2d::MixedBeamColumn2d():
   naturalForce(NDM_NATURAL), committedNaturalForce(NDM_NATURAL),
   internalForce(NDM_NATURAL), committedInternalForce(NDM_NATURAL),
   lastNaturalDisp(NDM_NATURAL), committedLastNaturalDisp(NDM_NATURAL),
-  sp(0),
+  sp(0), load(6),
   Hinv(NDM_NATURAL,NDM_NATURAL), committedHinv(NDM_NATURAL,NDM_NATURAL),
   GMH(NDM_NATURAL,NDM_NATURAL), committedGMH(NDM_NATURAL,NDM_NATURAL),
   kv(NDM_NATURAL,NDM_NATURAL), kvcommit(NDM_NATURAL,NDM_NATURAL),
@@ -832,7 +832,12 @@ const Matrix & MixedBeamColumn2d::getTangentStiff(void) {
 const Vector & MixedBeamColumn2d::getResistingForce(void) {
   crdTransf->update();  // Will remove once we clean up the corotational 3d transformation -- MHS
   Vector p0Vec(p0, NDM_NATURAL);
-  return crdTransf->getGlobalResistingForce(internalForce, p0Vec);
+  theVector = crdTransf->getGlobalResistingForce(internalForce, p0Vec);
+
+  if (rho != 0.0)
+    theVector.addVector(1.0, load, -1.0);
+
+  return theVector;
 }
 
 int MixedBeamColumn2d::update() {
@@ -1079,6 +1084,8 @@ void MixedBeamColumn2d::zeroLoad(void) {
   if (sp != 0)
     sp->Zero();
 
+  load.Zero();
+
   p0[0] = 0.0;
   p0[1] = 0.0;
   p0[2] = 0.0;
@@ -1162,6 +1169,26 @@ int MixedBeamColumn2d::addLoad(ElementalLoad *theLoad, double loadFactor) {
 
     return -1;
   }
+
+  return 0;
+}
+
+int MixedBeamColumn2d::addInertiaLoadToUnbalance(const Vector &accel) {
+  // Check for a quick return
+  if (rho == 0.0)
+    return 0;
+
+  // Get R * accel from the nodes
+  const Vector &Raccel1 = theNodes[0]->getRV(accel);
+  const Vector &Raccel2 = theNodes[1]->getRV(accel);
+
+  double L = crdTransf->getInitialLength();
+  double m = 0.5*rho*L;
+
+  load(0) -= m*Raccel1(0);
+  load(1) -= m*Raccel1(1);
+  load(3) -= m*Raccel2(0);
+  load(4) -= m*Raccel2(1);
 
   return 0;
 }

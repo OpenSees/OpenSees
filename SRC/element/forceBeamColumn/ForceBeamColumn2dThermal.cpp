@@ -168,7 +168,7 @@ ForceBeamColumn2dThermal::ForceBeamColumn2dThermal():
   kv(NEBD,NEBD), Se(NEBD),
   kvcommit(NEBD,NEBD), Secommit(NEBD),
   fs(0), vs(0), Ssr(0), vscommit(0), 
-  numEleLoads(0), sizeEleLoads(0), eleLoads(0), eleLoadFactors(0),
+  numEleLoads(0), sizeEleLoads(0), eleLoads(0), eleLoadFactors(0), load(6),
   Ki(0), parameterID(0),counterTemperature(0),Vsth0(0)
 {
   theNodes[0] = 0;  
@@ -190,7 +190,7 @@ ForceBeamColumn2dThermal::ForceBeamColumn2dThermal (int tag, int nodeI, int node
   kv(NEBD,NEBD), Se(NEBD), 
   kvcommit(NEBD,NEBD), Secommit(NEBD),
   fs(0), vs(0),Ssr(0), vscommit(0), 
-  numEleLoads(0), sizeEleLoads(0), eleLoads(0), eleLoadFactors(0),
+  numEleLoads(0), sizeEleLoads(0), eleLoads(0), eleLoadFactors(0), load(6),
   Ki(0), parameterID(0),counterTemperature(0),Vsth0(0)
 {
   theNodes[0] = 0;
@@ -764,7 +764,12 @@ ForceBeamColumn2dThermal::getResistingForce(void)
     this->computeReactions(p0);
   }
 
-  return crdTransf->getGlobalResistingForce(Se, p0Vec);
+  theVector = crdTransf->getGlobalResistingForce(Se, p0Vec);
+
+  if (rho != 0.0)
+    theVector.addVector(1.0, load, -1.0);
+
+  return theVector;
 }
 
 void
@@ -1279,6 +1284,8 @@ ForceBeamColumn2dThermal::getMass(void)
 void 
 ForceBeamColumn2dThermal::zeroLoad(void)
 {
+  load.Zero();
+
   // This is a semi-hack -- MHS
   numEleLoads = 0;
 
@@ -1564,13 +1571,10 @@ ForceBeamColumn2dThermal::addInertiaLoadToUnbalance(const Vector &accel)
   double L = crdTransf->getInitialLength();
   double m = 0.5*rho*L;
 
-  // Should be done through p0[0]
-  /*
   load(0) -= m*Raccel1(0);
   load(1) -= m*Raccel1(1);
   load(3) -= m*Raccel2(0);
   load(4) -= m*Raccel2(1);
-  */
 
   return 0;
 }

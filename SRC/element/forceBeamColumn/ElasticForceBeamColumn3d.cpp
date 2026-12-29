@@ -152,7 +152,7 @@ ElasticForceBeamColumn3d::ElasticForceBeamColumn3d():
   Element(0,ELE_TAG_ElasticForceBeamColumn3d), connectedExternalNodes(2), 
   beamIntegr(0), numSections(0), crdTransf(0),
   rho(0.0), initialFlag(0), Se(NEBD),
-  numEleLoads(0), sizeEleLoads(0), eleLoads(0), eleLoadFactors(0),
+  numEleLoads(0), sizeEleLoads(0), eleLoads(0), eleLoadFactors(0), load(12),
   parameterID(0)
 {
   theNodes[0] = 0;  
@@ -176,7 +176,7 @@ ElasticForceBeamColumn3d::ElasticForceBeamColumn3d (int tag,
   beamIntegr(0), numSections(numSec), crdTransf(0),
   rho(massDensPerUnitLength),
   initialFlag(0), Se(NEBD), 
-  numEleLoads(0), sizeEleLoads(0), eleLoads(0), eleLoadFactors(0),
+  numEleLoads(0), sizeEleLoads(0), eleLoads(0), eleLoadFactors(0), load(12),
   parameterID(0)
 {
   theNodes[0] = 0;
@@ -429,7 +429,12 @@ ElasticForceBeamColumn3d::getResistingForce(void)
   static Vector Se(NEBD);
   this->computeBasicForces(Se);
 
-  return crdTransf->getGlobalResistingForce(Se, p0Vec);
+  theVector = crdTransf->getGlobalResistingForce(Se, p0Vec);
+
+  if (rho != 0.0)
+    theVector.addVector(1.0, load, -1.0);
+
+  return theVector;
 }
 
 void
@@ -534,6 +539,8 @@ ElasticForceBeamColumn3d::getMass(void)
 void 
 ElasticForceBeamColumn3d::zeroLoad(void)
 {
+  load.Zero();
+
   // This is a semi-hack -- MHS
   numEleLoads = 0;
 
@@ -702,13 +709,12 @@ ElasticForceBeamColumn3d::addInertiaLoadToUnbalance(const Vector &accel)
   double L = crdTransf->getInitialLength();
   double m = 0.5*rho*L;
 
-  // Should be done through p0[0]
-  /*
   load(0) -= m*Raccel1(0);
   load(1) -= m*Raccel1(1);
-  load(3) -= m*Raccel2(0);
-  load(4) -= m*Raccel2(1);
-  */
+  load(2) -= m*Raccel1(2);
+  load(6) -= m*Raccel2(0);
+  load(7) -= m*Raccel2(1);
+  load(8) -= m*Raccel2(2);
 
   return 0;
 }
