@@ -838,7 +838,7 @@ ConstantPressureVolumeQuad::addInertiaLoadToUnbalance(const Vector &accel)
   for (i=0; i<numberNodes; i++) {
     const Vector &Raccel = nodePointers[i]->getRV(accel);
     for (int j=0; j<ndf; j++)
-      resid(count++) = Raccel(i);
+      resid(count++) = Raccel(j);
   }
 
   // create the load vector if one does not exist

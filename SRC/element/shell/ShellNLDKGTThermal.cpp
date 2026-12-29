@@ -321,7 +321,7 @@ connectedExternalNodes(3), CstrainGauss(32),TstrainGauss(32),load(0), Ki(0)
   for (int i = 0; i < 18; i++)
 	  dataMix[i] = 0.0;
 
-  for (int i = 0; i < 6; i++)
+  for (int i = 0; i < 8; i++)
 	  residThermal[i] = 0.0;
 
   counterTemperature = 0;
@@ -1245,7 +1245,7 @@ ShellNLDKGTThermal::addLoad(ElementalLoad *theLoad, double loadFactor)
 	  // Loop over the integration points
 
 
-		for (int j = 0; j < 3; j++) {
+		for (int j = 0; j < 4; j++) {
 			const Vector& s = materialPointers[j]->getTemperatureStress(dataMixV);
 			residThermal[2 * j] = s(0);
 			residThermal[2 * j + 1] = s(1);
@@ -1419,9 +1419,11 @@ ShellNLDKGTThermal::addInertiaLoadToUnbalance(const Vector &accel)
   for (i=0; i<3; i++) {
     const Vector &Raccel = nodePointers[i]->getRV(accel);
     for (int j=0; j<6; j++)
-      resid(count++) = Raccel(i);
+      r(count++) = Raccel(j);
   }
 
+  // use the geometry of the last commit, as the inertia forces of this step do
+  updateBasis( ) ;
   formInertiaTerms( tangFlag ) ;
   if (load == 0) 
     load = new Vector(18);

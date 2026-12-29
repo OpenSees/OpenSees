@@ -1249,6 +1249,8 @@ ShellNLDKGQ::addInertiaLoadToUnbalance(const Vector &accel)
   if (allRhoZero == 0) 
     return 0;
 
+  // use the geometry of the last commit, as the inertia forces of this step do
+  updateBasis( ) ;
   formInertiaTerms( tangFlag ) ;
 
   int count = 0;
