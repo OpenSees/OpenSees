@@ -23,6 +23,7 @@
 // $Source: /usr/local/cvs/OpenSees/SRC/material/section/ElasticSection2d.cpp,v $
 
 #include <ElasticSection2d.h>
+#include <ElasticShearSection2d.h>
 #include <Matrix.h>
 #include <Vector.h>
 #include <Channel.h>
@@ -42,11 +43,15 @@ ID ElasticSection2d::code(2);
 
 void* OPS_ElasticSection2d()
 {
-    if(OPS_GetNumRemainingInputArgs() < 4) {
-	opserr<<"insufficient arguments for ealstic section\n";
+  int numArgs = OPS_GetNumRemainingInputArgs();
+  
+    if(numArgs < 4) {
+	opserr<<"insufficient arguments for elastic section\n";
 	return 0;
     }
 
+    bool isShear = numArgs >= 6 ? true : false; // Either 6 or 4
+    
     // get tag
     int tag;
     int numData = 1;
@@ -57,44 +62,30 @@ void* OPS_ElasticSection2d()
 
     // get data
     numData = 3;
-    double data[3];
+    double data[5];
     if(OPS_GetDoubleInput(&numData,&data[0]) < 0) {
       opserr << "ERROR reading inputs: ElasticSection" << endln;
       return 0;
     }
 
-    return new ElasticSection2d(tag,data[0],data[1],data[2]);
-}
+    if (isShear) {
+      numData = 2;
+      if(OPS_GetDoubleInput(&numData,&data[3]) < 0) {
+	opserr << "ERROR reading inputs: ElasticSection" << endln;
+	return 0;
+      }
 
-extern void* OPS_ElasticSection3d(void);
-extern void* OPS_ElasticShearSection2d(void);
-extern void* OPS_ElasticShearSection3d(void);
-
-void *OPS_ElasticSection(void)
-{
-  int numData = OPS_GetNumRemainingInputArgs();
-  void* theSec = 0;
-  int ndm = OPS_GetNDM();
-  if(ndm == 2) {
-    if(numData == 4) {
-      theSec = OPS_ElasticSection2d();
-    } else if(numData >=5) {
-      theSec = OPS_ElasticShearSection2d();
+      return new ElasticShearSection2d(tag,data[0],data[1],data[2],
+				       data[3],data[4]);      
     }
-  } else if(ndm == 3) {
-    if(numData == 7) {
-      theSec = OPS_ElasticSection3d();
-    } else if(numData >= 8) {
-      theSec = OPS_ElasticShearSection3d();
+    else {
+      return new ElasticSection2d(tag,data[0],data[1],data[2]);
     }
-  }
-  
-  return theSec;
 }
 
 ElasticSection2d::ElasticSection2d(void)
 :SectionForceDeformation(0, SEC_TAG_Elastic2d),
- E(0.0), A(0.0), I(0.0), e(2)
+ E(0.0), A(0.0), I(0.0), e(2), parameterID(0)
 {
   if (code(0) != SECTION_RESPONSE_P) {
     code(0) = SECTION_RESPONSE_P;	// P is the first quantity
@@ -105,7 +96,7 @@ ElasticSection2d::ElasticSection2d(void)
 ElasticSection2d::ElasticSection2d
 (int tag, double E_in, double A_in, double I_in)
 :SectionForceDeformation(tag, SEC_TAG_Elastic2d),
- E(E_in), A(A_in), I(I_in), e(2)
+ E(E_in), A(A_in), I(I_in), e(2), parameterID(0)
 {
   if (E <= 0.0)  {
     //opserr << "ElasticSection2d::ElasticSection2d -- Input E <= 0.0\n";
