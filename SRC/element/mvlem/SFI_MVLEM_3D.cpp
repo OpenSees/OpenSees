@@ -830,7 +830,7 @@ void SFI_MVLEM_3D::setDomain(Domain *theDomain)
 
 	Tave *= Tfactor; // multiply Tave with the modification factor
 
-	// Create a vector to hop applied loads - NOT used in the current model formulation (no element loads)
+	// Create a vector to hold the ground motion load (no element loads in the current model formulation)
 	if (theLoad == 0)
 		theLoad = new Vector(24 + m);
 	if (theLoad == 0) {
@@ -2479,10 +2479,11 @@ const Matrix & SFI_MVLEM_3D::getDamp(void)
 	return SFI_MVLEM_3DD;
 }
 
-// N/A to this model - no element loads
+// Clear the ground motion load
 void SFI_MVLEM_3D::zeroLoad(void)
 {
-	// does nothing - no elemental loads
+	if (theLoad != 0)
+		theLoad->Zero();
 }
 
 // N/A to this model - no element loads
@@ -2508,9 +2509,9 @@ int SFI_MVLEM_3D::addInertiaLoadToUnbalance(const Vector &accel)
 		return -1;
 	}
 
-	Vector RaccelG(24);
+	Vector RaccelG(24 + m);
 	RaccelG.Zero();
-	Vector RaccelL(24);
+	Vector RaccelL(24 + m);
 	RaccelL.Zero();
 
 	// Assign nodal accelerations in global cs into a vector
@@ -2531,12 +2532,9 @@ int SFI_MVLEM_3D::addInertiaLoadToUnbalance(const Vector &accel)
 	// Take advantage of lumped mass matrix
 	for (int i = 0; i < 4; i++) {
 		for (int j = 0; j < 3; j++) {
-			SFI_MVLEM_3DRlocal(6 * i + j) += - SFI_MVLEM_3DMlocal(6 * i + j, 6 * i + j) * RaccelL(6 * i + j);
+			(*theLoad)(6 * i + j) -= SFI_MVLEM_3DMlocal(6 * i + j, 6 * i + j) * RaccelL(6 * i + j);
 		}
 	}
-
-	// Transform forces from local to global cs
-	SFI_MVLEM_3DR.addMatrixTransposeVector(1.0, T, SFI_MVLEM_3DRlocal, 1.0);
 
 	return 0;
 }
@@ -2643,6 +2641,10 @@ const Vector & SFI_MVLEM_3D::getResistingForce()
 	SFI_MVLEM_3DRlocal(22) = (Eave*NUelastic*(Tave*Tave*Tave)*(dispL(21))) / (12.0 * (NUelastic*NUelastic) - 12.0) - (dispL(22))*((Eave*h*(Tave*Tave*Tave)) / (9.0 * Lw*((NUelastic*NUelastic) - 1.0)) - (Eave*(Tave*Tave*Tave)*Lw*(NUelastic - 1.0)) / (45.0 * h*((NUelastic*NUelastic) - 1.0))) - (dispL(16))*((Eave*h*(Tave*Tave*Tave)) / (18.0 * Lw*((NUelastic*NUelastic) - 1.0)) + (Eave*(Tave*Tave*Tave)*Lw*(NUelastic - 1.0)) / (180.0 * h*((NUelastic*NUelastic) - 1.0))) - (dispL(4))*((Eave*h*(Tave*Tave*Tave)) / (36.0 * Lw*((NUelastic*NUelastic) - 1.0)) - (Eave*(Tave*Tave*Tave)*Lw*(NUelastic - 1.0)) / (180.0 * h*((NUelastic*NUelastic) - 1.0))) - (dispL(10))*((Eave*h*(Tave*Tave*Tave)) / (18.0 * Lw*((NUelastic*NUelastic) - 1.0)) + (Eave*(Tave*Tave*Tave)*Lw*(2.0 * NUelastic - 2.0)) / (90.0 * h*((NUelastic*NUelastic) - 1.0))) + (Eave*(Tave*Tave*Tave)*(dispL(8))*(4.0 * NUelastic*(Lw*Lw) - 5.0 * (h*h) + (Lw*Lw))) / (60.0 * h*(Lw*Lw)*((NUelastic*NUelastic) - 1.0)) + (Eave*(Tave*Tave*Tave)*(dispL(14))*(10.0 * (h*h) - NUelastic*(Lw*Lw) + (Lw*Lw))) / (60.0 * h*(Lw*Lw)*((NUelastic*NUelastic) - 1.0)) - (Eave*(Tave*Tave*Tave)*(dispL(20))*(4.0 * NUelastic*(Lw*Lw) + 10.0 * (h*h) + (Lw*Lw))) / (60.0 * h*(Lw*Lw)*((NUelastic*NUelastic) - 1.0)) + (Eave*(Tave*Tave*Tave)*(dispL(2))*(NUelastic*(Lw*Lw) + 5.0 * (h*h) - (Lw*Lw))) / (60.0 * h*(Lw*Lw)*((NUelastic*NUelastic) - 1.0));
 	SFI_MVLEM_3DRlocal(23) = R6*w / (2.0 * w + 2.0) + (6.0 * Eib*Iib*dispL(13)) / (Lw*Lw) + (2.0 * Eib*Iib*dispL(17)) / Lw - (6.0 * Eib*Iib*dispL(19)) / (Lw*Lw) + (4.0 * Eib*Iib*dispL(23)) / Lw;
 	
+	// Subtract the ground motion load (in local cs)
+	if (density != 0.0)
+		SFI_MVLEM_3DRlocal.addVector(1.0, *theLoad, -1.0);
+
 	// Convert force vector from local to global cs
 	SFI_MVLEM_3DR.addMatrixTransposeVector(0.0, T, SFI_MVLEM_3DRlocal, 1.0);
 
@@ -2671,9 +2673,9 @@ const Vector & SFI_MVLEM_3D::getResistingForceIncInertia()
 	const Vector& accel3 = theNodes[2]->getTrialAccel();
 	const Vector& accel4 = theNodes[3]->getTrialAccel();
 
-	Vector accelG(24);
+	Vector accelG(24 + m);
 	accelG.Zero();
-	Vector accelL(24);
+	Vector accelL(24 + m);
 	accelL.Zero();
 
 	// Assign nodal accelerations in global cs into a vector
@@ -2701,7 +2703,7 @@ const Vector & SFI_MVLEM_3D::getResistingForceIncInertia()
 	}
 
 	// Transform forces from local to global cs
-	SFI_MVLEM_3DR.addMatrixTransposeVector(1.0, T, SFI_MVLEM_3DRlocal, 1.0);
+	SFI_MVLEM_3DR.addMatrixTransposeVector(0.0, T, SFI_MVLEM_3DRlocal, 1.0);
 
 	// Add the damping forces if rayleigh damping
 	if (alphaM != 0.0 || betaK != 0.0 || betaK0 != 0.0 || betaKc != 0.0)

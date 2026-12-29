@@ -108,7 +108,7 @@ private:
 	Node *theNd1;						// pointer to bottom node
 	Node *theNd2;						// pointer to top node
 	NDMaterial **theMaterial;			// array of ND materials
-	Vector *theLoad;					// pointer to element load
+	Vector *theLoad;					// pointer to ground motion load
 	const double c;						// center of rotation
 	const int m;						// no. of RC panels
 
