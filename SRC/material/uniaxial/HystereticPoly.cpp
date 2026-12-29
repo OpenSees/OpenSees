@@ -126,7 +126,6 @@ HystereticPoly::HystereticPoly(int tag, double K1, double K2, double A, double C
 
 	setAuxiliaryParameters();
 
-	uj = Uo - pow(a1 / k12*(  k12*am1*Uoa / st - Fbar), am1);
 
 
    
@@ -135,7 +134,7 @@ HystereticPoly::HystereticPoly(int tag, double K1, double K2, double A, double C
    // State variables
    Cstrain = 0.0;
    Cstress = 0.0;
-   Ctangent = k2 + k12 * pow(1-uj+2*uo, -1*a);
+   Ctangent = virginTangent();
 
    
    Tstrain = 0.0;
@@ -178,6 +177,12 @@ void HystereticPoly::setAuxiliaryParameters(void)
 	am1 = 1 / (1 - a);
 	Uo = 1 + 2 * uo;
 	a1 = 1 - a;
+}
+
+double HystereticPoly::virginTangent(void)
+{
+	// loading from the origin; written without uo, see setTrialStrain
+	return k2 + k12 * pow(pow(0.5*(1 + Uoa), am1), -1 * a);
 }
 
 int HystereticPoly::setTrialStrain (double strain, double strainRate)
@@ -253,13 +258,15 @@ int HystereticPoly::revertToLastCommit ()
 
 int HystereticPoly::revertToStart ()
 {
-	uj = Uo - pow(a1 / k12*(k12*am1*Uoa / st - Fbar), am1);
+	// History variables
+	sc = 1.0;
+	st = 1.0;
 
 
    // State variables
    Cstrain = 0.0;
    Cstress = 0.0;
-   Ctangent = k2 + k12 * pow(1 - uj + 2 * uo, -1 * a);
+   Ctangent = virginTangent();
 
 
    Tstrain = 0.0;
