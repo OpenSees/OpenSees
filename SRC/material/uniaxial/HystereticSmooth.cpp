@@ -178,7 +178,13 @@ int HystereticSmooth::setTrialStrain(double strain, double strainRate)
 	st = signum(dStrain);
 
 	
-	uj = Cstrain * st + 1.0 / a * log(a * st / kab * (-2 * beta * Cstrain + exp(beta * Cstrain) - exp(-beta * Cstrain) +kb*Cstrain + Fbar * st - Cstress));
+	// When the committed stress lies on a limit curve, round-off can make the
+	// argument of log() zero or negative; use a negligible positive value then.
+	double logArg = a * st / kab * (-2 * beta * Cstrain + exp(beta * Cstrain) - exp(-beta * Cstrain) +kb*Cstrain + Fbar * st - Cstress);
+	if (logArg <= 0.0)
+		logArg = DBL_EPSILON;
+
+	uj = Cstrain * st + 1.0 / a * log(logArg);
 	arg1 = -a * (Tstrain * st - uj);
 	Tstress = -2 * beta * Tstrain + exp(beta * Tstrain) - exp(-1.0 * beta * Tstrain) + kb * Tstrain - st * kab / a * exp(arg1) + Fbar*st;
 	Ttangent = kb - 2.0 * beta + beta * exp(beta * Tstrain) + beta * exp(-beta * Tstrain) + kab * exp(arg1);
@@ -470,9 +476,15 @@ HystereticSmooth::getStressSensitivity(int gradIndex, bool conditional)
 
 
 	// This is the Tstress derivative with respect to Tstrain
-	uj = Cstrain * st + 1.0 / a * log(a * st / kab * (-2 * beta * Cstrain + exp(beta * Cstrain) - exp(-beta * Cstrain) + kb * Cstrain + Fbar * st - Cstress));
+	// same round-off protection as in setTrialStrain
+	double logArg = a * st / kab * (-2 * beta * Cstrain + exp(beta * Cstrain) - exp(-beta * Cstrain) + kb * Cstrain + Fbar * st - Cstress);
+	if (logArg <= 0.0)
+		logArg = DBL_EPSILON;
+	uj = Cstrain * st + 1.0 / a * log(logArg);
 	Da = (2 * Fbar * (Dka - Dkb) - 2 * Dfbar * (ka - kb)) / (4 * Fbar*Fbar);
 	double arg = a * st / (ka - kb) * (-2 * beta * Cstrain + exp(beta * Cstrain) - exp(-beta * Cstrain) + kb * Cstrain + Fbar * st - Cstress);
+	if (arg <= 0.0)
+		arg = DBL_EPSILON;
 	double Darg = Da / a * arg - (Dka - Dkb) / (ka - kb) * arg + a * st / (ka - kb) * ((Dbeta * Cstrain + beta * Duc) * (-2 + exp(beta * Cstrain) + exp(-beta * Cstrain)) + Dkb * Cstrain + kb * Duc + Dfbar * st - Dfc);
 	double Duj = Duc * st + Darg/(arg * a) - Da*log(arg)/(a * a);
 	gradient = (Dbeta * Tstrain + beta * Dut) * (exp(beta * Tstrain) + exp(-1.0 * beta * Tstrain) - 2) + Dkb * Tstrain + kb * Dut + (-st * ((Dka - Dkb) * a - (ka - kb) * Da) / a / a + st * (ka - kb) / a * (Da * (Tstrain * st - uj) + a * (Dut * st - Duj))) * exp(-a * (Tstrain * st - uj)) + Dfbar * st;
@@ -572,9 +584,15 @@ HystereticSmooth::commitSensitivity(double TstrainSensitivity, int gradIndex, in
 
 	// This is the Tstress derivative with respect to Tstrain
 
-	uj = Cstrain * st + 1.0 / a * log(a * st / kab * (-2 * beta * Cstrain + exp(beta * Cstrain) - exp(-beta * Cstrain) + kb * Cstrain + Fbar * st - Cstress));
+	// same round-off protection as in setTrialStrain
+	double logArg = a * st / kab * (-2 * beta * Cstrain + exp(beta * Cstrain) - exp(-beta * Cstrain) + kb * Cstrain + Fbar * st - Cstress);
+	if (logArg <= 0.0)
+		logArg = DBL_EPSILON;
+	uj = Cstrain * st + 1.0 / a * log(logArg);
 	Da = (2 * Fbar * (Dka - Dkb) - 2 * Dfbar * (ka - kb)) / (4 * Fbar * Fbar);
 	double arg = a * st / (ka - kb) * (-2 * beta * Cstrain + exp(beta * Cstrain) - exp(-beta * Cstrain) + kb * Cstrain + Fbar * st - Cstress);
+	if (arg <= 0.0)
+		arg = DBL_EPSILON;
 	double Darg = Da / a * arg - (Dka - Dkb) / (ka - kb) * arg + a * st / (ka - kb) * ((Dbeta * Cstrain + beta * Duc) * (-2 + exp(beta * Cstrain) + exp(-beta * Cstrain)) + Dkb * Cstrain + kb * Duc + Dfbar * st - Dfc);
 	double Duj = Duc * st + Darg / (arg * a) - Da * log(arg) / (a * a);
 	gradient = (Dbeta * Tstrain + beta * Dut) * (exp(beta * Tstrain) + exp(-1.0 * beta * Tstrain) - 2) + Dkb * Tstrain + kb * Dut + (-st * ((Dka - Dkb) * a - (ka - kb) * Da) / a / a + st * (ka - kb) / a * (Da * (Tstrain * st - uj) + a * (Dut * st - Duj))) * exp(-a * (Tstrain * st - uj)) + Dfbar * st;
