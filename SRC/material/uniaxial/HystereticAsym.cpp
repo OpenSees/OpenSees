@@ -47,6 +47,37 @@
 
 
 
+// exp(x) continued along its tangent beyond a limit, so that it cannot overflow.
+// The limit is far beyond any meaningful value of the stress.
+static const double EXP_LIMIT = 100.0;
+
+static double
+limitedExp(double x)
+{
+	return (x > EXP_LIMIT) ? exp(EXP_LIMIT) * (1.0 + x - EXP_LIMIT) : exp(x);
+}
+
+// derivative of limitedExp
+static double
+limitedExpDeriv(double x)
+{
+	return (x > EXP_LIMIT) ? exp(EXP_LIMIT) : exp(x);
+}
+
+// exp(x) held constant beyond the limits: boundedExp(x)*boundedExp(-x) = 1
+static double
+boundedExp(double x)
+{
+	return exp(fmax(-EXP_LIMIT, fmin(EXP_LIMIT, x)));
+}
+
+// derivative of boundedExp
+static double
+boundedExpDeriv(double x)
+{
+	return (fabs(x) > EXP_LIMIT) ? 0.0 : exp(x);
+}
+
 void *
 OPS_HystereticAsym()
 {
@@ -168,8 +199,8 @@ int HystereticAsym::setTrialStrain (double strain, double strainRate)
    dStrain = strain - Cstrain;
    st = signum(dStrain);	
 
-   fe = -Cstrain * (b1 + b2) + exp(b1 * Cstrain) - exp(-b2 * Cstrain);
-   delta2 = (fe - Cstress) * exp(-g * Cstrain) + kb * Cstrain + st * fo;
+   fe = -Cstrain * (b1 + b2) + limitedExp(b1 * Cstrain) - limitedExp(-b2 * Cstrain);
+   delta2 = (fe - Cstress) * boundedExp(-g * Cstrain) + kb * Cstrain + st * fo;
    // When the committed stress lies on a limit curve, round-off can make the
    // argument of log() zero or negative; use a negligible positive value then.
    double logArg = st * a * delta2 / (ka - kb);
@@ -178,10 +209,10 @@ int HystereticAsym::setTrialStrain (double strain, double strainRate)
 
    uj = Cstrain * st + 1.0 / a * log(logArg);
    delta3 = kb * Tstrain - st * (ka - kb) / a * exp(-a*(Tstrain * st - uj)) + fo * st;
-   Tstress = -Tstrain*(b1+b2) + exp(b1*Tstrain) - exp(-b2*Tstrain) + delta3*exp(g*Tstrain);
+   Tstress = -Tstrain*(b1+b2) + limitedExp(b1*Tstrain) - limitedExp(-b2*Tstrain) + delta3*boundedExp(g*Tstrain);
    
    double Ddelta3Dut = kb + (ka - kb) * exp(-a * (Tstrain*st-uj));
-   Ttangent = -1.0*(b1 + b2) + b1*exp(b1 * Tstrain) +b2* exp(-b2 * Tstrain) + exp(g * Tstrain) * (g*delta3 + Ddelta3Dut);
+   Ttangent = -1.0*(b1 + b2) + b1*limitedExpDeriv(b1 * Tstrain) +b2* limitedExpDeriv(-b2 * Tstrain) + g*delta3*boundedExpDeriv(g * Tstrain) + Ddelta3Dut*boundedExp(g * Tstrain);
    
 
    return 0;
@@ -543,8 +574,8 @@ HystereticAsym::getStressSensitivity(int gradIndex, bool conditional)
 	}
 
 	st = signum(Tstrain-Cstrain);
-	fe = -Cstrain * (b1 + b2) + exp(b1 * Cstrain) - exp(-b2 * Cstrain);
-	delta2 = (fe - Cstress) * exp(-g * Cstrain) + kb * Cstrain + st * fo;
+	fe = -Cstrain * (b1 + b2) + limitedExp(b1 * Cstrain) - limitedExp(-b2 * Cstrain);
+	delta2 = (fe - Cstress) * boundedExp(-g * Cstrain) + kb * Cstrain + st * fo;
 	// same round-off protection as in setTrialStrain
 	double logArg = st * a * delta2 / (ka - kb);
 	if (logArg <= 0.0) {
@@ -555,12 +586,12 @@ HystereticAsym::getStressSensitivity(int gradIndex, bool conditional)
 	delta3 = kb * Tstrain - st * (ka - kb) / a * exp(-a * (Tstrain * st - uj)) + fo * st;
 
 	double Da = 0.25/fo/fo*(2*fo*(Dka-Dkb)-2*Dfo*(ka-kb));
-	double Dfe = -Cstrain * (Db1 + Db2) - (b1 + b2) * Duc + (Cstrain * Db1 + b1 * Duc) * exp(b1 * Cstrain) + (Cstrain * Db2 + b2 * Duc) * exp(-b2 * Cstrain);
-	double Dd2 = (Dfe - Dfc) * exp(-g * Cstrain) + (fe - Cstress) * (-Dg * Cstrain - g * Duc) * exp(-g * Cstrain) + Dkb * Cstrain + kb * Duc + Dfo * st;
+	double Dfe = -Cstrain * (Db1 + Db2) - (b1 + b2) * Duc + (Cstrain * Db1 + b1 * Duc) * limitedExpDeriv(b1 * Cstrain) + (Cstrain * Db2 + b2 * Duc) * limitedExpDeriv(-b2 * Cstrain);
+	double Dd2 = (Dfe - Dfc) * boundedExp(-g * Cstrain) + (fe - Cstress) * (-Dg * Cstrain - g * Duc) * boundedExpDeriv(-g * Cstrain) + Dkb * Cstrain + kb * Duc + Dfo * st;
 	double Duj = Duc * st + (ka - kb) / delta2 / a / a * ((Da * delta2 + a * Dd2) / (ka - kb) - a * delta2 * (Dka - Dkb) / (ka - kb) / (ka - kb)) - Da / a / a * log(logArg);
 	double Dd3 = Dkb * Tstrain + kb * Dut - st / a * (Dka - Dkb - (ka - kb) * (Da * (1 / a + Tstrain * st - uj) + a * (Dut * st - Duj))) * exp(-a * (Tstrain * st - uj)) + Dfo * st;
 
-	gradient = -Tstrain*(Db1+Db2) - (b1+b2)*Dut + (Db1*Tstrain + b1*Dut)*exp(b1 * Tstrain) + (Db2 * Tstrain + b2 * Dut)*exp(-b2 * Tstrain) + Dd3 * exp(g * Tstrain) + delta3 * (Dg * Tstrain + g * Dut)*exp(g * Tstrain);
+	gradient = -Tstrain*(Db1+Db2) - (b1+b2)*Dut + (Db1*Tstrain + b1*Dut)*limitedExpDeriv(b1 * Tstrain) + (Db2 * Tstrain + b2 * Dut)*limitedExpDeriv(-b2 * Tstrain) + Dd3 * boundedExp(g * Tstrain) + delta3 * (Dg * Tstrain + g * Dut)*boundedExpDeriv(g * Tstrain);
 
 
 	
@@ -672,8 +703,8 @@ HystereticAsym::commitSensitivity(double TstrainSensitivity, int gradIndex, int 
 
 
 	st = signum(Tstrain - Cstrain);
-	fe = -Cstrain * (b1 + b2) + exp(b1 * Cstrain) - exp(-b2 * Cstrain);
-	delta2 = (fe - Cstress) * exp(-g * Cstrain) + kb * Cstrain + st * fo;
+	fe = -Cstrain * (b1 + b2) + limitedExp(b1 * Cstrain) - limitedExp(-b2 * Cstrain);
+	delta2 = (fe - Cstress) * boundedExp(-g * Cstrain) + kb * Cstrain + st * fo;
 	// same round-off protection as in setTrialStrain
 	double logArg = st * a * delta2 / (ka - kb);
 	if (logArg <= 0.0) {
@@ -684,12 +715,12 @@ HystereticAsym::commitSensitivity(double TstrainSensitivity, int gradIndex, int 
 	delta3 = kb * Tstrain - st * (ka - kb) / a * exp(-a * (Tstrain * st - uj)) + fo * st;
 
 	double Da = 0.25 / fo / fo * (2 * fo * (Dka - Dkb) - 2 * Dfo * (ka - kb));
-	double Dfe = -Cstrain * (Db1 + Db2) - (b1 + b2) * Duc + (Cstrain * Db1 + b1 * Duc) * exp(b1 * Cstrain) + (Cstrain * Db2 + b2 * Duc) * exp(-b2 * Cstrain);
-	double Dd2 = (Dfe - Dfc) * exp(-g * Cstrain) + (fe - Cstress) * (-Dg * Cstrain - g * Duc) * exp(-g * Cstrain) + Dkb * Cstrain + kb * Duc + Dfo * st;
+	double Dfe = -Cstrain * (Db1 + Db2) - (b1 + b2) * Duc + (Cstrain * Db1 + b1 * Duc) * limitedExpDeriv(b1 * Cstrain) + (Cstrain * Db2 + b2 * Duc) * limitedExpDeriv(-b2 * Cstrain);
+	double Dd2 = (Dfe - Dfc) * boundedExp(-g * Cstrain) + (fe - Cstress) * (-Dg * Cstrain - g * Duc) * boundedExpDeriv(-g * Cstrain) + Dkb * Cstrain + kb * Duc + Dfo * st;
 	double Duj = Duc * st + (ka - kb) / delta2 / a / a * ((Da * delta2 + a * Dd2) / (ka - kb) - a * delta2 * (Dka - Dkb) / (ka - kb) / (ka - kb)) - Da / a / a * log(logArg);
 	double Dd3 = Dkb * Tstrain + kb * Dut - st / a * (Dka - Dkb - (ka - kb) * (Da * (1 / a + Tstrain * st - uj) + a * (Dut * st - Duj))) * exp(-a * (Tstrain * st - uj)) + Dfo * st;
 
-	gradient = -Tstrain * (Db1 + Db2) - (b1 + b2) * Dut + (Db1 * Tstrain + b1 * Dut) * exp(b1 * Tstrain) + (Db2 * Tstrain + b2 * Dut) * exp(-b2 * Tstrain) + Dd3 * exp(g * Tstrain) + delta3 * (Dg * Tstrain + g * Dut) * exp(g * Tstrain);
+	gradient = -Tstrain * (Db1 + Db2) - (b1 + b2) * Dut + (Db1 * Tstrain + b1 * Dut) * limitedExpDeriv(b1 * Tstrain) + (Db2 * Tstrain + b2 * Dut) * limitedExpDeriv(-b2 * Tstrain) + Dd3 * boundedExp(g * Tstrain) + delta3 * (Dg * Tstrain + g * Dut) * boundedExpDeriv(g * Tstrain);
 
 
 	// Commit 
