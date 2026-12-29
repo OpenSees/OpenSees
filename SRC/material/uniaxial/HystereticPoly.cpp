@@ -181,7 +181,13 @@ int HystereticPoly::setTrialStrain (double strain, double strainRate)
    
    
    
-   uj = Cstrain + st*Uo - st*pow(st*a1 / k12*(Cstress - c*pow(Cstrain , 3) - d*pow(Cstrain, 5) - k2*Cstrain - st*Fbar + k12*am1*Uoa / st ),am1);
+   // When the committed stress lies on a limit curve, round-off can make the
+   // argument of pow() zero or negative; use its lower bound in that case.
+   double powArg = st*a1 / k12*(Cstress - c*pow(Cstrain , 3) - d*pow(Cstrain, 5) - k2*Cstrain - st*Fbar + k12*am1*Uoa / st );
+   if (powArg <= 0.0)
+	   powArg = fmin(1.0, Uoa);
+
+   uj = Cstrain + st*Uo - st*pow(powArg,am1);
    
    
    Tstress = c*pow(Tstrain, 3) + d*pow(Tstrain, 5) + k2*Tstrain + k12*(pow(1 + st*Tstrain - st*uj + 2 * uo, 1 - a) / st / (1 - a) - am1*Uoa/st ) + st*Fbar;
@@ -491,7 +497,11 @@ HystereticPoly::getStressSensitivity(int gradIndex, bool conditional)
 	double Delta1 = st*(1 - a) / (k1 - k2);
 	double Delta3 = (k1 - k2)*pow(1 + 2 * uo, 1 - a) / st / (1 - a);
 	double Delta2 = Cstress - c*pow(Cstrain, 3) - d*pow(Cstrain, 5) - k2*Cstrain - st*Fbar + Delta3;
-	uj = Cstrain + st*(1 + 2 * uo) - st*pow(Delta1*Delta2, 1 / (1 - a));
+	// same round-off protection as in setTrialStrain
+	double powArg = Delta1*Delta2;
+	if (powArg <= 0.0)
+		powArg = fmin(1.0, pow(1 + 2 * uo, 1 - a));
+	uj = Cstrain + st*(1 + 2 * uo) - st*pow(powArg, 1 / (1 - a));
 	double Delta4 = pow(1 + st*Tstrain - st*uj + 2 * uo, 1 - a) / st / (1 - a);
 	double Delta5 = (pow(1 + 2 * uo, 1 - a) ) / (1 - a);
 	Tstress = c*pow(Tstrain, 3) + d*pow(Tstrain, 5) + k2*Tstrain + (k1 - k2)*(Delta4 - Delta5) + st*Fbar;
@@ -506,7 +516,7 @@ HystereticPoly::getStressSensitivity(int gradIndex, bool conditional)
 
 	double DD2 = Dfc - Dc*pow(Cstrain, 3) - Dd * pow(Cstrain, 5) - Dk2*Cstrain - (3 * c*pow(Cstrain, 2) + 5 * d*pow(Cstrain, 4) + k2)*Duc - st*DFbar + DD3;
 
-	double Duj = Duc + 2 * st*Duo - st*pow(Delta1*Delta2, 1 / (1 - a)) * (Da*log(Delta1*Delta2) / pow(1 - a, 2) + (DD1*Delta2 + Delta1*DD2) / (Delta1*Delta2*(1 - a)));
+	double Duj = Duc + 2 * st*Duo - st*pow(powArg, 1 / (1 - a)) * (Da*log(powArg) / pow(1 - a, 2) + (DD1*Delta2 + Delta1*DD2) / (powArg*(1 - a)));
 
 	double DD4 = pow(1 + st*Tstrain - st*uj + 2 * uo, 1 - a) / pow(st, 2) / pow(1 - a, 2)*Da + Delta4 * (1 - a)*(st*Dut - st*Duj + 2 * Duo) / (1 + st*Tstrain - st*uj + 2 * uo);
 	double DD5 = (pow(1 + 2 * uo, 1 - a)) / pow(1 - a, 2)*Da + pow(1 + 2 * uo, 1 - a) / (1 - a)*(2 * Duo*(1 - a) / (1 + 2 * uo) - Da*log(1 + 2 * uo));
@@ -641,7 +651,11 @@ HystereticPoly::commitSensitivity(double TstrainSensitivity, int gradIndex, int 
 	double Delta1 = st*(1 - a) / (k1 - k2);
 	double Delta3 = (k1 - k2)*pow(1 + 2 * uo, 1 - a) / st / (1 - a);
 	double Delta2 = Cstress - c*pow(Cstrain, 3) - d*pow(Cstrain, 5) - k2*Cstrain - st*Fbar + Delta3;
-	uj = Cstrain + st*(1 + 2 * uo) - st*pow(Delta1*Delta2, 1 / (1 - a));
+	// same round-off protection as in setTrialStrain
+	double powArg = Delta1*Delta2;
+	if (powArg <= 0.0)
+		powArg = fmin(1.0, pow(1 + 2 * uo, 1 - a));
+	uj = Cstrain + st*(1 + 2 * uo) - st*pow(powArg, 1 / (1 - a));
 	double Delta4 = pow(1 + st*Tstrain - st*uj + 2 * uo, 1 - a) / st / (1 - a);
 	double Delta5 = (pow(1 + 2 * uo, 1 - a)) / (1 - a);
 	Tstress = c*pow(Tstrain, 3) + d*pow(Tstrain, 5) + k2*Tstrain + (k1 - k2)*(Delta4 - Delta5) + st*Fbar;
@@ -656,7 +670,7 @@ HystereticPoly::commitSensitivity(double TstrainSensitivity, int gradIndex, int 
 
 	double DD2 = Dfc - Dc*pow(Cstrain, 3) - Dd * pow(Cstrain, 5) - Dk2*Cstrain - (3 * c*pow(Cstrain, 2) + 5 * d*pow(Cstrain, 4) + k2)*Duc - st*DFbar + DD3;
 
-	double Duj = Duc + 2 * st*Duo - st*pow(Delta1*Delta2, 1 / (1 - a)) * (Da*log(Delta1*Delta2) / pow(1 - a, 2) + (DD1*Delta2 + Delta1*DD2) / (Delta1*Delta2*(1 - a)));
+	double Duj = Duc + 2 * st*Duo - st*pow(powArg, 1 / (1 - a)) * (Da*log(powArg) / pow(1 - a, 2) + (DD1*Delta2 + Delta1*DD2) / (powArg*(1 - a)));
 
 	double DD4 = pow(1 + st*Tstrain - st*uj + 2 * uo, 1 - a) / pow(st, 2) / pow(1 - a, 2)*Da + Delta4 * (1 - a)*(st*Dut - st*Duj + 2 * Duo) / (1 + st*Tstrain - st*uj + 2 * uo);
 	double DD5 = (pow(1 + 2 * uo, 1 - a)) / pow(1 - a, 2)*Da + pow(1 + 2 * uo, 1 - a) / (1 - a)*(2 * Duo*(1 - a) / (1 + 2 * uo) - Da*log(1 + 2 * uo));
