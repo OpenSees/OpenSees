@@ -42,7 +42,14 @@ SHELL_ELEMENTS = {
    'ShellNLDKGT': 3,
    'ShellNLDKGTThermal': 3,
 }
-NONLINEAR_SHELLS = ['ShellNLDKGQ', 'ShellNLDKGQThermal', 'ShellNLDKGT', 'ShellNLDKGTThermal']
+# acceleration of node 2 after the last step, if only this node can move, and only in
+# direction 1: from a separate Newmark calculation of this one degree of freedom
+NONLINEAR_SHELLS = {
+   'ShellNLDKGQ': -1.479439253572,
+   'ShellNLDKGQThermal': -1.479439253572,
+   'ShellNLDKGT': 0.484101813064,
+   'ShellNLDKGTThermal': 0.484101813064,
+}
 
 
 @pytest.fixture(autouse=True)
@@ -122,7 +129,8 @@ def test_reading_forces_does_not_change_response(element):
          assert ops.analyze(1, 0.01) == 0
          if read_forces:
             ops.eleForce(1)
-      assert abs(ops.nodeDisp(2, 1)) > 1.0e-4
       return ops.nodeAccel(2, 1)
 
-   assert last_acceleration(True) == pytest.approx(last_acceleration(False), rel=1.0e-10)
+   expected = pytest.approx(NONLINEAR_SHELLS[element], rel=1.0e-9)
+   assert last_acceleration(False) == expected
+   assert last_acceleration(True) == expected
