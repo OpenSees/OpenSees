@@ -10,12 +10,18 @@ import pytest
 # must be in equilibrium with them after every step, for every algorithm and every damping.
 # For a rectangle, the sums of xi*n11, xi*n12, eta*n22 and eta*n12 over the Gauss points
 # must be zero.
+#
+# Failed step: the strains must be those of the last converged step again, and the analysis
+# must go on as if the failed step had not been tried.
+#
+# Reset: the strains must be zero, and a second run must give the same displacements.
 
 XI = [-1.0, 1.0, 1.0, -1.0]
 ETA = [-1.0, -1.0, 1.0, 1.0]
 DAMPING = {'no damping': (0.0, 0.0, 0.0, 0.0),
            'betaK': (0.0, 2.0e-4, 0.0, 0.0),
            'betaKinit': (0.0, 0.0, 2.0e-4, 0.0)}
+FAILED_STEPS = {'too few iterations': (2.0, 3), 'overflow': (1.0e200, 1)}  # load, iterations
 
 
 @pytest.fixture(autouse=True)
@@ -25,7 +31,7 @@ def clean_model():
    ops.wipe()
 
 
-def define_model():
+def define_model(hardening, *options):
    """Two square shells in a row, fixed at one end and bent in their plane until they yield."""
    ops.wipe()
    ops.model('basic', '-ndm', 3, '-ndf', 6)
@@ -35,11 +41,11 @@ def define_model():
          ops.node(node, float(i), float(j), 0.0)
          ops.fix(node, *([1]*6 if i == 0 else [0, 0, 1, 1, 1, 0]))
          ops.mass(node, 0.002, 0.002, 0.0, 0.0, 0.0, 1.0e-7)
-   ops.nDMaterial('J2Plasticity', 1, 166667.0, 76923.0, 40.0, 40.0, 0.0, 20000.0)
+   ops.nDMaterial('J2Plasticity', 1, 166667.0, 76923.0, 40.0, 40.0, 0.0, hardening)
    ops.nDMaterial('PlateFiber', 2, 1)
    ops.section('PlateFiber', 1, 2, 0.1)
-   ops.element('ASDShellQ4', 1, 1, 3, 4, 2, 1)
-   ops.element('ASDShellQ4', 2, 3, 5, 6, 4, 1)
+   ops.element('ASDShellQ4', 1, 1, 3, 4, 2, 1, *options)
+   ops.element('ASDShellQ4', 2, 3, 5, 6, 4, 1, *options)
 
 
 def define_load(force, *series):
@@ -65,6 +71,10 @@ def section_response(name):
            for element in (1, 2) for point in (1, 2, 3, 4)]
 
 
+def strains():
+   return [strain for point in section_response('deformation') for strain in point]
+
+
 def internal_forces():
    """Forces on the internal DOFs of both shells, divided by the largest membrane force."""
    forces = section_response('force')
@@ -76,7 +86,7 @@ def internal_forces():
 
 def vibrate(algorithm, damping):
    """Displacements and largest force on an internal DOF under a harmonic load."""
-   define_model()
+   define_model(20000.0)
    ops.rayleigh(*DAMPING[damping])
    define_load(1.2, 'Trig', 1, 0.0, 100.0, 0.4)
    define_analysis('Transient', algorithm, 'Newmark', 0.5, 0.25)
@@ -98,3 +108,45 @@ def test_equilibrium_of_internal_dofs(algorithm, damping):
 def test_same_displacements_with_newton():
    expected = vibrate('KrylovNewton', 'no damping')[0]
    assert vibrate('Newton', 'no damping')[0] == pytest.approx(expected, rel=1.0e-7, abs=1.0e-9)
+
+
+def push(options, failed_step):
+   """Loads for given displacements, with or without a failed step before."""
+   define_model(2000.0, *options)
+   define_load(1.0, 'Linear', 1)
+   define_analysis('Static', 'KrylovNewton', 'LoadControl', 0.1)
+   assert ops.analyze(4) == 0
+   if failed_step:
+      expected = strains()
+      load, iterations = failed_step
+      ops.integrator('LoadControl', load)
+      ops.test('NormDispIncr', 1.0e-10, iterations)
+      assert ops.analyze(1) != 0
+      assert strains() == pytest.approx(expected, rel=1.0e-12, abs=1.0e-15)
+   define_analysis('Static', 'KrylovNewton', 'DisplacementControl', 5, 2, 2.0e-4)
+   loads = []
+   for _ in range(10):
+      assert ops.analyze(1) == 0
+      loads.append(ops.getLoadFactor(1))
+   return loads
+
+
+@pytest.mark.parametrize('failed_step', FAILED_STEPS)
+@pytest.mark.parametrize('options', [[], ['-corotational']], ids=['default', 'corotational'])
+def test_failed_step(options, failed_step):
+   assert push(options, FAILED_STEPS[failed_step]) == pytest.approx(push(options, None), rel=1.0e-7)
+
+
+def test_reset():
+   define_model(20000.0)
+   define_load(0.1, 'Linear', 1)
+   define_analysis('Static', 'Newton', 'LoadControl', 1.0)
+   runs = []
+   for _ in range(2):
+      runs.append([])
+      for _ in range(15):
+         assert ops.analyze(1) == 0
+         runs[-1].append(ops.nodeDisp(5, 2))
+      ops.reset()
+      assert all(strain == 0.0 for strain in strains())
+   assert runs[1] == pytest.approx(runs[0], rel=1.0e-12)

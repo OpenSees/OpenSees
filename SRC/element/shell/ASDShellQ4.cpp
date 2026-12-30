@@ -1042,6 +1042,10 @@ int  ASDShellQ4::revertToLastCommit()
     if (m_eas) {
         m_eas->U = m_eas->U_converged;
         m_eas->Q = m_eas->Q_converged;
+        // the next AGQIupdate must not use the data of the failed step
+        m_eas->Q_residual.Zero();
+        m_eas->KQU.Zero();
+        m_eas->KQQ_inv.Zero();
     }
 
     // damping
@@ -2172,6 +2176,7 @@ void ASDShellQ4::AGQIinitialize()
     m_eas->Q_converged.Zero();
     m_eas->U = UL;
     m_eas->U_converged = UL;
+    m_eas->Q_residual.Zero();
 }
 
 void ASDShellQ4::AGQIupdate(const Vector& UL)
