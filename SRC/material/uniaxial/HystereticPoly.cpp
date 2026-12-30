@@ -39,7 +39,6 @@
 #include <Information.h>
 #include <Parameter.h>
 
-#include <stdlib.h>
 #include <math.h>
 #include <float.h>
 
@@ -102,16 +101,22 @@ HystereticPoly::HystereticPoly(int tag, double K1, double K2, double A, double C
 	// Parameters:
 
 	if (k1 <= 0.0) {
-		opserr << "ERROR HystereticPoly::HystereticPoly -- tag " << tag << ": ka must be positive" << endln;
-		exit(-1);
+		k1 = (k1 < 0.0) ? -k1 : DBL_EPSILON;
+		opserr << "WARNING HystereticPoly::HystereticPoly -- tag " << tag << ": ka must be positive, setting ka to " << k1 << endln;
 	}
 	if (k2 >= k1) {
-		opserr << "ERROR HystereticPoly::HystereticPoly -- tag " << tag << ": kb must be < ka" << endln;
-		exit(-1);
+		k2 = 0.0;
+		opserr << "WARNING HystereticPoly::HystereticPoly -- tag " << tag << ": kb must be < ka, setting kb to " << k2 << endln;
 	}
 	if (a <= 0.0 || a == 1.0) {
-		opserr << "ERROR HystereticPoly::HystereticPoly -- tag " << tag << ": a must be positive and <> 1" << endln;
-		exit(-1);
+		a = fabs(a);
+		if (a == 0.0 || a == 1.0)
+			a = 1.1;
+		opserr << "WARNING HystereticPoly::HystereticPoly -- tag " << tag << ": a must be positive and != 1, setting a to " << a << endln;
+	}
+	if (tol <= 0.0) {
+		tol = 1.0e-20;
+		opserr << "WARNING HystereticPoly::HystereticPoly -- tag " << tag << ": tol must be positive, setting tol to " << tol << endln;
 	}
 	if (a < 1.0) {
 		opserr << "WARNING HystereticPoly::HystereticPoly -- tag " << tag << ": a < 1, the limit force depends on tol and grows without bound as tol decreases; ";
