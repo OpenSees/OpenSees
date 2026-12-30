@@ -246,6 +246,10 @@ int
 TclCommand_addEqualDOF_MP_Mixed (ClientData clientData, Tcl_Interp *interp,
 			   int argc, TCL_Char **argv);
 
+int
+TclCommand_addEquationConstraint(ClientData clientData, Tcl_Interp *interp,
+				 int argc, TCL_Char **argv);
+
 int 
 TclCommand_RigidLink(ClientData clientData, Tcl_Interp *interp, int argc, TCL_Char **argv);
 
@@ -569,6 +573,9 @@ TclModelBuilder::TclModelBuilder(Domain &theDomain, Tcl_Interp *interp, int NDM,
   Tcl_CreateCommand(interp, "equalDOF_Mixed", TclCommand_addEqualDOF_MP_Mixed,
 		    (ClientData)NULL, NULL);
 
+  Tcl_CreateCommand(interp, "equationConstraint", TclCommand_addEquationConstraint,
+		    (ClientData)NULL, NULL);
+
   Tcl_CreateCommand(interp, "rigidLink", &TclCommand_RigidLink, 
 		    (ClientData)NULL, (Tcl_CmdDeleteProc *)NULL);                
 
@@ -742,6 +749,7 @@ TclModelBuilder::~TclModelBuilder()
   Tcl_DeleteCommand(theInterp, "imposedSupportMotion");
   Tcl_DeleteCommand(theInterp, "groundMotion");
   Tcl_DeleteCommand(theInterp, "equalDOF");
+  Tcl_DeleteCommand(theInterp, "equationConstraint");
   Tcl_DeleteCommand(theInterp, "mp");
   Tcl_DeleteCommand(theInterp, "PySimple1Gen");  // Added by Scott J. Brandenberg
   Tcl_DeleteCommand(theInterp, "TzSimple1Gen");  // Added by Scott J. Brandenberg
@@ -4128,6 +4136,27 @@ TclCommand_RigidLink(ClientData clientData, Tcl_Interp *interp, int argc, TCL_Ch
       opserr << "WARNING rigidLink linkType? rNode? cNode? - unrecognised link type (-bar, -beam) \n";
       return TCL_ERROR;	        
   }
+
+  return TCL_OK;
+}
+
+// equationConstraint cNode? cDOF? cCoef? rNode1? rDOF1? rCoef1? ...
+// read by the function that OpenSeesPy uses too (EQ_Constraint.cpp)
+extern int OPS_EquationConstraint();
+
+int
+TclCommand_addEquationConstraint(ClientData clientData, Tcl_Interp *interp,
+				 int argc, TCL_Char **argv)
+{
+  // Ensure the destructor has not been called
+  if (theTclBuilder == 0) {
+    opserr << "WARNING builder has been destroyed - equationConstraint \n";
+    return TCL_ERROR;
+  }
+
+  OPS_ResetInput(clientData, interp, 1, argc, argv, theTclDomain, theTclBuilder);
+  if (OPS_EquationConstraint() < 0)
+    return TCL_ERROR;
 
   return TCL_OK;
 }
