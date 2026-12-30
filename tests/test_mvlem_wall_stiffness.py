@@ -106,8 +106,9 @@ def test_period_after_gravity_analysis(name):
    define_analysis('Static', 'LoadControl', 0.1)
    before = ops.eigen('-fullGenLapack', 1)[0]
    assert ops.analyze(10) == 0
-   after = [ops.eigen('-fullGenLapack', 1)[0] for _ in range(3)]
-   assert after == pytest.approx([before]*3, rel=0.01)
+   after = [ops.eigen('-fullGenLapack', 1)[0] for _ in range(4)]
+   assert after[0] == pytest.approx(before, rel=0.01)
+   assert after[1:] == pytest.approx([after[0]]*3, rel=1.0e-9)
 
 
 def assembled_matrix(mass, damping, stiffness):

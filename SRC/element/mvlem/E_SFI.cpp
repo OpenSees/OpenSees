@@ -588,12 +588,10 @@ int E_SFI::revertToStart()
 	for (int i = 0; i < m; i++)
 		errCode += theMaterial[i]->revertToStart();
 
-	// Compute initial stiffness
-	this->getInitialStiff();
-
-	// Stiffness of the start for betaKcomm damping
+	// Compute initial stiffness, also for betaKcomm damping
+	const Matrix &initialStiff = this->getInitialStiff();
 	if (Kc != 0)
-		*Kc = this->getInitialStiff();
+		*Kc = initialStiff;
 
 	return errCode;
 
