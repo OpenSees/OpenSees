@@ -724,7 +724,7 @@ void SFI_MVLEM::setDomain(Domain *theDomain)
 // Commit state
 int SFI_MVLEM::commitState()
 {
-  int errCode = 0;
+  int errCode = this->Element::commitState();
   
   // Commit material models
   for (int i=0; i < m; i++)

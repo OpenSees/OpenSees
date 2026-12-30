@@ -747,7 +747,7 @@ void MVLEM_3D::setDomain(Domain *theDomain)
 // Commit state of the materials
 int MVLEM_3D::commitState() {
 
-	int errCode = 0;
+	int errCode = this->Element::commitState();
 
 	// Commit Concrete material models
 	for (int i = 0; i < m; i++)

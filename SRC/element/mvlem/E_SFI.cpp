@@ -555,7 +555,7 @@ void E_SFI::setDomain(Domain* theDomain)
 // Commit state
 int E_SFI::commitState()
 {
-	int errCode = 0;
+	int errCode = this->Element::commitState();
 
 	// Commit material models
 	for (int i = 0; i < m; i++)

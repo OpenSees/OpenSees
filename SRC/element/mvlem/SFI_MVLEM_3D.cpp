@@ -868,7 +868,7 @@ void SFI_MVLEM_3D::setDomain(Domain *theDomain)
 // Commit state of the materials
 int SFI_MVLEM_3D::commitState()
 {
-	int errCode = 0;
+	int errCode = this->Element::commitState();
 
 	// Commit material models
 	for (int i = 0; i < m; i++) {

@@ -600,7 +600,7 @@ MVLEM::setDomain(Domain *theDomain)
 int
 MVLEM::commitState()
 {
-	int errCode = 0;
+	int errCode = this->Element::commitState();
 
 	// Commit Concrete material models
 	for (int i = 0; i < m; i++)

@@ -9,12 +9,17 @@ import pytest
 # Period: a small gravity load hardly changes the stiffness. So the first eigenvalue must
 # stay the same, no matter how often the stiffness was assembled before.
 #
-# Damping matrix: if the only damping is 1.0 times the current stiffness, then the damping
-# matrix must be the stiffness matrix, also after the stiffness has changed.
+# Damping matrix: if the only damping is 1.0 times the current stiffness or 1.0 times the
+# stiffness of the last committed step, then the damping matrix must be the stiffness
+# matrix, also after the stiffness has changed.
+#
+# Spring: a wall whose top can only move horizontally is a spring with the material of its
+# shear spring. So a yielding wall must move like a zeroLength element with this material.
 
 WALLS_3D = ['MVLEM_3D', 'SFI_MVLEM_3D', 'E_SFI_MVLEM_3D']
 WALLS = ['MVLEM', 'SFI_MVLEM', 'E_SFI'] + WALLS_3D
-RAYLEIGH = {'current stiffness': [0.0, 1.0, 0.0, 0.0]}
+RAYLEIGH = {'current stiffness': [0.0, 1.0, 0.0, 0.0],
+            'committed stiffness': [0.0, 0.0, 0.0, 1.0]}
 MASS = 0.16
 
 
@@ -126,3 +131,37 @@ def test_damping_matrix(name, damping):
    stiffness = assembled_matrix(0.0, 0.0, 1.0)
    assert max(abs(k - k0) for k, k0 in zip(stiffness, initial)) > 0.1*max(map(abs, initial))
    assert assembled_matrix(0.0, 1.0, 0.0) == pytest.approx(stiffness, rel=1.0e-9, abs=1.0e-9)
+
+
+def displacements(name, ops_rayleigh):
+   """Of the top under a horizontal force that makes the wall yield."""
+   if name == 'zeroLength':
+      ndm, top = 2, [2]
+      ops.wipe()
+      ops.model('basic', '-ndm', 2, '-ndf', 3)
+      define_materials()
+      ops.node(1, 0.0, 0.0)
+      ops.node(2, 0.0, 0.0)
+      ops.fix(1, 1, 1, 1)
+      ops.fix(2, 0, 1, 1)
+      ops.mass(2, MASS, MASS, 0.0)
+      ops.element('zeroLength', 1, 1, 2, '-mat', 1, '-dir', 1, '-doRayleigh', 1)
+   else:
+      ndm, top = define_wall(name, free_direction=1)
+   ops.rayleigh(*ops_rayleigh)
+   ops.timeSeries('Trig', 1, 0.0, 10.0, 0.5)
+   define_load(ndm, top, 1, 0.3)
+   define_analysis('Transient', 'Newmark', 0.5, 0.25)
+   history = []
+   for _ in range(200):
+      assert ops.analyze(1, 0.005) == 0
+      history.append(ops.nodeDisp(top[0], 1))
+   return history
+
+
+@pytest.mark.parametrize('name', ['MVLEM', 'MVLEM_3D'])
+def test_damping_of_yielding_wall(name):
+   rayleigh = [0.0, 0.0, 0.0, 0.01]
+   expected = displacements('zeroLength', rayleigh)
+   assert max(map(abs, expected)) > 10*0.1/200.0
+   assert displacements(name, rayleigh) == pytest.approx(expected, rel=1.0e-9, abs=1.0e-12)
