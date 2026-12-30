@@ -554,7 +554,8 @@ MVLEM::setDomain(Domain *theDomain)
   }
 
   h = end2Crd(1) - end1Crd(1);
-  
+  NodeMass = density * A * h / 2;
+	
   if (h < 0.0) {
     opserr << "WARNING: Element height is negative. Define Nodes from bottom to top!" << endln;
     exit(-1);
