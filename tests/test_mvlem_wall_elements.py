@@ -179,3 +179,22 @@ def test_dynamic_force_recorders(name):
       refreshed = ops.eleResponse(2, channel)
       assert recorded[start:start+ndm] == pytest.approx(target, rel=0.0, abs=1.0e-9)
       assert recorded == pytest.approx(refreshed, rel=0.0, abs=1.0e-12)
+
+
+@pytest.mark.parametrize('name', ['SFI_MVLEM', 'E_SFI', 'SFI_MVLEM_3D', 'E_SFI_MVLEM_3D'])
+def test_global_force_without_damping_force(name):
+   # The mass is at the nodes only. So damping is the only difference between the dynamic
+   # force and the resisting force of the wall.
+   ndm, levels = define_model(name, False)
+   ops.rayleigh(0.0, 0.0, 0.01, 0.0)
+   ops.timeSeries('Trig', 1, 0.0, 10.0, 0.25)
+   ops.pattern('Plain', 1, 1)
+   ops.load(levels[2][0], *FORCE[:ndm], *[0.0]*(2*ndm - 3))
+   define_analysis('Transient', 'Newmark', 0.5, 0.25)
+   assert ops.analyze(4, 0.01) == 0
+
+   dynamic = ops.eleDynamicalForce(2)
+   recorded = ops.eleResponse(2, 'globalForce')
+   resisting = ops.eleForce(2)[:len(recorded)]
+   assert max(abs(a - b) for a, b in zip(dynamic, resisting)) > 1.0e-4
+   assert recorded == pytest.approx(resisting, rel=0.0, abs=1.0e-12)

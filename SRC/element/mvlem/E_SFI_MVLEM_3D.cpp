@@ -2942,7 +2942,7 @@ int E_SFI_MVLEM_3D::getResponse(int responseID, Information& eleInfo)
 // Return element local forces 
 Vector E_SFI_MVLEM_3D::getResistingForce_24DOF_local(void)
 {
-	// The last dynamic residual may still include inertia and damping.
+	// The last dynamic residual may still include inertia.
 	this->getResistingForce();
 	for (int i = 0; i < 24; i++) {
 		P_24DOF_local(i) = E_SFI_MVLEM_3DRlocal(i);
