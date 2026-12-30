@@ -38,10 +38,16 @@
 #include <elementAPI.h>
 #include <Node.h>
 #include <NodeIter.h>
+// SALVATORE SESSA Dec-30-2026 Begin
+#include <Element.h>
+#include <Matrix.h>
+#include <Vector.h>
+// SALVATORE SESSA Dec-30-2026 End
 #include <vector>
 #include <algorithm>
 #include <cmath>
 #include <string>
+#include <cstring> // SALVATORE SESSA Dec-30-2026
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -313,6 +319,314 @@ OPS_ResponseSpectrumAnalysis(void)
 
 	return result;
 }
+
+// SALVATORE SESSA Dec-30-2026 Begin
+namespace {
+
+	// the commands below work on one element and its nodes only: the other elements, the loads,
+	// the time and the recorders are never touched
+
+	int update_element(Domain* domain, Element* ele) {
+		// as in Domain::update
+		ops_Dt = 0.0;
+		ops_TheActiveDomain = domain;
+		ops_TheActiveElement = ele;
+		if (ele->update() < 0)
+			return -1;
+		// some elements (e.g. ShellMITC4) have no update method: they give the strains to the
+		// materials only when the nodal forces are computed
+		ele->getResistingForce();
+		return 0;
+	}
+
+	int restore_committed_state(Domain* domain, Element* ele) {
+		Node** nodes = ele->getNodePtrs();
+		for (int i = 0; i < ele->getNumExternalNodes(); ++i)
+			nodes[i]->revertToLastCommit();
+		if (ele->revertToLastCommit() < 0)
+			return -1;
+		return update_element(domain, ele);
+	}
+
+	// In these bearings revertToLastCommit does not restore all the state that update changes,
+	// e.g. the shear force, that update skips when the displacements are the committed ones.
+	bool can_be_restored(const Element* ele) {
+		static const char* const excluded[] = {
+			"ElastomericBearingBoucWen2d", "ElastomericBearingBoucWen3d", "ElastomericBearingBoucWenMod3d",
+			"ElastomericBearingUFRP2d", "ElastomericX", "LeadRubberX", "HDR",
+			"TripleFrictionPendulum", "TripleFrictionPendulumX"
+		};
+		for (const char* name : excluded) {
+			if (strcmp(ele->getClassType(), name) == 0)
+				return false;
+		}
+		return true;
+	}
+
+	// noise is the level of the round-off errors, relevant when the forces are zero.
+	// It returns false also if one of the two vectors contains values that are not finite
+	bool same_forces(const Vector& a, const Vector& b, double noise) {
+		if (a.Size() != b.Size())
+			return false;
+		double size = 0.0, err = 0.0;
+		for (int i = 0; i < a.Size(); ++i) {
+			if (!std::isfinite(a(i)) || !std::isfinite(b(i)))
+				return false;
+			size = std::max(size, std::max(std::abs(a(i)), std::abs(b(i))));
+			err = std::max(err, std::abs(a(i) - b(i)));
+		}
+		return err <= 1.0e-6 * size + 1.0e-10 * noise;
+	}
+
+	// max_du is the largest displacement applied
+	int apply_mode(Domain* domain, Element* ele, const DomainModalProperties& mp, int mode, double factor, double& max_du) {
+		int ndf = mp.totalMass().Size();
+		double scale = factor * mp.eigenVectorScaleFactors()(mode);
+		double lost = 0.0;
+		max_du = 0.0;
+		Node** nodes = ele->getNodePtrs();
+		for (int n = 0; n < ele->getNumExternalNodes(); ++n) {
+			Node* node = nodes[n];
+			const Matrix& node_evec = node->getEigenvectors();
+			int node_ndf = node_evec.noRows();
+			// all the dofs, also those not used by modalProperties (e.g. warping), except the
+			// pressure ones as in ResponseSpectrumAnalysis::solveMode
+			for (int i = 0; i < node_ndf; ++i) {
+				if (ndf == 6 && node_ndf == 4 && i == 3)
+					continue;
+				double u0 = node->getDisp()(i);
+				double du = node_evec(i, mode) * scale;
+				double u1 = u0 + du;
+				max_du = std::max(max_du, std::abs(du));
+				lost = std::max(lost, std::abs((u1 - u0) - du));
+				node->setTrialDisp(u1, i);
+			}
+		}
+		if (lost > 1.0e-4 * max_du) {
+			opserr << "modalResponse Error: the value of -eps is too small, the mode shape is lost in the round-off of the displacements.\n";
+			return -1;
+		}
+		return update_element(domain, ele);
+	}
+
+	// difference between the change of the nodal forces of the element, from f0 to now, and
+	// the one given by the tangent stiffness of the committed state (the one used by eigen, if the
+	// model has not been changed or analyzed since then).
+	// It returns true if they agree, or if they cannot be compared
+	bool follows_tangent(Element* ele, const Matrix& Kt, const Vector& f0) {
+		const Vector& f1 = ele->getResistingForce();
+		int n = f1.Size();
+		Vector du(n);
+		int pos = 0;
+		Node** nodes = ele->getNodePtrs();
+		for (int i = 0; i < ele->getNumExternalNodes(); ++i) {
+			const Vector& u1 = nodes[i]->getTrialDisp();
+			const Vector& u0 = nodes[i]->getDisp();
+			for (int j = 0; j < u1.Size(); ++j, ++pos) {
+				if (pos < n)
+					du(pos) = u1(j) - u0(j);
+			}
+		}
+		if (pos != n || Kt.noRows() != n || Kt.noCols() != n || f0.Size() != n)
+			return true;
+		double err = 0.0, size = 0.0, noise = 0.0;
+		for (int i = 0; i < n; ++i) {
+			double df = 0.0;
+			for (int j = 0; j < n; ++j) {
+				df += Kt(i, j) * du(j);
+				noise = std::max(noise, std::abs(Kt(i, j) * du(j)));
+			}
+			err = std::max(err, std::abs(f1(i) - f0(i) - df));
+			size = std::max(size, std::max(std::abs(df), std::abs(f1(i) - f0(i))));
+			noise = std::max(noise, std::abs(f0(i)));
+		}
+		return err <= 1.0e-4 * size + 1.0e-10 * noise;
+	}
+
+}
+
+int
+OPS_ModalResponse(void)
+{
+	// modalResponse $mode <-eps $eps> -ele $eleTag $arg1 $arg2 ...
+	//
+	// Response of an element to the pure mode shape, with the eigenvector normalized
+	// as in the last call to modalProperties. The arguments after $eleTag are those of
+	// eleResponse. The mode shape is added to the committed displacements and the response
+	// is the difference from the committed state, which is then restored (no commit).
+	//
+	// By default the full mode shape is applied: the result is exact for linear elastic models.
+	// With -eps the mode shape is multiplied by $eps and the response is divided by it: with a
+	// small value the result is the response linearized about the committed state. For path
+	// dependent materials it has a meaning only if the material follows, in the direction of
+	// the mode, the same tangent used by eigen. The command warns if this is not the case.
+	//
+	// The command relies on the revertToLastCommit of the element and of its materials.
+
+	AnalysisModel* theAnalysisModel = *OPS_GetAnalysisModel();
+	if (theAnalysisModel == nullptr || theAnalysisModel->getDomainPtr() == nullptr) {
+		opserr << "modalResponse Error: no AnalysisModel available, call eigen and modalProperties first.\n";
+		return -1;
+	}
+	Domain* domain = theAnalysisModel->getDomainPtr();
+
+	// parse
+	if (OPS_GetNumRemainingInputArgs() < 4) {
+		opserr << "modalResponse Error: want - modalResponse $mode <-eps $eps> -ele $eleTag $arg1 $arg2 ...\n";
+		return -1;
+	}
+	int numData = 1;
+	int mode = 0;
+	if (OPS_GetInt(&numData, &mode) < 0) {
+		opserr << "modalResponse Error: failed to get the mode.\n";
+		return -1;
+	}
+	double eps = 1.0;
+	std::string option = OPS_GetString();
+	if (option == "-eps") {
+		if (OPS_GetDouble(&numData, &eps) < 0 || !(eps > 0.0)) {
+			opserr << "modalResponse Error: -eps needs a positive number.\n";
+			return -1;
+		}
+		option = OPS_GetNumRemainingInputArgs() > 0 ? OPS_GetString() : "";
+	}
+	if (option != "-ele" || OPS_GetNumRemainingInputArgs() < 2) {
+		opserr << "modalResponse Error: want - modalResponse $mode <-eps $eps> -ele $eleTag $arg1 $arg2 ...\n";
+		return -1;
+	}
+	int eleTag = 0;
+	if (OPS_GetInt(&numData, &eleTag) < 0) {
+		opserr << "modalResponse Error: failed to get the element tag.\n";
+		return -1;
+	}
+	std::vector<std::string> args;
+	while (OPS_GetNumRemainingInputArgs() > 0) {
+		// python numbers are turned into strings
+		char buffer[128];
+		args.push_back(OPS_GetStringFromAll(buffer, 128));
+	}
+	std::vector<const char*> argv;
+	for (const std::string& item : args)
+		argv.push_back(item.c_str());
+
+	// check the modal properties
+	DomainModalProperties mp;
+	if (domain->getModalProperties(mp) < 0) {
+		opserr << "modalResponse Error: eigen and modalProperties have not been called.\n";
+		return -1;
+	}
+	const Vector& ev = domain->getEigenvalues();
+	bool same = ev.Size() == mp.eigenvalues().Size();
+	double tol = std::max(1.0e-15, 1.0e-12 * ev.Norm());
+	for (int i = 0; same && i < ev.Size(); ++i)
+		same = std::abs(ev(i) - mp.eigenvalues()(i)) <= tol;
+	if (!same) {
+		opserr << "modalResponse Error: the eigenvalues are not those of the last modalProperties,\n"
+			"call modalProperties again after eigen.\n";
+		return -1;
+	}
+	if (mode < 1 || mode > ev.Size()) {
+		opserr << "modalResponse Error: mode " << mode << " is out of range (1, " << ev.Size() << ").\n";
+		return -1;
+	}
+	Element* ele = domain->getElement(eleTag);
+	if (ele == nullptr) {
+		opserr << "modalResponse Error: element " << eleTag << " not found.\n";
+		return -1;
+	}
+	if (!can_be_restored(ele)) {
+		opserr << "modalResponse Error: not available for element " << eleTag << " (" << ele->getClassType()
+			<< "), because its state cannot be restored.\n";
+		return -1;
+	}
+	Node** nodes = ele->getNodePtrs();
+	for (int i = 0; i < ele->getNumExternalNodes(); ++i) {
+		if (!nodes[i]->hasEigenvector(mode)) {
+			opserr << "modalResponse Error: node " << nodes[i]->getTag() << " has no eigenvector for mode " << mode
+				<< ", call eigen and modalProperties again.\n";
+			return -1;
+		}
+	}
+
+	// response at: 0) committed state, 1) state + eps*mode, 2) state - eps*mode/2.
+	// The last one is used only to check that the response is linear.
+	const double factor[3] = { 0.0, eps, -0.5 * eps };
+	Vector r[3];
+	Matrix Kt;
+	Vector f0;
+	bool tangent_ok = true;
+	double max_du = 0.0;
+	int result = 0;
+	for (int k = 0; k < 3 && result == 0; ++k) {
+		if (restore_committed_state(domain, ele) < 0 ||
+			(k > 0 && apply_mode(domain, ele, mp, mode - 1, factor[k], max_du) < 0)) {
+			result = -1;
+			break;
+		}
+		const Vector* data = domain->getElementResponse(eleTag, argv.data(), static_cast<int>(argv.size()));
+		if (data == nullptr || data->Size() == 0) {
+			opserr << "modalResponse Error: element " << eleTag << " does not provide the requested response.\n";
+			result = -1;
+			break;
+		}
+		r[k] = *data;
+		if (r[k].Size() != r[0].Size())
+			result = -1;
+		if (k == 0) {
+			f0 = ele->getResistingForce();
+			Kt = ele->getTangentStiff();
+		}
+		else if (!follows_tangent(ele, Kt, f0)) {
+			tangent_ok = false;
+		}
+	}
+	double max_K = 0.0;
+	for (int i = 0; i < Kt.noRows(); ++i) {
+		for (int j = 0; j < Kt.noCols(); ++j)
+			max_K = std::max(max_K, std::abs(Kt(i, j)));
+	}
+	bool restored = restore_committed_state(domain, ele) == 0 && same_forces(ele->getResistingForce(), f0, max_K * max_du);
+	if (!restored) {
+		// e.g. some dampers, when the nodes have a velocity: update cannot be used with a null time step
+		ele->revertToLastCommit();
+		opserr << "modalResponse Error: the state of element " << eleTag << " could not be recomputed.\n";
+		result = -1;
+	}
+	for (int k = 1; k < 3 && result == 0; ++k) {
+		for (int i = 0; i < r[k].Size(); ++i) {
+			if (!std::isfinite(r[k](i)))
+				result = -1;
+		}
+	}
+	if (result < 0) {
+		opserr << "modalResponse Error: failed to compute the response of element " << eleTag << " to mode " << mode << ".\n";
+		return -1;
+	}
+
+	// differences from the committed state
+	int size = r[0].Size();
+	std::vector<double> output(size);
+	double max_r = 0.0, max_0 = 0.0, max_err = 0.0;
+	for (int i = 0; i < size; ++i) {
+		output[i] = (r[1](i) - r[0](i)) / eps;
+		double err = output[i] + 2.0 * (r[2](i) - r[0](i)) / eps;
+		max_r = std::max(max_r, std::abs(output[i]));
+		max_0 = std::max(max_0, std::abs(r[0](i)));
+		max_err = std::max(max_err, std::abs(err));
+	}
+	if (!tangent_ok || max_err > 1.0e-4 * max_r + 1.0e-10 * max_0 / eps) {
+		opserr << "WARNING modalResponse: element " << eleTag << ", mode " << mode
+			<< ": the response is not linear or does not follow the tangent stiffness used by eigen.\n"
+			"Try a small value of -eps. If the warning remains, the response to this mode is not unique.\n";
+	}
+
+	if (OPS_SetDoubleOutput(&size, output.data(), false) < 0) {
+		opserr << "modalResponse Error: failed to set the output.\n";
+		return -1;
+	}
+	return 0;
+}
+// SALVATORE SESSA Dec-30-2026 End
 
 ResponseSpectrumAnalysis::ResponseSpectrumAnalysis(
 	AnalysisModel* theModel,

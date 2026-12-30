@@ -1082,6 +1082,7 @@ Domain::clearAll(void) {
   dT = 0.0;
 
   this->setModalDampingFactors(0);
+  this->unsetModalProperties(); // SALVATORE SESSA Dec-30-2026
 
   // set the bounds around the origin
   initBounds = true;

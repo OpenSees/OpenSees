@@ -135,6 +135,11 @@ modalProperties(ClientData clientData, Tcl_Interp* interp, int argc, TCL_Char** 
 int
 responseSpectrumAnalysis(ClientData clientData, Tcl_Interp* interp, int argc, TCL_Char** argv);
 
+// SALVATORE SESSA Dec-30-2026 Begin
+int
+modalResponse(ClientData clientData, Tcl_Interp* interp, int argc, TCL_Char** argv);
+// SALVATORE SESSA Dec-30-2026 End
+
 int 
 videoPlayer(ClientData clientData, Tcl_Interp *interp, int argc, TCL_Char **argv);
 

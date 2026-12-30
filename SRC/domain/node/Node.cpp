@@ -1444,6 +1444,14 @@ Node::getEigenvectors(void)
   return *theEigenvectors;
 }
 
+// SALVATORE SESSA Dec-30-2026 Begin
+bool
+Node::hasEigenvector(int mode) const
+{
+  return theEigenvectors != 0 && mode > 0 && mode <= theEigenvectors->noCols();
+}
+// SALVATORE SESSA Dec-30-2026 End
+
 
 int 
 Node::sendSelf(int cTag, Channel &theChannel)
