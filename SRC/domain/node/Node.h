@@ -126,6 +126,7 @@ class Node : public DomainComponent
     virtual int setNumEigenvectors(int numVectorsToStore);
     virtual int setEigenvector(int mode, const Vector &eigenVector);
     virtual const Matrix &getEigenvectors(void);
+    bool hasEigenvector(int mode) const; // mode is 1-based, as in setEigenvector // SALVATORE SESSA Dec-30-2026
     
     // public methods for output
     virtual int sendSelf(int commitTag, Channel &theChannel);

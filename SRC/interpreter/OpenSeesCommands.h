@@ -488,6 +488,7 @@ int OPS_ShallowFoundationGen();
 int OPS_Pressure_Constraint();
 int OPS_DomainModalProperties();
 int OPS_ResponseSpectrumAnalysis();
+int OPS_ModalResponse(); // SALVATORE SESSA Dec-30-2026
 
 void* OPS_TimeSeriesIntegrator();
 

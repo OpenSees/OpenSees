@@ -251,6 +251,7 @@ extern void *OPS_WilsonTheta(void);
 // for response spectrum analysis
 extern int OPS_DomainModalProperties(void);
 extern int OPS_ResponseSpectrumAnalysis(void);
+extern int OPS_ModalResponse(void); // SALVATORE SESSA Dec-30-2026
 extern int OPS_sdfResponse(void);
 
 extern void OPS_SetReliabilityDomain(ReliabilityDomain *);
@@ -918,6 +919,10 @@ int OpenSeesAppInit(Tcl_Interp *interp) {
         (ClientData)NULL, (Tcl_CmdDeleteProc*)NULL);
     Tcl_CreateCommand(interp, "responseSpectrumAnalysis", &responseSpectrumAnalysis,
         (ClientData)NULL, (Tcl_CmdDeleteProc*)NULL);
+    // SALVATORE SESSA Dec-30-2026 Begin
+    Tcl_CreateCommand(interp, "modalResponse", &modalResponse,
+        (ClientData)NULL, (Tcl_CmdDeleteProc*)NULL);
+    // SALVATORE SESSA Dec-30-2026 End
     Tcl_CreateCommand(interp, "video", &videoPlayer, 
 		      (ClientData)NULL, (Tcl_CmdDeleteProc *)NULL);       
     Tcl_CreateCommand(interp, "remove", &removeObject, 
@@ -5840,6 +5845,17 @@ responseSpectrumAnalysis(ClientData clientData, Tcl_Interp* interp, int argc, TC
 	    return TCL_ERROR;
     return TCL_OK;
 }
+
+// SALVATORE SESSA Dec-30-2026 Begin
+int
+modalResponse(ClientData clientData, Tcl_Interp* interp, int argc, TCL_Char** argv)
+{
+    OPS_ResetInputNoBuilder(clientData, interp, 1, argc, argv, &theDomain);
+    if (OPS_ModalResponse() < 0)
+	    return TCL_ERROR;
+    return TCL_OK;
+}
+// SALVATORE SESSA Dec-30-2026 End
 
 int 
 videoPlayer(ClientData clientData, Tcl_Interp *interp, int argc, 
