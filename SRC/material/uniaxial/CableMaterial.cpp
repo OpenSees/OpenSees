@@ -74,6 +74,12 @@ OPS_CableMaterial(void)
     return 0;	
   }
 
+  // The strain is measured from the prestressed state: both values divide
+  if (!(dData[0] > 0.0) || !(dData[1] > 0.0)) {
+    opserr << "WARNING uniaxialMaterial Cable " << iData[0] << ": prestress and E must be greater than zero" << endln;
+    return 0;
+  }
+
   // Parsing was successful, allocate the material
   theMaterial = new CableMaterial(iData[0], dData[0], dData[1], dData[2], dData[3]);
   if (theMaterial == 0) {
@@ -88,15 +94,17 @@ OPS_CableMaterial(void)
 CableMaterial::CableMaterial(int tag, double PRESTRESS, double e, double UNIT_WEIGHT_EFF, double L_Element)
 :UniaxialMaterial(tag,MAT_TAG_CableMaterial),
  Ps(PRESTRESS), E(e), Mue(UNIT_WEIGHT_EFF), 
- L(L_Element), trialStrain(0.0)
+ L(L_Element), trialStrain(0.0), commitStrain(0.0),
+ trialStress(0.0), trialTangent(0.0)
 {
-
+  this->revertToStart();
 }
 
 CableMaterial::CableMaterial()
 :UniaxialMaterial(0,MAT_TAG_CableMaterial),
  Ps(0.0), E(0.0), Mue(0.0), 
- L(0.0), trialStrain(0.0)
+ L(0.0), trialStrain(0.0), commitStrain(0.0),
+ trialStress(0.0), trialTangent(0.0)
 {
 
 }
@@ -111,10 +119,8 @@ CableMaterial::setTrialStrain(double strain, double strainRate)
 {
   trialStrain     = strain;
 
-  double derivE, derivG;
-
   // Check if out side the range of inportance 
-  double testStress, dP, curstrain, e0;
+  double dP, curstrain;
   int i = 0;
     
   // Perameters for bisection
@@ -123,21 +129,10 @@ CableMaterial::setTrialStrain(double strain, double strainRate)
 	
   if (trialStrain < 0) 
     U_bound = Ps;
-  else {
+  else
     U_bound = E * trialStrain + Ps;
-    testStress = U_bound;
-  }
     
-  // Check if slack in cable has been taken out and it is a bar
-  e0 = Mue*Mue*L*L/(24*Ps*Ps) - Ps/E;
-  if (trialStrain > 0 && abs(trialStrain - evalStress((trialStrain - e0)*E)) < 10e-9) 
-    trialStress =  (trialStrain - e0)*E;
-
-  // Check if all slack
-  if (trialStrain < - Ps/E*10.0) 
-    trialStress =  0.0; 
-
-  // if stress is in between then do iterations -- Bisection
+  // Bisection
   dP = U_bound - L_bound;
     
   while (abs(dP)/U_bound > 0.00000001 && i < 100) {
@@ -160,19 +155,8 @@ CableMaterial::setTrialStrain(double strain, double strainRate)
   else 
     trialStress = middle;
 
-  if (trialStress <= 0.0) 
-    trialTangent = 0.0;
-	
-  // Elastic Part
-  derivE = 1 / E * (1. - Mue * Mue * L * L / (24. * trialStress * trialStress) * (1. - 2. * Ps / trialStress));
-  // Geometric Part
-  derivG = 1 / 12. * Mue * Mue * L * L / (trialStress * trialStress * trialStress);
-  
-  if (derivE + derivG != 0.0)
-    trialTangent =  1.0 / (derivE + derivG);
-  else 
-    trialTangent =  1e-8;
-  
+  trialTangent = this->evalTangent(trialStress);
+
   return 0;
 }
 
@@ -205,12 +189,30 @@ CableMaterial::evalStress(double stress)
     if (stress <= 0) {return -10;}
 		
     // Elastic Part
-    strainE = 1 / E * (stress - Ps) * (1 + Mue * Mue * L * L / (24 * stress));
+    strainE = 1 / E * (stress - Ps) * (1 + Mue * Mue * L * L / (24 * stress * stress));
 
     // Geometric Part
-    strainG = 1 / 24 * Mue * Mue * L * L * (1 / (Ps * Ps) - 1 / (stress * stress));
+    strainG = 1 / 24. * Mue * Mue * L * L * (1 / (Ps * Ps) - 1 / (stress * stress));
 
     return strainE + strainG;
+}
+
+
+double 
+CableMaterial::evalTangent(double stress)
+{
+    // Slack: no stress, and the expressions below divide by it
+    if (stress <= 0.0) {return 0.0;}
+
+    // Elastic Part
+    double derivE = 1 / E * (1. - Mue * Mue * L * L / (24. * stress * stress) * (1. - 2. * Ps / stress));
+    // Geometric Part
+    double derivG = 1 / 12. * Mue * Mue * L * L / (stress * stress * stress);
+
+    if (derivE + derivG != 0.0)
+      return 1.0 / (derivE + derivG);
+    else
+      return 1e-8;
 }
 
 
@@ -225,21 +227,23 @@ CableMaterial::getTangent(void)
 int 
 CableMaterial::commitState(void)
 {
+    commitStrain = trialStrain;
+
     return 0;
 }
 
 int 
 CableMaterial::revertToLastCommit(void)
 {
-    return 0;
+    return this->setTrialStrain(commitStrain);
 }
 
 int 
 CableMaterial::revertToStart(void)
 {
-  trialStrain = 0.0;
+  commitStrain = 0.0;
 
-  return 0;
+  return this->setTrialStrain(commitStrain);
 }
 
 UniaxialMaterial *
@@ -247,6 +251,9 @@ CableMaterial::getCopy(void)
 {
     CableMaterial *theCopy = new CableMaterial(this->getTag(), Ps, E, Mue, L);
     theCopy->trialStrain = trialStrain;
+    theCopy->commitStrain = commitStrain;
+    theCopy->trialStress = trialStress;
+    theCopy->trialTangent = trialTangent;
     return theCopy;
 }
 
@@ -254,12 +261,13 @@ int
 CableMaterial::sendSelf(int cTag, Channel &theChannel)
 {
   int res = 0;
-  static Vector data(5);
+  static Vector data(6);
   data(0) = this->getTag();
   data(1) = Ps;
   data(2) = E;
   data(3) = Mue;
   data(4) = L;
+  data(5) = commitStrain;
 
   res = theChannel.sendVector(this->getDbTag(), cTag, data);
   if (res < 0) 
@@ -273,7 +281,7 @@ CableMaterial::recvSelf(int cTag, Channel &theChannel,
 			       FEM_ObjectBroker &theBroker)
 {
   int res = 0;
-  static Vector data(5);
+  static Vector data(6);
   res = theChannel.recvVector(this->getDbTag(), cTag, data);
   
   if (res < 0) {
@@ -288,15 +296,27 @@ CableMaterial::recvSelf(int cTag, Channel &theChannel,
   E = data(2);
   Mue     = data(3);
   L = data(4);
+  commitStrain = data(5);
     
-  return res;
+  return this->setTrialStrain(commitStrain);
 }
 
 void 
 CableMaterial::Print(OPS_Stream &s, int flag)
 {
-   s << "CableMaterial tag: " << this->getTag() << endln;
-    s << "  E: " << E << " Prestress: " << Ps << endln;
+  if (flag == OPS_PRINT_PRINTMODEL_JSON) {
+    s << "\t\t\t{";
+    s << "\"name\": \"" << this->getTag() << "\", ";
+    s << "\"type\": \"CableMaterial\", ";
+    s << "\"prestress\": " << Ps << ", ";
+    s << "\"E\": " << E << ", ";
+    s << "\"effUnitWeight\": " << Mue << ", ";
+    s << "\"L\": " << L << "}";
+    return;
+  }
+
+  s << "CableMaterial tag: " << this->getTag() << endln;
+  s << "  E: " << E << " Prestress: " << Ps << endln;
 }
 
 //int

@@ -61,7 +61,7 @@ class CableMaterial : public UniaxialMaterial
     double getStrain(void) {return trialStrain;};
     double getStress(void);
     double getTangent(void);
-    double getInitialTangent(void) {return 1.0e-8;}; 
+    double getInitialTangent(void) {return this->evalTangent(Ps);}; 
 
     int commitState(void);
     int revertToLastCommit(void);    
@@ -87,8 +87,10 @@ class CableMaterial : public UniaxialMaterial
     double Mue;
     double L;
     double trialStrain;
+    double commitStrain;
     
     double evalStress(double stress);
+    double evalTangent(double stress);
     double abs(double value);
 
     double trialStress;      // current trial stress
