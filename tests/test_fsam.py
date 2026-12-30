@@ -1,0 +1,79 @@
+try:
+   import opensees as ops
+except ModuleNotFoundError:
+   import openseespy.opensees as ops
+import pytest
+
+# One FSAM panel of reinforced concrete, 1.0 wide and 1.0 high, with given strains.
+#
+# Reset: after reset(), the panel must not have any cracks. So a second run must give the same
+# results as the first one.
+
+# Number of cracks and strains (horizontal, vertical, shear) at the end of each part of a run
+RUNS = {1: [(0.00005, -0.0005, 0.0), (0.0, 0.0005, 0.0001), (0.0, -0.0005, 0.0002)],
+        2: [(0.00005, -0.0005, 0.0), (0.0, 0.0005, 0.0001), (0.0008, 0.0002, -0.0003),
+            (0.0, -0.001, 0.0005)]}
+STEPS = 8
+OUTPUTS = ['panel_strain', 'panel_stress', 'panel_stress_concrete', 'panel_stress_steel',
+           'strain_stress_steelX', 'strain_stress_steelY',
+           'strain_stress_concrete1', 'strain_stress_concrete2',
+           'strain_stress_interlock1', 'strain_stress_interlock2', 'cracking_angles']
+
+
+@pytest.fixture(autouse=True)
+def clean_model():
+   ops.wipe()
+   yield
+   ops.wipe()
+
+
+def define_panel(strains):
+   ops.wipe()
+   ops.model('basic', '-ndm', 2, '-ndf', 2)
+   for node, point in enumerate([(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)], start=1):
+      ops.node(node, *point)
+   ops.fix(1, 1, 1)
+   ops.fix(2, 0, 1)
+   ops.uniaxialMaterial('SteelMPF', 1, 60.0, 60.0, 29000.0, 0.02, 0.02, 20.0, 0.925, 0.15)
+   ops.uniaxialMaterial('ConcreteCM', 2, -6.2, -0.0021, 4500.0, 7.0, 1.035,
+                        0.3, 0.00008, 1.2, 10000.0)
+   ops.nDMaterial('FSAM', 3, 0.0, 1, 1, 2, 0.0073, 0.0606, 0.1, 0.01)
+   ops.element('quad', 1, 1, 2, 3, 4, 1.0, 'PlaneStress', 3)
+
+   # Displacements of the nodes for these strains
+   x, y, shear = zip((0.0, 0.0, 0.0), *strains)
+   displacements = {(2, 1): x, (3, 1): [a + b for a, b in zip(x, shear)], (4, 1): shear,
+                    (3, 2): y, (4, 2): y}
+   for tag, ((node, dof), values) in enumerate(displacements.items(), start=1):
+      ops.timeSeries('Path', tag, '-dt', 1.0, '-values', *values, '-useLast')
+      ops.pattern('Plain', tag, tag)
+      ops.sp(node, dof, 1.0)
+
+   ops.constraints('Penalty', 1.0e12, 1.0e12)
+   ops.numberer('Plain')
+   ops.system('FullGeneral')
+   ops.algorithm('Linear')
+   ops.integrator('LoadControl', 1.0/STEPS)
+   ops.analysis('Static')
+
+
+def outputs():
+   return [value for name in OUTPUTS for value in ops.eleResponse(1, 'material', '1', name)]
+
+
+def run(strains):
+   """Returns all outputs of the material at the start and after every step."""
+   history = outputs()
+   for _ in range(STEPS*len(strains)):
+      assert ops.analyze(1) == 0
+      history += outputs()
+   return history
+
+
+@pytest.mark.parametrize('cracks', RUNS)
+def test_second_run_after_reset(cracks):
+   define_panel(RUNS[cracks])
+   first = run(RUNS[cracks])
+   assert sum(angle < 10.0 for angle in outputs()[-2:]) == cracks  # 10.0 means no crack
+   ops.reset()
+   assert run(RUNS[cracks]) == pytest.approx(first, rel=1.0e-9, abs=1.0e-9)

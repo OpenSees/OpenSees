@@ -897,6 +897,35 @@ int FSAM::revertToStart(void)
 	stress_vec.Zero();
 	tangent_matrix.Zero();
 
+	// set the panel to uncracked
+	crackA = 0;
+	crackB = 0;
+	alpha_strain = 10.0;
+	alfa_crackA = 10.0;
+	alfa_crackB = 10.0;
+
+	// set the history variables to zero
+	Tprstrain1 = Tprstrain2 = Cprstrain1 = Cprstrain2 = 0.0;
+	Tepscmax1 = Tepscmax2 = Cepscmax1 = Cepscmax2 = 0.0;
+	TepscmaxA1 = TepscmaxA2 = CepscmaxA1 = CepscmaxA2 = 0.0;
+	TepscmaxB1 = TepscmaxB2 = CepscmaxB1 = CepscmaxB2 = 0.0;
+	TeA12 = TeB12 = CeA12 = CeB12 = 0.0;
+	Ttau_Interlock_A = Ttau_Interlock_B = Ctau_Interlock_A = Ctau_Interlock_B = 0.0;
+	TepsA2 = CepsA2 = 0.0;
+
+	// set the values for the recorders to zero
+	CStress.Zero();
+	CStrain.Zero();
+	CPanelConcStress.Zero();
+	CPanelSteelStress.Zero();
+	CStrainStressSteel1.Zero();
+	CStrainStressSteel2.Zero();
+	CStrainStressConc1.Zero();
+	CStrainStressConc2.Zero();
+	CStrainStressInterlock1.Zero();
+	CStrainStressInterlock2.Zero();
+	CCrackingAngles.Zero();
+
 	return 0;
 }
 
