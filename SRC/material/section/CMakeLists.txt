@@ -19,6 +19,7 @@ target_sources(OPS_Material
     ElasticTubeSection3d.cpp
     ElasticWarpingShearSection2d.cpp
     Elliptical2.cpp
+    FatigueSection.cpp
     FiberSection.cpp
     FiberSection2d.cpp
     FiberSection2dThermal.cpp
@@ -57,6 +58,7 @@ target_sources(OPS_Material
     ElasticTubeSection3d.h
     ElasticWarpingShearSection2d.h
     Elliptical2.h
+    FatigueSection.h
     FiberSection.h
     FiberSection2d.h
     FiberSection2dThermal.h
