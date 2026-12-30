@@ -1394,7 +1394,9 @@ SFI_MVLEMK.Zero();
 // Get current element tangent stiffness matrix from the material for the last updated strain
 const Matrix & SFI_MVLEM::getTangentStiff(void)
 {   
-	
+	// Most entries are sums over the panels
+	SFI_MVLEMK.Zero();
+
 	double Kh=0.0;
 	
 	for (int i=0; i < m; i++)

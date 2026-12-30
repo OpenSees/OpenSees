@@ -1,0 +1,128 @@
+try:
+   import opensees as ops
+except ModuleNotFoundError:
+   import openseespy.opensees as ops
+import pytest
+
+# One MVLEM wall, 1.0 high and 2.0 wide, with nonlinear materials and fixed at the bottom.
+#
+# Period: a small gravity load hardly changes the stiffness. So the first eigenvalue must
+# stay the same, no matter how often the stiffness was assembled before.
+#
+# Damping matrix: if the only damping is 1.0 times the current stiffness, then the damping
+# matrix must be the stiffness matrix, also after the stiffness has changed.
+
+WALLS_3D = ['MVLEM_3D', 'SFI_MVLEM_3D', 'E_SFI_MVLEM_3D']
+WALLS = ['MVLEM', 'SFI_MVLEM', 'E_SFI'] + WALLS_3D
+RAYLEIGH = {'current stiffness': [0.0, 1.0, 0.0, 0.0]}
+MASS = 0.16
+
+
+@pytest.fixture(autouse=True)
+def clean_model():
+   ops.wipe()
+   yield
+   ops.wipe()
+
+
+def define_materials():
+   ops.uniaxialMaterial('Steel01', 1, 0.1, 200.0, 0.05)
+   ops.uniaxialMaterial('SteelMPF', 2, 60.0, 60.0, 29000.0, 0.02, 0.02, 20.0, 0.925, 0.15)
+   ops.uniaxialMaterial('ConcreteCM', 3, -6.2, -0.0021, 4500.0, 7.0, 1.035,
+                        0.3, 0.00008, 1.2, 10000.0)
+   ops.nDMaterial('FSAM', 4, 0.0, 2, 2, 3, 0.0073, 0.0606, 0.1, 0.01)
+
+
+def define_wall(name, free_direction=None):
+   """Returns the number of dimensions and the nodes at the top."""
+   ops.wipe()
+   if name in WALLS_3D:
+      ndm, bottom, top = 3, [1, 2], [3, 4]
+      points = [(0.0, 0.0, 0.0), (2.0, 0.0, 0.0), (2.0, 0.0, 1.0), (0.0, 0.0, 1.0)]
+   else:
+      ndm, bottom, top = 2, [1], [2]
+      points = [(0.0, 0.0), (0.0, 1.0)]
+   ndf = 3*(ndm - 1)
+   ops.model('basic', '-ndm', ndm, '-ndf', ndf)
+   for node, point in enumerate(points, start=1):
+      ops.node(node, *point)
+   for node in bottom:
+      ops.fix(node, *[1]*ndf)
+   for node in top:
+      ops.mass(node, *[MASS/len(top)]*ndm, *[0.0]*(ndf - ndm))
+
+   # The whole top moves in this direction only: 1 horizontally, ndm vertically
+   if free_direction is not None:
+      for node in top:
+         ops.fix(node, *[int(dof != free_direction) for dof in range(1, ndf + 1)])
+      if ndm == 3:
+         ops.equalDOF(*top, free_direction)
+
+   define_materials()
+   options = ['-thick', 0.2, 0.2, '-width', 1.0, 1.0]
+   if 'SFI' in name:
+      options += ['-mat', 4, 4]
+   else:
+      options += ['-rho', 0.01, 0.01, '-matConcrete', 1, 1, '-matSteel', 1, 1, '-matShear', 1]
+   if ndm == 3:
+      ops.element(name, 1, *bottom, *top, 2, *options)
+   elif name == 'MVLEM':
+      ops.element(name, 1, 0.0, *bottom, *top, 2, 0.4, *options)
+   else:
+      ops.element(name, 1, *bottom, *top, 2, 0.4, *options)
+   return ndm, top
+
+
+def define_analysis(name, *integrator, algorithm='Newton'):
+   ops.wipeAnalysis()
+   ops.constraints('Plain')
+   ops.numberer('Plain')
+   ops.system('FullGeneral')
+   ops.test('NormDispIncr', 1.0e-12, 50)
+   ops.algorithm(algorithm)
+   ops.integrator(*integrator)
+   ops.analysis(name)
+
+
+def define_load(ndm, top, direction, force):
+   ops.pattern('Plain', 1, 1)
+   for node in top:
+      load = [0.0]*(3*(ndm - 1))
+      load[direction - 1] = force/len(top)
+      ops.load(node, *load)
+
+
+@pytest.mark.parametrize('name', WALLS)
+def test_period_after_gravity_analysis(name):
+   ndm, top = define_wall(name)
+   ops.timeSeries('Linear', 1)
+   define_load(ndm, top, ndm, -0.01)
+   define_analysis('Static', 'LoadControl', 0.1)
+   before = ops.eigen('-fullGenLapack', 1)[0]
+   assert ops.analyze(10) == 0
+   after = [ops.eigen('-fullGenLapack', 1)[0] for _ in range(3)]
+   assert after == pytest.approx([before]*3, rel=0.01)
+
+
+def assembled_matrix(mass, damping, stiffness):
+   define_analysis('Transient', 'GimmeMCK', mass, damping, stiffness, algorithm='Linear')
+   assert ops.analyze(1, 0.0) == 0
+   return ops.printA('-ret')
+
+
+@pytest.mark.parametrize('damping', RAYLEIGH)
+@pytest.mark.parametrize('name', WALLS)
+def test_damping_matrix(name, damping):
+   ndm, top = define_wall(name, free_direction=3 if name in WALLS_3D else 2)
+   ops.rayleigh(*RAYLEIGH[damping])
+   initial = assembled_matrix(0.0, 0.0, 1.0)
+
+   # Shorten the wall by 0.001
+   ops.timeSeries('Linear', 1)
+   define_load(ndm, top, ndm, -1.0)
+   define_analysis('Static', 'DisplacementControl', top[0], ndm, -0.00025)
+   assert ops.analyze(4) == 0
+
+   stiffness = assembled_matrix(0.0, 0.0, 1.0)
+   assert max(abs(k - k0) for k, k0 in zip(stiffness, initial)) > 0.1*max(map(abs, initial))
+   assert assembled_matrix(0.0, 1.0, 0.0) == pytest.approx(stiffness, rel=1.0e-9, abs=1.0e-9)
