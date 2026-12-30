@@ -236,6 +236,11 @@ CorotCrdTransf2d::initialize(Node *nodeIPointer, Node *nodeJPointer)
 int  
 CorotCrdTransf2d::update(void)
 {       
+    // A transformation received in recvSelf() has no nodes until
+    // initialize() is called, and recvSelf() has already restored its state
+    if (nodeIPtr == 0 || nodeJPtr == 0)
+        return 0;
+    
     // get global displacements 
     const Vector &dispI = nodeIPtr->getTrialDisp();
     const Vector &dispJ = nodeJPtr->getTrialDisp();
