@@ -1107,7 +1107,13 @@ const Matrix& ASDShellQ4::getInitialStiff()
     // calculate
     auto& LHS = ASDShellQ4Globals::instance().LHS_initial;
     auto& RHS = ASDShellQ4Globals::instance().RHS;
+    // the next AGQIupdate needs the current matrices of the internal DOFs, not the initial ones
+    static EASData current;
+    if (m_eas)
+        current = *m_eas;
     calculateAll(LHS, RHS, (OPT_LHS | OPT_LHS_IS_INITIAL));
+    if (m_eas)
+        *m_eas = current;
     return LHS;
 }
 
