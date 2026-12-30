@@ -939,7 +939,8 @@ ForceBeamColumnCBDI3d::update()
       }
     }
     isGamma = CSBDI && isGamma;
-    
+    isGammaz = CSBDI && isGammaz;
+
     w.addMatrixVector(0.0, ls, kappa, L*L);
     if (isGamma) {
       w.addMatrixVector(1.0, lsg, gamma, L);
@@ -1053,8 +1054,8 @@ ForceBeamColumnCBDI3d::update()
       wp.addMatrixVector(1.0, lsgp, gamma, 1.0);
     }
     wz.addMatrixVector(0.0, ls, kappay, L*L);
-    if (isGamma) {
-      wz.addMatrixVector(1.0, lsg, gammaz, L);    
+    if (isGammaz) {
+      wz.addMatrixVector(1.0, lsg, gammaz, L);
       wpz.addMatrixVector(0.0, lskp, kappay, L);
       wpz.addMatrixVector(1.0, lsgp, gammaz, 1.0);
     }    
@@ -1180,9 +1181,9 @@ ForceBeamColumnCBDI3d::update()
 	if (code(j) == SECTION_RESPONSE_VY)
 	  stilde(index) = -wp(i)*SeTrial(0) - oneOverL*(SeTrial(1)+SeTrial(2));
 	if (code(j) == SECTION_RESPONSE_MY)
-	  stilde(index) = w(i)*SeTrial(0) + (xi[i]-1)*SeTrial(3) + xi[i]*SeTrial(4);
+	  stilde(index) = wz(i)*SeTrial(0) + (xi[i]-1)*SeTrial(3) + xi[i]*SeTrial(4);
 	if (code(j) == SECTION_RESPONSE_VZ)
-	  stilde(index) = -wp(i)*SeTrial(0) - oneOverL*(SeTrial(3)+SeTrial(4));	
+	  stilde(index) = -wpz(i)*SeTrial(0) - oneOverL*(SeTrial(3)+SeTrial(4));	
 	if (code(j) == SECTION_RESPONSE_T)
 	  stilde(index) = SeTrial(5);
 	
@@ -1510,13 +1511,14 @@ ForceBeamColumnCBDI3d::computeSectionForces(Vector &sp, int isec)
     double loadFactor = eleLoadFactors[i];
     const Vector &data = eleLoads[i]->getData(type, loadFactor);
 
+    // the shear forces are those of update(): VY = -dMZ/dx, VZ = -dMY/dx
     if (type == LOAD_TAG_Beam3dUniformLoad) {
       double wy = data(0)*loadFactor;  // Transverse
       double wz = data(1)*loadFactor;  // Transverse
       double wa = data(2)*loadFactor;  // Axial
 
       for (int ii = 0; ii < order; ii++) {
-	
+
 	switch(code(ii)) {
 	case SECTION_RESPONSE_P:
 	  sp(ii) += wa*(L-x);
@@ -1525,13 +1527,13 @@ ForceBeamColumnCBDI3d::computeSectionForces(Vector &sp, int isec)
 	  sp(ii) += wy*0.5*x*(x-L);
 	  break;
 	case SECTION_RESPONSE_VY:
-	  sp(ii) += wy*(x-0.5*L);
+	  sp(ii) += wy*(0.5*L-x);
 	  break;
 	case SECTION_RESPONSE_MY:
 	  sp(ii) += wz*0.5*x*(L-x);
 	  break;
 	case SECTION_RESPONSE_VZ:
-	  sp(ii) += wz*(0.5*L-x);
+	  sp(ii) += wz*(x-0.5*L);
 	  break;
 	default:
 	  break;
@@ -1568,7 +1570,7 @@ ForceBeamColumnCBDI3d::computeSectionForces(Vector &sp, int isec)
 	    sp(ii) += VzI*x;
 	    break;	    
 	  case SECTION_RESPONSE_VY:
-	    sp(ii) -= VyI;
+	    sp(ii) += VyI;
 	    break;
 	  case SECTION_RESPONSE_VZ:
 	    sp(ii) -= VzI;
@@ -1586,7 +1588,7 @@ ForceBeamColumnCBDI3d::computeSectionForces(Vector &sp, int isec)
 	    sp(ii) -= VzJ*(x-L);
 	    break;	    
 	  case SECTION_RESPONSE_VY:
-	    sp(ii) += VyJ;
+	    sp(ii) -= VyJ;
 	    break;
 	  case SECTION_RESPONSE_VZ:
 	    sp(ii) += VzJ;	    
@@ -1607,7 +1609,7 @@ ForceBeamColumnCBDI3d::computeSectionForces(Vector &sp, int isec)
 	    sp(ii) += VzI*x - 0.5*wz*x*x - wz*a*(0.5*a-x);
 	    break;	    
 	  case SECTION_RESPONSE_VY:
-	    sp(ii) += -VyI + wy*(x-a);
+	    sp(ii) += VyI - wy*(x-a);
 	    break;
 	  case SECTION_RESPONSE_VZ:
 	    sp(ii) += -VzI + wz*(x-a);	    
@@ -1646,7 +1648,7 @@ ForceBeamColumnCBDI3d::computeSectionForces(Vector &sp, int isec)
 	    sp(ii) -= x*Vy1;
 	    break;
 	  case SECTION_RESPONSE_VY:
-	    sp(ii) -= Vy1;
+	    sp(ii) += Vy1;
 	    break;
 	  case SECTION_RESPONSE_MY:
 	    sp(ii) += x*Vz1;
@@ -1664,7 +1666,7 @@ ForceBeamColumnCBDI3d::computeSectionForces(Vector &sp, int isec)
 	    sp(ii) -= (L-x)*Vy2;
 	    break;
 	  case SECTION_RESPONSE_VY:
-	    sp(ii) += Vy2;
+	    sp(ii) -= Vy2;
 	    break;
 	  case SECTION_RESPONSE_MY:
 	    sp(ii) += (L-x)*Vz2;
@@ -1736,8 +1738,8 @@ ForceBeamColumnCBDI3d::computeSectionForceSensitivity(Vector &dspdh, int isec,
 	  dspdh(ii) += 0.5 * (dwydh*x*(x-L) + wy*(dxdh*(2*x-L)-x*dLdh));
 	  break;
 	case SECTION_RESPONSE_VY:
-	  //sp(ii) += wy*(x-0.5*L);
-	  dspdh(ii) += dwydh*(x-0.5*L) + wy*(dxdh-0.5*dLdh);
+	  //sp(ii) += wy*(0.5*L-x);
+	  dspdh(ii) += dwydh*(0.5*L-x) + wy*(0.5*dLdh-dxdh);
 	  break;
 	case SECTION_RESPONSE_MY:
 	  //sp(ii) += wz*0.5*x*(L-x);
@@ -1746,7 +1748,7 @@ ForceBeamColumnCBDI3d::computeSectionForceSensitivity(Vector &dspdh, int isec,
 	  break;
 	case SECTION_RESPONSE_VZ:
 	  //sp(ii) += wz*(x-0.5*L);
-	  dspdh(ii) += dwzdh*(0.5*L-x) + wz*(0.5*dLdh-dxdh);
+	  dspdh(ii) += dwzdh*(x-0.5*L) + wz*(dxdh-0.5*dLdh);
 	  break;	  
 	default:
 	  break;
@@ -1793,8 +1795,8 @@ ForceBeamColumnCBDI3d::computeSectionForceSensitivity(Vector &dspdh, int isec,
 	    dspdh(ii) -= (dxdh*Vy1 + x*dVy1dh);
 	    break;
 	  case SECTION_RESPONSE_VY:
-	    //sp(ii) -= Vy1;
-	    dspdh(ii) -= dVy1dh;
+	    //sp(ii) += Vy1;
+	    dspdh(ii) += dVy1dh;
 	    break;
 	  case SECTION_RESPONSE_MY:
 	    //sp(ii) += x*Vz1;
@@ -1816,8 +1818,8 @@ ForceBeamColumnCBDI3d::computeSectionForceSensitivity(Vector &dspdh, int isec,
 	    dspdh(ii) -= (dLdh-dxdh)*Vy2 + (L-x)*dVy2dh;
 	    break;
 	  case SECTION_RESPONSE_VY:
-	    //sp(ii) += Vy2;
-	    dspdh(ii) += dVy2dh;
+	    //sp(ii) -= Vy2;
+	    dspdh(ii) -= dVy2dh;
 	    break;
 	  case SECTION_RESPONSE_MY:
 	    //sp(ii) += (L-x)*Vz2;
@@ -2474,14 +2476,14 @@ ForceBeamColumnCBDI3d::getInitialDeformations(Vector &v0)
 	break;
       case SECTION_RESPONSE_VY:
 	tmp = oneOverL*dei;
-	v0(1) += tmp; v0(2) += tmp; 
+	v0(1) -= tmp; v0(2) -= tmp;
 	break;
       case SECTION_RESPONSE_MY:
 	v0(3) += xL1*dei; v0(4) += xL*dei;
 	break;
       case SECTION_RESPONSE_VZ:
 	tmp = oneOverL*dei;
-	v0(3) += tmp; v0(4) += tmp; 
+	v0(3) -= tmp; v0(4) -= tmp;
 	break;	
       case SECTION_RESPONSE_T:
 	v0(5) += dei;
