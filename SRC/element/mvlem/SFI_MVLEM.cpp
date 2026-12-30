@@ -760,6 +760,10 @@ int SFI_MVLEM::revertToStart()
   // Compute initial stiffness
   this->getInitialStiff();
   
+  // Stiffness of the start for betaKcomm damping
+  if (Kc != 0)
+    *Kc = this->getInitialStiff();
+  
   return errCode;
   
 }

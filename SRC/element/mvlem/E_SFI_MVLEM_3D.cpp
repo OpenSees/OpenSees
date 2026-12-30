@@ -773,6 +773,10 @@ int E_SFI_MVLEM_3D::revertToStart()
 	for (int i = 0; i < m; i++)
 		errCode += theMaterial[i]->revertToStart();
 
+	// Stiffness of the start for betaKcomm damping
+	if (Kc != 0)
+		*Kc = this->getInitialStiff();
+
 	return errCode;
 
 }

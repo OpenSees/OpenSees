@@ -801,6 +801,10 @@ int MVLEM_3D::revertToStart() {
 	for (int i = 0; i < 1; i++)
 		errCode += theMaterialsShear[i]->revertToStart();
 
+	// Stiffness of the start for betaKcomm damping
+	if (Kc != 0)
+		*Kc = this->getInitialStiff();
+
 	return errCode;
 }
 
