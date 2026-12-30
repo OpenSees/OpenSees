@@ -13,6 +13,7 @@ unit weight w the stress s follows from
 5. Start: before any strain is set the stress is the prestress.
 6. Input: prestress and E must be greater than zero.
 7. Print: the JSON output of the model is valid.
+8. Initial tangent: a truss solved with the initial stiffness moves by F*L/(E_t*A).
 """
 
 import json
@@ -96,3 +97,29 @@ def test_print_json(tmp_path):
     assert material["name"] in (1, "1")
     assert material["type"] == "CableMaterial"
     assert [material[key] for key in ("prestress", "E", "effUnitWeight", "L")] == pytest.approx([PRESTRESS, E, WEIGHT, LENGTH])
+
+
+def test_initial_tangent():
+    area, extra = 1.0e-3, 1.0e6
+    tangent = cable(0.0)[1]
+    ops.wipe()
+    ops.model("basic", "-ndm", 1, "-ndf", 1)
+    ops.node(1, 0.0)
+    ops.node(2, LENGTH)
+    ops.fix(1, 1)
+    ops.uniaxialMaterial("Cable", 1, PRESTRESS, E, WEIGHT, LENGTH)
+    ops.element("truss", 1, 1, 2, area, 1)
+    ops.timeSeries("Linear", 1)
+    ops.pattern("Plain", 1, 1)
+    # The prestress takes up the first part of the load
+    ops.load(2, area * (PRESTRESS + extra))
+    ops.constraints("Plain")
+    ops.numberer("Plain")
+    ops.system("BandGeneral")
+    ops.integrator("LoadControl", 1.0)
+    ops.algorithm("Linear", "-initial")
+    ops.analysis("Static")
+    assert ops.analyze(1) == 0
+    displacement = ops.nodeDisp(2, 1)
+    ops.wipe()
+    assert displacement == pytest.approx(extra * LENGTH / tangent, rel=1.0e-4)

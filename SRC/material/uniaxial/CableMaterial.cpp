@@ -119,8 +119,6 @@ CableMaterial::setTrialStrain(double strain, double strainRate)
 {
   trialStrain     = strain;
 
-  double derivE, derivG;
-
   // Check if out side the range of inportance 
   double dP, curstrain;
   int i = 0;
@@ -157,22 +155,8 @@ CableMaterial::setTrialStrain(double strain, double strainRate)
   else 
     trialStress = middle;
 
-  // Slack: no stress, and the expressions below divide by it
-  if (trialStress <= 0.0) {
-    trialTangent = 0.0;
-    return 0;
-  }
-	
-  // Elastic Part
-  derivE = 1 / E * (1. - Mue * Mue * L * L / (24. * trialStress * trialStress) * (1. - 2. * Ps / trialStress));
-  // Geometric Part
-  derivG = 1 / 12. * Mue * Mue * L * L / (trialStress * trialStress * trialStress);
-  
-  if (derivE + derivG != 0.0)
-    trialTangent =  1.0 / (derivE + derivG);
-  else 
-    trialTangent =  1e-8;
-  
+  trialTangent = this->evalTangent(trialStress);
+
   return 0;
 }
 
@@ -211,6 +195,24 @@ CableMaterial::evalStress(double stress)
     strainG = 1 / 24. * Mue * Mue * L * L * (1 / (Ps * Ps) - 1 / (stress * stress));
 
     return strainE + strainG;
+}
+
+
+double 
+CableMaterial::evalTangent(double stress)
+{
+    // Slack: no stress, and the expressions below divide by it
+    if (stress <= 0.0) {return 0.0;}
+
+    // Elastic Part
+    double derivE = 1 / E * (1. - Mue * Mue * L * L / (24. * stress * stress) * (1. - 2. * Ps / stress));
+    // Geometric Part
+    double derivG = 1 / 12. * Mue * Mue * L * L / (stress * stress * stress);
+
+    if (derivE + derivG != 0.0)
+      return 1.0 / (derivE + derivG);
+    else
+      return 1e-8;
 }
 
 
