@@ -444,6 +444,8 @@ double E_SFI::getCurvature(void)
 // Get global forces at 6 DOFs (top and bottom node)
 Vector E_SFI::getResistingForce_6DOF(void)
 {
+	// The last dynamic residual may still include inertia and damping.
+	this->getResistingForce();
 	for (int i = 0; i < 6; i++) {
 		P_6DOF(i) = E_SFIR(i);
 	}

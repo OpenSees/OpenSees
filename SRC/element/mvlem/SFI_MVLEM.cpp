@@ -538,6 +538,8 @@ double SFI_MVLEM::getCurvature(void)
 // Get global forces at 6 DOFs (top and bottom node)
 Vector SFI_MVLEM::getResistingForce_6DOF(void) 
 {
+  // The last dynamic residual may still include inertia and damping.
+  this->getResistingForce();
   for (int i=0; i < 6; i++) {
     P_6DOF(i) = SFI_MVLEMR(i);
   }

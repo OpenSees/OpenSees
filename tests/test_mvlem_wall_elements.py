@@ -147,3 +147,35 @@ def test_local_forces_balance_the_loads(name):
       forces = ops.eleResponse(wall, 'localForce')
       bottom = [forces[i] + forces[i + 6] for i in range(3)]
       assert bottom == pytest.approx([-num_loads*value for value in load], abs=1.0e-9)
+
+
+@pytest.mark.parametrize('name', WALLS)
+def test_dynamic_force_recorders(name):
+   # With no damping or base motion, resisting force = applied force - mass * acceleration.
+   # Query the same state after computing dynamic reactions and after reading eleForce.
+   ndm, levels = define_model(name, True)
+   node = levels[2][0]
+   ops.timeSeries('Trig', 1, 0.0, 10.0, 0.25)
+   ops.pattern('Plain', 1, 1)
+   ops.load(node, *FORCE[:ndm], *[0.0]*(2*ndm - 3))
+   define_analysis('Transient', 'Newmark', 0.5, 0.25)
+   assert ops.analyze(4, 0.01) == 0
+
+   area = sum(w*t for w, t in zip(WIDTHS, THICKNESSES))
+   mass = DENSITY*area*HEIGHT/(2*len(levels[2]))
+   expected = [ops.getLoadFactor(1)*FORCE[i] - mass*ops.nodeAccel(node, i+1)
+               for i in range(ndm)]
+   # The 3D elements reorder the top two nodes internally.
+   start = 3*(ndm - 1)*list(ops.eleNodes(2)).index(node)
+   checks = [('globalForce', expected)]
+   if ndm == 3:
+      x, y, z = expected
+      checks.append(('localForce', [0.8*x + 0.6*y, z, 0.6*x - 0.8*y]))
+
+   for channel, target in checks:
+      ops.reactions('-dynamic')
+      recorded = ops.eleResponse(2, channel)
+      ops.eleForce(2)
+      refreshed = ops.eleResponse(2, channel)
+      assert recorded[start:start+ndm] == pytest.approx(target, rel=0.0, abs=1.0e-9)
+      assert recorded == pytest.approx(refreshed, rel=0.0, abs=1.0e-12)

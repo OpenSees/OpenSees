@@ -3196,7 +3196,8 @@ double SFI_MVLEM_3D::getCurvature(void)
 // Get global forces at 24 DOFs (top and bottom node)
 Vector SFI_MVLEM_3D::getResistingForce_24DOF(void)
 {
-
+	// The last dynamic residual may still include inertia and damping.
+	this->getResistingForce();
 	for (int i = 0; i < 24; i++) {
 		P_24DOF(i) = SFI_MVLEM_3DR(i);
 	}
@@ -3233,6 +3234,8 @@ int SFI_MVLEM_3D::getResponse(int responseID, Information &eleInfo)
 // Return element local forces 
 Vector SFI_MVLEM_3D::getResistingForce_24DOF_local(void)
 {
+	// The last dynamic residual may still include inertia and damping.
+	this->getResistingForce();
 	for (int i = 0; i < 24; i++) {
 		P_24DOF_local(i) = SFI_MVLEM_3DRlocal(i);
 	}
