@@ -8,6 +8,8 @@ import pytest
 #
 # Reset: after reset(), the panel must not have any cracks. So a second run must give the same
 # results as the first one.
+#
+# Stiffness: forming the initial stiffness must not change the current stiffness.
 
 # Number of cracks and strains (horizontal, vertical, shear) at the end of each part of a run
 RUNS = {1: [(0.00005, -0.0005, 0.0), (0.0, 0.0005, 0.0001), (0.0, -0.0005, 0.0002)],
@@ -77,3 +79,21 @@ def test_second_run_after_reset(cracks):
    assert sum(angle < 10.0 for angle in outputs()[-2:]) == cracks  # 10.0 means no crack
    ops.reset()
    assert run(RUNS[cracks]) == pytest.approx(first, rel=1.0e-9, abs=1.0e-9)
+
+
+def damping_force(betaK, betaKinit):
+   """With this part of the current and of the initial stiffness."""
+   ops.rayleigh(0.0, betaK, betaKinit, 0.0)
+   return [f - f_static for f, f_static in zip(ops.eleDynamicalForce(1), ops.eleForce(1))]
+
+
+@pytest.mark.parametrize('cracks', RUNS)
+def test_current_stiffness_after_initial_stiffness(cracks):
+   define_panel(RUNS[cracks])
+   run(RUNS[cracks])
+   ops.setNodeVel(3, 1, 1.0)
+   ops.setNodeVel(3, 2, 1.0)
+   current = damping_force(1.0, 0.0)
+   initial = damping_force(0.0, 1.0)
+   assert max(abs(f - f0) for f, f0 in zip(current, initial)) > 0.1*max(map(abs, initial))
+   assert damping_force(1.0, 0.0) == pytest.approx(current, rel=1.0e-9, abs=1.0e-9)

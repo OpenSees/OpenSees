@@ -199,6 +199,7 @@ private:
 	Vector strain_vec; // Strain
 	Vector stress_vec; // Stress
 	Matrix tangent_matrix; // Tangent
+	Matrix initial_tangent_matrix; // Initial tangent
 
 	// Strut Orientation ................................
 	double   alpha_strain;			// principle strain direction

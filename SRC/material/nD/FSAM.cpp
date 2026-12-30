@@ -226,7 +226,7 @@ FSAM::FSAM (int tag,
 	: NDMaterial(tag, ND_TAG_FSAM), 
 	rho(RHO), roux(ROUX), rouy(ROUY),	
 	nu(NU), alfadow(ALFADOW),					
-	strain_vec(3), stress_vec(3), tangent_matrix(3,3), 
+	strain_vec(3), stress_vec(3), tangent_matrix(3,3), initial_tangent_matrix(3,3), 
 	CStress(3), CStrain(3), 
 	CPanelConcStress(3), CPanelSteelStress(3), TPanelConcStress(3), TPanelSteelStress(3), 
 	CStrainStressSteel1(2), CStrainStressSteel2(2), TStrainStressSteel1(2), TStrainStressSteel2(2),
@@ -481,7 +481,7 @@ FSAM::FSAM (int tag,
 
 // Blank constructor
 FSAM::FSAM():NDMaterial(0, ND_TAG_FSAM), 
-	strain_vec(3), stress_vec(3), tangent_matrix(3,3)
+	strain_vec(3), stress_vec(3), tangent_matrix(3,3), initial_tangent_matrix(3,3)
 {
 	theMaterial = 0;
 	theResponses = 0;
@@ -955,19 +955,19 @@ const Matrix& FSAM::getInitialTangent (void)
 	double dtxydey =-((-(E0x*roux) + E0y*rouy + (E0x*roux + E0y*rouy)*cos(2.0*TeTaSt))*sin(2.0*TeTaSt))/4.0;
 	double dtxydgamma =(Ecsafe/2.0)+(E0x*roux + E0y*rouy)*pow(cos(TeTaSt),2.0)*pow(sin(TeTaSt),2.0);
 
-	tangent_matrix(0,0) = dsxdex;
-	tangent_matrix(0,1) = dsxdey;
-	tangent_matrix(0,2) = dsxdgamma;
+	initial_tangent_matrix(0,0) = dsxdex;
+	initial_tangent_matrix(0,1) = dsxdey;
+	initial_tangent_matrix(0,2) = dsxdgamma;
 
-	tangent_matrix(1,0) = dsydex;
-	tangent_matrix(1,1) = dsydey;
-	tangent_matrix(1,2) = dsydgamma;
+	initial_tangent_matrix(1,0) = dsydex;
+	initial_tangent_matrix(1,1) = dsydey;
+	initial_tangent_matrix(1,2) = dsydgamma;
 
-	tangent_matrix(2,0) = dtxydex;
-	tangent_matrix(2,1) = dtxydey;
-	tangent_matrix(2,2) = dtxydgamma;
+	initial_tangent_matrix(2,0) = dtxydex;
+	initial_tangent_matrix(2,1) = dtxydey;
+	initial_tangent_matrix(2,2) = dtxydgamma;
 
-	return tangent_matrix;
+	return initial_tangent_matrix;
 }
 
 // Commit State - determines state of concrete panel based on strain field and commits uniaxial materials
