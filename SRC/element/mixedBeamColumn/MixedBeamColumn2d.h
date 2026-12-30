@@ -79,6 +79,7 @@ class MixedBeamColumn2d : public Element
 
     void zeroLoad(void);
     int addLoad(ElementalLoad *theLoad, double loadFactor);
+    int addInertiaLoadToUnbalance(const Vector &accel);
 
     const Vector &getResistingForce(void);
     const Vector &getResistingForceIncInertia(void);
@@ -133,6 +134,7 @@ class MixedBeamColumn2d : public Element
     // Element Load Variables
     Matrix *sp;
     double p0[3]; // Reactions in the basic system due to element loads
+    Vector load;  // Ground motion load
 
 
     // Attributes that change during the analysis

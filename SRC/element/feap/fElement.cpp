@@ -587,7 +587,7 @@ fElement::addInertiaLoadToUnbalance(const Vector &accel)
   for (int i=0; i<nen; i++) {
     const Vector &Raccel = theNodes[i]->getRV(accel);
     for (int j=0; j<ndf; j++)
-      resid(count++) = Raccel(i);
+      resid(count++) = Raccel(j);
   }
 
   // create the load vector if one does not exist

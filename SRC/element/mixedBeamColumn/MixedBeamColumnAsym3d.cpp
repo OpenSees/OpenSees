@@ -403,7 +403,7 @@ MixedBeamColumnAsym3d::MixedBeamColumnAsym3d (int tag, int nodeI, int nodeJ, int
   internalForce(NEBD), committedInternalForce(NEBD),
   naturalForce(NGF), commitedNaturalForce(NGF),
   lastNaturalDisp(NEBD), commitedLastNaturalDisp(NEBD),
-  sp(0),
+  sp(0), load(12),
   Hinv(NGF,NGF), commitedHinv(NGF,NGF),
   GMH(NGF,NEBD), commitedGMH(NGF,NEBD),
   kv(NEBD,NEBD), kvcommit(NEBD,NEBD),
@@ -545,7 +545,7 @@ MixedBeamColumnAsym3d::MixedBeamColumnAsym3d():
   internalForce(NEBD), committedInternalForce(NEBD),
   naturalForce(NGF), commitedNaturalForce(NGF),
   lastNaturalDisp(NEBD), commitedLastNaturalDisp(NEBD),
-  sp(0),
+  sp(0), load(12),
   Hinv(NGF,NGF), commitedHinv(NGF,NGF),
   GMH(NGF,NEBD), commitedGMH(NGF,NEBD),
   kv(NEBD,NEBD), kvcommit(NEBD,NEBD),
@@ -1053,7 +1053,12 @@ const Vector & MixedBeamColumnAsym3d::getResistingForce(void) {
   Pr.addMatrixTransposeVector(0.0, Tr, internalForce, 1.0); //compared with dispBeamColumn, we don't consider element load here.
 
   Vector p0Vec(p0, 5);
-  return crdTransf->getGlobalResistingForce(Pr, p0Vec);
+  theVector = crdTransf->getGlobalResistingForce(Pr, p0Vec);
+
+  if (rho != 0.0)
+    theVector.addVector(1.0, load, -1.0);
+
+  return theVector;
 }
 
 int MixedBeamColumnAsym3d::update() {
@@ -1294,6 +1299,8 @@ void MixedBeamColumnAsym3d::zeroLoad(void) {
   if (sp != 0)
     sp->Zero();
 
+  load.Zero();
+
   p0[0] = 0.0;
   p0[1] = 0.0;
   p0[2] = 0.0;
@@ -1395,6 +1402,28 @@ int MixedBeamColumnAsym3d::addLoad(ElementalLoad *theLoad, double loadFactor) {
 
     return -1;
   }
+
+  return 0;
+}
+
+int MixedBeamColumnAsym3d::addInertiaLoadToUnbalance(const Vector &accel) {
+  // Check for a quick return
+  if (rho == 0.0)
+    return 0;
+
+  // Get R * accel from the nodes
+  const Vector &Raccel1 = theNodes[0]->getRV(accel);
+  const Vector &Raccel2 = theNodes[1]->getRV(accel);
+
+  double L = crdTransf->getInitialLength();
+  double m = 0.5*rho*L;
+
+  load(0) -= m*Raccel1(0);
+  load(1) -= m*Raccel1(1);
+  load(2) -= m*Raccel1(2);
+  load(6) -= m*Raccel2(0);
+  load(7) -= m*Raccel2(1);
+  load(8) -= m*Raccel2(2);
 
   return 0;
 }

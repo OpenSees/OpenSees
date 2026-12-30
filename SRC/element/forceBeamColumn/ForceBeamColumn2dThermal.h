@@ -189,6 +189,7 @@ class ForceBeamColumn2dThermal: public Element
   int sizeEleLoads;
   ElementalLoad **eleLoads;
   double *eleLoadFactors;
+  Vector load;
   int counterTemperature;
 
   Matrix *Ki;
