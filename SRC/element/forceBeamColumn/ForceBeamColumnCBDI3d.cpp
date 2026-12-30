@@ -273,7 +273,7 @@ ForceBeamColumnCBDI3d::ForceBeamColumnCBDI3d():
   kv(NEBD,NEBD), Se(NEBD),
   kvcommit(NEBD,NEBD), Secommit(NEBD),
   fs(0), vs(0), Ssr(0), vscommit(0), 
-  numEleLoads(0), sizeEleLoads(0), eleLoads(0), eleLoadFactors(0),
+  numEleLoads(0), sizeEleLoads(0), eleLoads(0), eleLoadFactors(0), load(12),
   Ki(0), parameterID(0)
 {
   theNodes[0] = 0;  
@@ -296,7 +296,7 @@ ForceBeamColumnCBDI3d::ForceBeamColumnCBDI3d (int tag, int nodeI, int nodeJ,
   kv(NEBD,NEBD), Se(NEBD), 
   kvcommit(NEBD,NEBD), Secommit(NEBD),
   fs(0), vs(0),Ssr(0), vscommit(0), 
-  numEleLoads(0), sizeEleLoads(0), eleLoads(0), eleLoadFactors(0),
+  numEleLoads(0), sizeEleLoads(0), eleLoads(0), eleLoadFactors(0), load(12),
   Ki(0), parameterID(0)
 {
   theNodes[0] = 0;
@@ -740,7 +740,12 @@ ForceBeamColumnCBDI3d::getResistingForce(void)
   if (numEleLoads > 0)
     this->computeReactions(p0);
 
-  return crdTransf->getGlobalResistingForce(Se, p0Vec);
+  theVector = crdTransf->getGlobalResistingForce(Se, p0Vec);
+
+  if (rho != 0.0)
+    theVector.addVector(1.0, load, -1.0);
+
+  return theVector;
 }
 
 void
@@ -1447,6 +1452,8 @@ ForceBeamColumnCBDI3d::getMass(void)
 void 
 ForceBeamColumnCBDI3d::zeroLoad(void)
 {
+  load.Zero();
+
   // This is a semi-hack -- MHS
   numEleLoads = 0;
 
@@ -1847,15 +1854,12 @@ ForceBeamColumnCBDI3d::addInertiaLoadToUnbalance(const Vector &accel)
   double L = crdTransf->getInitialLength();
   double m = 0.5*rho*L;
 
-  // Should be done through p0[0]
-  /*
   load(0) -= m*Raccel1(0);
   load(1) -= m*Raccel1(1);
   load(2) -= m*Raccel1(2);
   load(6) -= m*Raccel2(0);
   load(7) -= m*Raccel2(1);
   load(8) -= m*Raccel2(2);
-  */
 
   return 0;
 }
@@ -3368,9 +3372,15 @@ ForceBeamColumnCBDI3d::setResponse(const char **argv, int argc, OPS_Stream &outp
 
     output.tag("ResponseType","Px_1");
     output.tag("ResponseType","Py_1");
+    output.tag("ResponseType","Pz_1");
+    output.tag("ResponseType","Mx_1");
+    output.tag("ResponseType","My_1");
     output.tag("ResponseType","Mz_1");
     output.tag("ResponseType","Px_2");
     output.tag("ResponseType","Py_2");
+    output.tag("ResponseType","Pz_2");
+    output.tag("ResponseType","Mx_2");
+    output.tag("ResponseType","My_2");
     output.tag("ResponseType","Mz_2");
 
     theResponse =  new ElementResponse(this, 1, theVector);
@@ -3380,11 +3390,17 @@ ForceBeamColumnCBDI3d::setResponse(const char **argv, int argc, OPS_Stream &outp
   } else if (strcmp(argv[0],"localForce") == 0 || strcmp(argv[0],"localForces") == 0) {
 
     output.tag("ResponseType","N_1");
-    output.tag("ResponseType","V_1");
-    output.tag("ResponseType","M_1");
+    output.tag("ResponseType","Vy_1");
+    output.tag("ResponseType","Vz_1");
+    output.tag("ResponseType","T_1");
+    output.tag("ResponseType","My_1");
+    output.tag("ResponseType","Mz_1");
     output.tag("ResponseType","N_2");
-    output.tag("ResponseType","V_2");
-    output.tag("ResponseType","M_2");
+    output.tag("ResponseType","Vy_2");
+    output.tag("ResponseType","Vz_2");
+    output.tag("ResponseType","T_2");
+    output.tag("ResponseType","My_2");
+    output.tag("ResponseType","Mz_2");
 
     theResponse =  new ElementResponse(this, 2, theVector);
   
@@ -3393,8 +3409,11 @@ ForceBeamColumnCBDI3d::setResponse(const char **argv, int argc, OPS_Stream &outp
   } else if (strcmp(argv[0],"basicForce") == 0 || strcmp(argv[0],"basicForces") == 0) {
 
     output.tag("ResponseType","N");
-    output.tag("ResponseType","M_1");
-    output.tag("ResponseType","M_2");
+    output.tag("ResponseType","Mz_1");
+    output.tag("ResponseType","Mz_2");
+    output.tag("ResponseType","My_1");
+    output.tag("ResponseType","My_2");
+    output.tag("ResponseType","T");
 
     theResponse =  new ElementResponse(this, 7, Vector(6));
 
@@ -3415,8 +3434,11 @@ ForceBeamColumnCBDI3d::setResponse(const char **argv, int argc, OPS_Stream &outp
 	     || strcmp(argv[0],"basicDeformation") == 0) {
 
     output.tag("ResponseType","eps");
-    output.tag("ResponseType","theta_1");
-    output.tag("ResponseType","theta_2");
+    output.tag("ResponseType","thetaZ_1");
+    output.tag("ResponseType","thetaZ_2");
+    output.tag("ResponseType","thetaY_1");
+    output.tag("ResponseType","thetaY_2");
+    output.tag("ResponseType","thetaX");
 
     theResponse =  new ElementResponse(this, 3, Vector(6));
   
@@ -3424,8 +3446,11 @@ ForceBeamColumnCBDI3d::setResponse(const char **argv, int argc, OPS_Stream &outp
   } else if (strcmp(argv[0],"plasticRotation") == 0 || strcmp(argv[0],"plasticDeformation") == 0) {
 
     output.tag("ResponseType","epsP");
-    output.tag("ResponseType","thetaP_1");
-    output.tag("ResponseType","thetaP_2");
+    output.tag("ResponseType","thetaZP_1");
+    output.tag("ResponseType","thetaZP_2");
+    output.tag("ResponseType","thetaYP_1");
+    output.tag("ResponseType","thetaYP_2");
+    output.tag("ResponseType","thetaXP");
 
     theResponse =  new ElementResponse(this, 4, Vector(6));
 
@@ -3596,13 +3621,35 @@ ForceBeamColumnCBDI3d::getResponse(int responseID, Information &eleInfo)
     p0[3] = 0.0; p0[4] = 0.0; p0[5] = 0.0;
     if (numEleLoads > 0)
       this->computeReactions(p0);
-    theVector(3) =  Se(0);
-    theVector(0) = -Se(0)+p0[0];
-    theVector(2) = Se(1);
-    theVector(5) = Se(2);
-    double V = (Se(1)+Se(2))/crdTransf->getInitialLength();
+    // Axial
+    double N = Se(0);
+    theVector(6) =  N;
+    theVector(0) = -N+p0[0];
+
+    // Torsion
+    double T = Se(5);
+    theVector(9) =  T;
+    theVector(3) = -T;
+
+    // Moments about z and shears along y
+    double M1 = Se(1);
+    double M2 = Se(2);
+    theVector(5)  = M1;
+    theVector(11) = M2;
+    double L = crdTransf->getInitialLength();
+    double V = (M1+M2)/L;
     theVector(1) =  V+p0[1];
-    theVector(4) = -V+p0[2];
+    theVector(7) = -V+p0[2];
+
+    // Moments about y and shears along z
+    M1 = Se(3);
+    M2 = Se(4);
+    theVector(4)  = M1;
+    theVector(10) = M2;
+    V = (M1+M2)/L;
+    theVector(2) = -V+p0[3];
+    theVector(8) =  V+p0[4];
+
     return eleInfo.setVector(theVector);
   }
 

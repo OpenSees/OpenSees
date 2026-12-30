@@ -152,7 +152,7 @@ ElasticForceBeamColumn2d::ElasticForceBeamColumn2d():
   Element(0,ELE_TAG_ElasticForceBeamColumn2d), connectedExternalNodes(2), 
   beamIntegr(0), numSections(0), crdTransf(0),
   rho(0.0), initialFlag(0),
-  numEleLoads(0), sizeEleLoads(0), eleLoads(0), eleLoadFactors(0),
+  numEleLoads(0), sizeEleLoads(0), eleLoads(0), eleLoadFactors(0), load(6),
   parameterID(0)
 {
   theNodes[0] = 0;  
@@ -176,7 +176,7 @@ ElasticForceBeamColumn2d::ElasticForceBeamColumn2d (int tag,
   beamIntegr(0), numSections(numSec), crdTransf(0),
   rho(massDensPerUnitLength),
   initialFlag(0),
-  numEleLoads(0), sizeEleLoads(0), eleLoads(0), eleLoadFactors(0),
+  numEleLoads(0), sizeEleLoads(0), eleLoads(0), eleLoadFactors(0), load(6),
   parameterID(0)
 {
   theNodes[0] = 0;
@@ -446,7 +446,12 @@ ElasticForceBeamColumn2d::getResistingForce(void)
   static Vector Se(NEBD);
   this->computeBasicForces(Se);
 
-  return crdTransf->getGlobalResistingForce(Se, p0Vec);
+  theVector = crdTransf->getGlobalResistingForce(Se, p0Vec);
+
+  if (rho != 0.0)
+    theVector.addVector(1.0, load, -1.0);
+
+  return theVector;
 }
 
 void
@@ -541,6 +546,8 @@ ElasticForceBeamColumn2d::getMass(void)
 void 
 ElasticForceBeamColumn2d::zeroLoad(void)
 {
+  load.Zero();
+
   // This is a semi-hack -- MHS
   numEleLoads = 0;
 
@@ -680,19 +687,16 @@ ElasticForceBeamColumn2d::addInertiaLoadToUnbalance(const Vector &accel)
     return 0;
 
   // get R * accel from the nodes
-  //const Vector &Raccel1 = theNodes[0]->getRV(accel);
-  //  const Vector &Raccel2 = theNodes[1]->getRV(accel);    
+  const Vector &Raccel1 = theNodes[0]->getRV(accel);
+  const Vector &Raccel2 = theNodes[1]->getRV(accel);
 
   double L = crdTransf->getInitialLength();
   double m = 0.5*rho*L;
 
-  // Should be done through p0[0]
-  /*
   load(0) -= m*Raccel1(0);
   load(1) -= m*Raccel1(1);
   load(3) -= m*Raccel2(0);
   load(4) -= m*Raccel2(1);
-  */
 
   return 0;
 }
