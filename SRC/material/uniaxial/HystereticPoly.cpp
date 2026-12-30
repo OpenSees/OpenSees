@@ -75,23 +75,6 @@ OPS_HystereticPoly()
 		opserr << "Invalid data for uniaxial HystereticPoly " << iData[0] << endln;
 		return 0;
 	}
-	if (dData[0] <= 0.0) {
-		opserr << "uniaxialMaterial HystereticPoly ka must be positive" << endln;
-		return 0;
-	}
-	if (dData[1] >= dData[0]) {
-		opserr << "uniaxialMaterial HystereticPoly kb must be < ka" << endln;
-		return 0;
-	}
-	if (dData[2] <= 0.0) {
-		opserr << "uniaxialMaterial HystereticPoly a must be positive and <> 1" << endln;
-		return 0;
-	}
-	if (dData[2] == 1.0) {
-		opserr << "uniaxialMaterial HystereticPoly a must be positive and <> 1" << endln;
-		return 0;
-	}
-
 
 	// Parsing was successful, allocate the material
 	theMaterial = new HystereticPoly(iData[0], dData[0], dData[1], dData[2], dData[3], dData[4], dData[5]);
@@ -117,16 +100,34 @@ HystereticPoly::HystereticPoly(int tag, double K1, double K2, double A, double C
 	
 	// Parameters:
 
-	uo = 0.5*(pow((k1-k2)/tol, (1/a))-1);
-	Fbar = 0.5*(k1 - k2)*(pow(1+2*uo, (1-a))-1) / (1 - a);
+	if (k1 <= 0.0) {
+		k1 = (k1 < 0.0) ? -k1 : DBL_EPSILON;
+		opserr << "WARNING HystereticPoly::HystereticPoly -- tag " << tag << ": ka must be positive, setting ka to " << k1 << endln;
+	}
+	if (k2 >= k1) {
+		k2 = 0.0;
+		opserr << "WARNING HystereticPoly::HystereticPoly -- tag " << tag << ": kb must be < ka, setting kb to " << k2 << endln;
+	}
+	if (a <= 0.0 || a == 1.0) {
+		a = fabs(a);
+		if (a == 0.0 || a == 1.0)
+			a = 1.1;
+		opserr << "WARNING HystereticPoly::HystereticPoly -- tag " << tag << ": a must be positive and != 1, setting a to " << a << endln;
+	}
+	if (tol <= 0.0) {
+		tol = 1.0e-20;
+		opserr << "WARNING HystereticPoly::HystereticPoly -- tag " << tag << ": tol must be positive, setting tol to " << tol << endln;
+	}
+	if (a < 1.0) {
+		opserr << "WARNING HystereticPoly::HystereticPoly -- tag " << tag << ": a < 1, the limit force depends on tol and grows without bound as tol decreases; ";
+		opserr << "the response tends to be linear with stiffness kb and may be affected by round-off or not finite" << endln;
+	}
+	else if (a <= 1.1) {
+		opserr << "WARNING HystereticPoly::HystereticPoly -- tag " << tag << ": 1 < a <= 1.1, the response is almost linear with stiffness kb" << endln;
+	}
 
-	k12 = k1 - k2;
-	Uoa = pow(1 + 2 * uo, 1 - a);
-	am1 = 1 / (1 - a);
-	Uo = 1 + 2 * uo;
-	a1 = 1 - a;
+	setAuxiliaryParameters();
 
-	uj = Uo - pow(a1 / k12*(  k12*am1*Uoa / st - Fbar), am1);
 
 
    
@@ -135,7 +136,7 @@ HystereticPoly::HystereticPoly(int tag, double K1, double K2, double A, double C
    // State variables
    Cstrain = 0.0;
    Cstress = 0.0;
-   Ctangent = k2 + k12 * pow(1-uj+2*uo, -1*a);
+   Ctangent = virginTangent();
 
    
    Tstrain = 0.0;
@@ -168,6 +169,24 @@ HystereticPoly::~HystereticPoly ()
 // AddingSensitivity:END //////////////////////////////////////
 }
 
+void HystereticPoly::setAuxiliaryParameters(void)
+{
+	uo = 0.5*(pow((k1-k2)/tol, (1/a))-1);
+	Fbar = 0.5*(k1 - k2)*(pow(1+2*uo, (1-a))-1) / (1 - a);
+
+	k12 = k1 - k2;
+	Uoa = pow(1 + 2 * uo, 1 - a);
+	am1 = 1 / (1 - a);
+	Uo = 1 + 2 * uo;
+	a1 = 1 - a;
+}
+
+double HystereticPoly::virginTangent(void)
+{
+	// loading from the origin; written without uo, see setTrialStrain
+	return k2 + k12 * pow(pow(0.5*(1 + Uoa), am1), -1 * a);
+}
+
 int HystereticPoly::setTrialStrain (double strain, double strainRate)
 {
    // Determine change in strain from last converged state
@@ -181,13 +200,21 @@ int HystereticPoly::setTrialStrain (double strain, double strainRate)
    
    
    
-   uj = Cstrain + st*Uo - st*pow(st*a1 / k12*(Cstress - c*pow(Cstrain , 3) - d*pow(Cstrain, 5) - k2*Cstrain - st*Fbar + k12*am1*Uoa / st ),am1);
+   // When the committed stress lies on a limit curve, round-off can make the
+   // argument of pow() zero or negative; use its lower bound in that case.
+   double powArg = st*a1 / k12*(Cstress - c*pow(Cstrain , 3) - d*pow(Cstrain, 5) - k2*Cstrain - st*Fbar + k12*am1*Uoa / st );
+   if (powArg <= 0.0)
+	   powArg = fmin(1.0, Uoa);
+
+   // Ut is equal to 1 + st*Tstrain - st*uj + 2*uo, written without uo:
+   // uo is very large when a is close to 1 and cancels all significant digits.
+   double Ut = pow(powArg,am1) + st*dStrain;
    
    
-   Tstress = c*pow(Tstrain, 3) + d*pow(Tstrain, 5) + k2*Tstrain + k12*(pow(1 + st*Tstrain - st*uj + 2 * uo, 1 - a) / st / (1 - a) - am1*Uoa/st ) + st*Fbar;
+   Tstress = c*pow(Tstrain, 3) + d*pow(Tstrain, 5) + k2*Tstrain + k12*(pow(Ut, 1 - a) / st / (1 - a) - am1*Uoa/st ) + st*Fbar;
 
    
-   Ttangent = 3 * c*pow(Tstrain, 2) + 5 * d*pow(Tstrain, 4) + k2 + k12*pow(1 + st*Tstrain - st*uj + 2 * uo, -1 * a);
+   Ttangent = 3 * c*pow(Tstrain, 2) + 5 * d*pow(Tstrain, 4) + k2 + k12*pow(Ut, -1 * a);
    
 
    return 0;
@@ -233,13 +260,15 @@ int HystereticPoly::revertToLastCommit ()
 
 int HystereticPoly::revertToStart ()
 {
-	uj = Uo - pow(a1 / k12*(k12*am1*Uoa / st - Fbar), am1);
+	// History variables
+	sc = 1.0;
+	st = 1.0;
 
 
    // State variables
    Cstrain = 0.0;
    Cstress = 0.0;
-   Ctangent = k2 + k12 * pow(1 - uj + 2 * uo, -1 * a);
+   Ctangent = virginTangent();
 
 
    Tstrain = 0.0;
@@ -258,7 +287,22 @@ int HystereticPoly::revertToStart ()
 
 UniaxialMaterial* HystereticPoly::getCopy ()
 {
-   HystereticPoly* theCopy = new HystereticPoly(this->getTag(), k1, k2, a, c, d, tol);
+   // The default constructor is used so that the warnings on the input data
+   // are not repeated for each copy, i.e. at each integration point.
+   HystereticPoly* theCopy = new HystereticPoly();
+
+   theCopy->setTag(this->getTag());
+   theCopy->k1 = k1;
+   theCopy->k2 = k2;
+   theCopy->a = a;
+   theCopy->c = c;
+   theCopy->d = d;
+   theCopy->tol = tol;
+   theCopy->setAuxiliaryParameters();
+
+   // History variables
+   theCopy->sc = 1.0;
+   theCopy->st = 1.0;
 
    // State variables
    theCopy->Cstrain = Cstrain;
@@ -330,6 +374,13 @@ int HystereticPoly::recvSelf (int commitTag, Channel& theChannel,
 
    // New variables
    tol = data(9);
+
+   // Auxiliary parameters
+   setAuxiliaryParameters();
+
+   // History variables
+   sc = 1.0;
+   st = 1.0;
 
       // Copy converged state values into trial values
       Tstrain = Cstrain;
@@ -408,9 +459,14 @@ HystereticPoly::updateParameter(int parameterID, Information &info)
 	case 5:
 		this->d = info.theDouble;
 		break;
+	case 6:
+		this->tol = info.theDouble;
+		break;
 	default:
 		return -1;
 	}
+
+	setAuxiliaryParameters();
 
 	Ttangent = k1;          // Initial stiffness
 
@@ -491,25 +547,32 @@ HystereticPoly::getStressSensitivity(int gradIndex, bool conditional)
 	double Delta1 = st*(1 - a) / (k1 - k2);
 	double Delta3 = (k1 - k2)*pow(1 + 2 * uo, 1 - a) / st / (1 - a);
 	double Delta2 = Cstress - c*pow(Cstrain, 3) - d*pow(Cstrain, 5) - k2*Cstrain - st*Fbar + Delta3;
-	uj = Cstrain + st*(1 + 2 * uo) - st*pow(Delta1*Delta2, 1 / (1 - a));
-	double Delta4 = pow(1 + st*Tstrain - st*uj + 2 * uo, 1 - a) / st / (1 - a);
-	double Delta5 = (pow(1 + 2 * uo, 1 - a) ) / (1 - a);
+	// same round-off protection as in setTrialStrain
+	double powArg = Delta1*Delta2;
+	if (powArg <= 0.0)
+		powArg = fmin(1.0, pow(1 + 2 * uo, 1 - a));
+	// same expression of Ut as in setTrialStrain
+	double Uc = pow(powArg, 1 / (1 - a));
+	double Ut = Uc + st*(Tstrain - Cstrain);
+	double Delta4 = pow(Ut, 1 - a) / st / (1 - a);
+	double Delta5 = pow(1 + 2 * uo, 1 - a) / st / (1 - a);
 	Tstress = c*pow(Tstrain, 3) + d*pow(Tstrain, 5) + k2*Tstrain + (k1 - k2)*(Delta4 - Delta5) + st*Fbar;
 
-	double Duo = 0.5*uo / a * (tol / (k1 - k2) * ((Dk1 - Dk2) / tol - (k1 - k2) / pow(tol, 2)*Dtol) - Da / a* log((k1 - k2) / tol));
+	double Duo = 0.5*(1 + 2 * uo) / a * (tol / (k1 - k2) * ((Dk1 - Dk2) / tol - (k1 - k2) / pow(tol, 2)*Dtol) - Da / a* log((k1 - k2) / tol));
 	double DFbar = 0.5*(Dk1 - Dk2) * (pow(1 + 2 * uo, 1 - a) - 1) / (1 - a) +
 		0.5*(k1 - k2) * (pow(1 + 2 * uo, 1 - a) / (1 - a) * (2*Duo*(1-a)/(1+2*uo) - Da*log(1+2*uo) ) + Da*(pow(1+2*uo,1-a)-1)/pow(1-a,2) );
 
-	double DD1 = (st*Da * (k1 - k2) + st*(1 - a)*(Dk1 - Dk2)) / pow(k1 - k2, 2);
-	double DD3 =	(Dk1 - Dk2)*pow(1 + 2 * uo, 1 - a) / st / (1 - a) + (k1 - k2)*pow(1 + 2 * uo, 1 - a) / pow(st, 2) / pow(1 - a, 2)*Da +
+	double DD1 = -(st*Da * (k1 - k2) + st*(1 - a)*(Dk1 - Dk2)) / pow(k1 - k2, 2);
+	double DD3 =	(Dk1 - Dk2)*pow(1 + 2 * uo, 1 - a) / st / (1 - a) + (k1 - k2)*pow(1 + 2 * uo, 1 - a) / st / pow(1 - a, 2)*Da +
 					Delta3 * (2 * Duo*(1 - a) / (1 + 2 * uo) - Da*log(1 + 2 * uo));
 
 	double DD2 = Dfc - Dc*pow(Cstrain, 3) - Dd * pow(Cstrain, 5) - Dk2*Cstrain - (3 * c*pow(Cstrain, 2) + 5 * d*pow(Cstrain, 4) + k2)*Duc - st*DFbar + DD3;
 
-	double Duj = Duc + 2 * st*Duo - st*pow(Delta1*Delta2, 1 / (1 - a)) * (Da*log(Delta1*Delta2) / pow(1 - a, 2) + (DD1*Delta2 + Delta1*DD2) / (Delta1*Delta2*(1 - a)));
+	double DUt = Uc * (Da*log(powArg) / pow(1 - a, 2) + (DD1*Delta2 + Delta1*DD2) / (powArg*(1 - a))) + st*(Dut - Duc);
 
-	double DD4 = pow(1 + st*Tstrain - st*uj + 2 * uo, 1 - a) / pow(st, 2) / pow(1 - a, 2)*Da + Delta4 * (1 - a)*(st*Dut - st*Duj + 2 * Duo) / (1 + st*Tstrain - st*uj + 2 * uo);
-	double DD5 = (pow(1 + 2 * uo, 1 - a)) / pow(1 - a, 2)*Da + pow(1 + 2 * uo, 1 - a) / (1 - a)*(2 * Duo*(1 - a) / (1 + 2 * uo) - Da*log(1 + 2 * uo));
+	double DD4 = pow(Ut, 1 - a) / st / pow(1 - a, 2)*Da +
+		Delta4 * ((1 - a)*DUt / Ut - Da*log(Ut));
+	double DD5 = pow(1 + 2 * uo, 1 - a) / st / pow(1 - a, 2)*Da + Delta5 * (2 * Duo*(1 - a) / (1 + 2 * uo) - Da*log(1 + 2 * uo));
 
 	
 	gradient = Dc*pow(Tstrain, 3) + Dd*pow(Tstrain, 5) + Dk2*Tstrain + (3 * c*pow(Tstrain, 2) + 5 * d*pow(Tstrain, 4) + k2)*Dut +
@@ -525,64 +588,8 @@ HystereticPoly::getStressSensitivity(int gradIndex, bool conditional)
 double
 HystereticPoly::getInitialTangentSensitivity(int gradIndex)
 {
-	
-	// Initialize return value
-	double gradient = 0.0;
-
-
-	// Pick up sensitivity history variables
-	Duc = 0.0;
-	Dfc = 0.0;
-	Dut = 0.0;
-
-
-	// Assign values to parameter derivatives (depending on what's random)
-	Dk1 = 0.0;
-	Dk2 = 0.0;
-	Da = 0.0;
-	Dc = 0.0;
-	Dd = 0.0;
-	Dtol = 0.0;
-
-	if (parameterID == 1) {
-		Dk1 = 1.0;
-	}
-	else if (parameterID == 2) {
-		Dk2 = 1.0;
-	}
-	else if (parameterID == 3) {
-		Da = 1.0;
-	}
-	else if (parameterID == 4) {
-		Dc = 1.0;
-	}
-	else if (parameterID == 5) {
-		Dd = 1.0;
-	}
-	else if (parameterID == 6) {
-		Dtol = 1.0;
-	}
-
-
-	double Duo = 0.5*uo / a * (tol / (k1 - k2) * ((Dk1 - Dk2) / tol - (k1 - k2) / pow(tol, 2)*Dtol) - Da / a* log((k1 - k2) / tol));
-	double DFbar = 0.5*(Dk1 - Dk2) * (pow(1 + 2 * uo, 1 - a) - 1) / (1 - a) +
-		0.5*(k1 - k2) * (pow(1 + 2 * uo, 1 - a) / (1 - a) * (2 * Duo*(1 - a) / (1 + 2 * uo) - Da*log(1 + 2 * uo)) + Da*(pow(1 + 2 * uo, 1 - a) - 1) / pow(1 - a, 2));
-	double Delta1 = st*(1 - a) / (k1 - k2);
-	double Delta3 = (k1 - k2)*pow(1 + 2 * uo, 1 - a) / st / (1 - a);
-	double Delta2 = -1* st*Fbar + Delta3;
-	double DD1 = (st*Da * (k1 - k2) + st*(1 - a)*(Dk1 - Dk2)) / pow(k1 - k2, 2);
-	double DD3 = (Dk1 - Dk2)*pow(1 + 2 * uo, 1 - a) / st / (1 - a) + (k1 - k2)*pow(1 + 2 * uo, 1 - a) / pow(st, 2) / pow(1 - a, 2)*Da +
-		Delta3 * (2 * Duo*(1 - a) / (1 + 2 * uo) - Da*log(1 + 2 * uo));
-
-	double DD2 = Dfc -  k2*Duc - st*DFbar + DD3;
-	double Duj = Duc + 2 * st*Duo - st*pow(Delta1*Delta2, 1 / (1 - a)) * (Da*log(Delta1*Delta2) / pow(1 - a, 2) + (DD1*Delta2 + Delta1*DD2) / (Delta1*Delta2*(1 - a)));
-
-	gradient = (st * (Dk1 - Dk2)*(1 - a) - st*Da*(k1 - k2))*pow(1 - st*uj + 2 * uo, -1 * a) -
-		st*(k1 - k2)*(1 - a)*pow(1 - st*uj + 2 * uo, -1 * a) * (Da * log(1 - st*uj + 2 * uo) + a / (1 - st*uj + 2 * uo)*(2 * Duo - st*Duj));
-
-
-
-	return gradient;
+	// getInitialTangent returns k1
+	return (parameterID == 1) ? 1.0 : 0.0;
 }
 
 
@@ -641,25 +648,32 @@ HystereticPoly::commitSensitivity(double TstrainSensitivity, int gradIndex, int 
 	double Delta1 = st*(1 - a) / (k1 - k2);
 	double Delta3 = (k1 - k2)*pow(1 + 2 * uo, 1 - a) / st / (1 - a);
 	double Delta2 = Cstress - c*pow(Cstrain, 3) - d*pow(Cstrain, 5) - k2*Cstrain - st*Fbar + Delta3;
-	uj = Cstrain + st*(1 + 2 * uo) - st*pow(Delta1*Delta2, 1 / (1 - a));
-	double Delta4 = pow(1 + st*Tstrain - st*uj + 2 * uo, 1 - a) / st / (1 - a);
-	double Delta5 = (pow(1 + 2 * uo, 1 - a)) / (1 - a);
+	// same round-off protection as in setTrialStrain
+	double powArg = Delta1*Delta2;
+	if (powArg <= 0.0)
+		powArg = fmin(1.0, pow(1 + 2 * uo, 1 - a));
+	// same expression of Ut as in setTrialStrain
+	double Uc = pow(powArg, 1 / (1 - a));
+	double Ut = Uc + st*(Tstrain - Cstrain);
+	double Delta4 = pow(Ut, 1 - a) / st / (1 - a);
+	double Delta5 = pow(1 + 2 * uo, 1 - a) / st / (1 - a);
 	Tstress = c*pow(Tstrain, 3) + d*pow(Tstrain, 5) + k2*Tstrain + (k1 - k2)*(Delta4 - Delta5) + st*Fbar;
 
-	double Duo = 0.5*uo / a * (tol / (k1 - k2) * ((Dk1 - Dk2) / tol - (k1 - k2) / pow(tol, 2)*Dtol) - Da / a* log((k1 - k2) / tol));
+	double Duo = 0.5*(1 + 2 * uo) / a * (tol / (k1 - k2) * ((Dk1 - Dk2) / tol - (k1 - k2) / pow(tol, 2)*Dtol) - Da / a* log((k1 - k2) / tol));
 	double DFbar = 0.5*(Dk1 - Dk2) * (pow(1 + 2 * uo, 1 - a) - 1) / (1 - a) +
 		0.5*(k1 - k2) * (pow(1 + 2 * uo, 1 - a) / (1 - a) * (2 * Duo*(1 - a) / (1 + 2 * uo) - Da*log(1 + 2 * uo)) + Da*(pow(1 + 2 * uo, 1 - a) - 1) / pow(1 - a, 2));
 
-	double DD1 = (st*Da * (k1 - k2) + st*(1 - a)*(Dk1 - Dk2)) / pow(k1 - k2, 2);
-	double DD3 = (Dk1 - Dk2)*pow(1 + 2 * uo, 1 - a) / st / (1 - a) + (k1 - k2)*pow(1 + 2 * uo, 1 - a) / pow(st, 2) / pow(1 - a, 2)*Da +
+	double DD1 = -(st*Da * (k1 - k2) + st*(1 - a)*(Dk1 - Dk2)) / pow(k1 - k2, 2);
+	double DD3 = (Dk1 - Dk2)*pow(1 + 2 * uo, 1 - a) / st / (1 - a) + (k1 - k2)*pow(1 + 2 * uo, 1 - a) / st / pow(1 - a, 2)*Da +
 		Delta3 * (2 * Duo*(1 - a) / (1 + 2 * uo) - Da*log(1 + 2 * uo));
 
 	double DD2 = Dfc - Dc*pow(Cstrain, 3) - Dd * pow(Cstrain, 5) - Dk2*Cstrain - (3 * c*pow(Cstrain, 2) + 5 * d*pow(Cstrain, 4) + k2)*Duc - st*DFbar + DD3;
 
-	double Duj = Duc + 2 * st*Duo - st*pow(Delta1*Delta2, 1 / (1 - a)) * (Da*log(Delta1*Delta2) / pow(1 - a, 2) + (DD1*Delta2 + Delta1*DD2) / (Delta1*Delta2*(1 - a)));
+	double DUt = Uc * (Da*log(powArg) / pow(1 - a, 2) + (DD1*Delta2 + Delta1*DD2) / (powArg*(1 - a))) + st*(Dut - Duc);
 
-	double DD4 = pow(1 + st*Tstrain - st*uj + 2 * uo, 1 - a) / pow(st, 2) / pow(1 - a, 2)*Da + Delta4 * (1 - a)*(st*Dut - st*Duj + 2 * Duo) / (1 + st*Tstrain - st*uj + 2 * uo);
-	double DD5 = (pow(1 + 2 * uo, 1 - a)) / pow(1 - a, 2)*Da + pow(1 + 2 * uo, 1 - a) / (1 - a)*(2 * Duo*(1 - a) / (1 + 2 * uo) - Da*log(1 + 2 * uo));
+	double DD4 = pow(Ut, 1 - a) / st / pow(1 - a, 2)*Da +
+		Delta4 * ((1 - a)*DUt / Ut - Da*log(Ut));
+	double DD5 = pow(1 + 2 * uo, 1 - a) / st / pow(1 - a, 2)*Da + Delta5 * (2 * Duo*(1 - a) / (1 + 2 * uo) - Da*log(1 + 2 * uo));
 
 
 	gradient = Dc*pow(Tstrain, 3) + Dd*pow(Tstrain, 5) + Dk2*Tstrain + (3 * c*pow(Tstrain, 2) + 5 * d*pow(Tstrain, 4) + k2)*Dut +
