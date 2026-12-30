@@ -350,7 +350,8 @@ EQ_Constraint::sendSelf(int cTag, Channel &theChannel)
     
     dataUc0(0) = Uc0;
 
-    result = theChannel.sendVector(dataTag, cTag, dataUc0);
+    // under dataTag, a database would replace it by a constraint vector of the same size
+    result = theChannel.sendVector(dbTag2, cTag, dataUc0);
     if (result < 0) {
         opserr << "WARNING EQ_Constraint::sendSelf - error sending Vector data\n";
         return result;
@@ -417,7 +418,7 @@ EQ_Constraint::recvSelf(int cTag, Channel &theChannel,
     nextTag = data(8);
     initialized = static_cast<bool>(data(9));
 
-    result = theChannel.recvVector(dataTag, cTag, dataUc0);
+    result = theChannel.recvVector(dbTag2, cTag, dataUc0);
     if (result < 0) {
         opserr << "WARNING EQ_Constraint::recvSelf - error receiving Vector data\n";
         return result;  

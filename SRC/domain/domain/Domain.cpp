@@ -1051,6 +1051,7 @@ Domain::clearAll(void) {
   theSPs->clearAll();
   thePCs->clearAll();
   theMPs->clearAll();
+  theEQs->clearAll();
   theLoadPatterns->clearAll();
   theParameters->clearAll();
   numParameters = 0;
