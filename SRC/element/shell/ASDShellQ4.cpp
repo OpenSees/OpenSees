@@ -1870,8 +1870,9 @@ double ASDShellQ4::getCharacteristicLength(void)
 int ASDShellQ4::calculateAll(Matrix& LHS, Vector& RHS, int options)
 {
     // Check options
-    if (!m_transformation->isLinear()) {
+    if (!m_transformation->isLinear() || m_eas) {
         // corotational calculation of the tangent LHS requires the RHS!
+        // So does the AGQI: the next AGQIupdate needs the residual of the internal DOFs.
         if (options & OPT_LHS)
             options |= OPT_RHS;
     }
