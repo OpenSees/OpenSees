@@ -389,6 +389,9 @@ int ElastomericBearingPlasticity2d::revertToLastCommit()
 {
     int errCode = 0;
     
+    // revert trial history variables
+    ubPlastic = ubPlasticC;
+    
     // revert material models
     for (int i=0; i<2; i++)
         errCode += theMaterials[i]->revertToLastCommit();
@@ -455,8 +458,10 @@ int ElastomericBearingPlasticity2d::update()
     double qTrialNorm = fabs(qTrial);
     double Y = qTrialNorm - qYield;
     
-    // elastic step -> no updates required
+    // elastic step -> no plastic flow in this step
     if (Y <= 0.0)  {
+        // discard plastic displacements of previous trial states
+        ubPlastic = ubPlasticC;
         // set shear force
         qb(1) = qTrial + k2*ub(1) + k3*sgn(ub(1))*pow(fabs(ub(1)),mu);
         // set tangent stiffness

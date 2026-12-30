@@ -419,6 +419,9 @@ int SingleFPSimple2d::revertToLastCommit()
 {
     int errCode = 0;
     
+    // revert trial history variables
+    ubPlastic = ubPlasticC;
+    
     // revert friction model
     errCode += theFrnMdl->revertToLastCommit();
     
@@ -534,8 +537,10 @@ int SingleFPSimple2d::update()
         double qTrialNorm = fabs(qTrial);
         double Y = qTrialNorm - qYield;
         
-        // elastic step -> no updates required
+        // elastic step -> no plastic flow in this step
         if (Y <= 0.0)  {
+            // discard plastic displacements of previous trial states
+            ubPlastic = ubPlasticC;
             // set shear force
             qb(1) = qTrial + k2*ub(1) - N*ul(2);
             // set tangent stiffness
