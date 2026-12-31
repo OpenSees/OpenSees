@@ -474,7 +474,14 @@ int Concrete04::checkCyclicInput(int rule, double fc, double ec, double ecu,
   ec = fabs(ec);
   ecu = fabs(ecu);
 
-  // the comparisons are written so that they also reject NaN
+  // NaN and infinity do not pass this comparison
+  const double input[7] = {fc, ec, ecu, Ec, ft, et, b};
+  for (int i = 0; i < 7; i++) {
+    if (!(fabs(input[i]) <= DBL_MAX)) {
+      opserr << "WARNING Concrete04 -cyclic MartinezRueda: all values must be finite\n";
+      return -1;
+    }
+  }
   if (!(fc > 0.0 && ec > 0.0 && ecu > 0.0)) {
     opserr << "WARNING Concrete04 -cyclic MartinezRueda: fpc, epsc0 and epscu must not be zero\n";
     return -1;

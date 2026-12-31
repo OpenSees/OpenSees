@@ -443,32 +443,96 @@ def test_small_unloading_has_a_small_effect(c):
         point(-e * (1 - 1e-5))
 
 
-@pytest.mark.parametrize("c", CONCRETES)
-def test_reloading_is_stable(c):
-    """Positive stiffness up to the largest strain, stress within the envelope and no energy from closed loops"""
-    rng = random.Random(13)
-    ref = Paper(c)
-    material(c)
-    limit = min(c[2], 3.0 * c[1])
-    top = 0.0
-    for _ in range(300):
-        # a peak, then a loop from there and back
-        eun = min(limit, max(top * rng.uniform(0.5, 1.02), 0.05 * c[1] * rng.random()))
-        f1 = -point(-eun)
-        top = max(top, eun)
-        assert f1 <= ref.env(eun) * (1 + 1e-9)
-        n, low = 60, eun - rng.random() * (eun + 0.2 * c[1])
-        path = line(eun, low, n) + line(low, eun, n)
-        work, e0, f0 = 0.0, eun, f1
-        for i, e in enumerate(path):
+class Loops:
+    """Follows a path and checks it: stress within the envelope and the tensile strength, positive stiffness in
+    reloading, and total work since the virgin state, which must never be negative. The work of a single loop can
+    be negative while the material loses strength, see test_work_of_a_loop_with_loss_of_strength"""
+    def __init__(self, c):
+        self.c, self.ref = c, Paper(c)
+        self.e = self.f = self.work = self.eun = 0.0
+        self.tolerance = 2e-5 * c[0] * c[1]
+        material(c)
+
+    def go(self, strain, n=100):
+        """Work of the way to a strain, positive in compression"""
+        fc, reloading, start = self.c[0], strain <= self.eun * (1 + 1e-12), self.work
+        for e in line(self.e, strain, n):
             f = -point(-e)
-            assert math.isfinite(f) and f <= ref.env(max(e, 0.0)) * (1 + 1e-9) + 1e-12
-            assert f >= -c[4] * (1 + 1e-9)
-            if i >= n and f > 1e-6 * c[0] and f0 > 0.0:
+            assert math.isfinite(f)
+            assert -self.c[4] * (1 + 1e-9) <= f <= self.ref.env(max(e, 0.0)) * (1 + 1e-9) + 1e-12
+            if reloading and e > self.e and self.f > 0.0 and f > 1e-6 * fc:
                 assert ops.getTangent() > 0.0
-            work += 0.5 * (f + f0) * (e - e0)
-            e0, f0 = e, f
-        assert work >= -2e-4 * c[0] * c[1]
+            self.work += 0.5 * (f + self.f) * (e - self.e)
+            assert self.work >= -self.tolerance
+            self.e, self.f = e, f
+        self.eun = max(self.eun, strain)
+        return self.work - start
+
+
+# part of eun - epl that is unloaded; "crack" goes on into tension
+UNLOADING = ["crack", 1.0, 0.75, 0.5, 0.1, 0.01]
+
+
+@pytest.mark.parametrize("nested", [False, True])
+@pytest.mark.parametrize("unloading", UNLOADING)
+@pytest.mark.parametrize("c", CONCRETES)
+def test_repeated_cycles_are_stable(c, unloading, nested):
+    """Repeated and nested cycles at strains before and after the peak"""
+    for x in (0.1, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0):
+        ops.wipe()
+        loops = Loops(c)
+        eun = min(x * c[1], c[2])
+        epl = loops.ref.epl(eun)
+        low = -0.1 * c[1] if unloading == "crack" else eun - unloading * (eun - epl)
+        loops.go(eun)
+        cycles = []
+        for _ in range(5):
+            work = loops.go(low)
+            if nested:
+                middle = 0.5 * (low + eun)
+                work += loops.go(middle) + loops.go(0.5 * (low + middle))
+            cycles.append((work + loops.go(eun), loops.f))
+        # the strength is lost once, then the loops are stable and dissipate energy
+        assert cycles[4] == pytest.approx(cycles[3], rel=1e-6, abs=loops.tolerance)
+        assert cycles[4][0] >= -1e-3 * loops.tolerance
+        if unloading in ("crack", 1.0) and not nested:
+            assert cycles[4][0] == pytest.approx(loops.f * (eun - epl) / 6.0, rel=1e-2, abs=loops.tolerance)
+
+
+@pytest.mark.parametrize("c", CONCRETES)
+def test_random_loops_are_stable(c):
+    """Random loops with a growing amplitude, up to three times the strain at the peak"""
+    rng = random.Random(13)
+    limit = min(c[2], 3.0 * c[1])
+    loops = Loops(c)
+    for i in range(300):
+        eun = limit * (i + 1) / 300 * rng.uniform(0.5, 1.0)
+        loops.go(eun, 40)
+        loops.go(eun - rng.random() * (eun + 0.2 * c[1]), 60)
+    assert loops.eun > 0.9 * limit
+
+
+@pytest.mark.parametrize("c", CONCRETES)
+def test_work_of_a_loop_with_loss_of_strength(c):
+    """Complete unloading from the peak and reloading. The parabola returns fc*(ecc - epl)/3 and the line needs
+    fnew*(ecc - epl)/2, so the work of the first loop is negative if the paper's fnew is less than 2/3*fc. That
+    happens for STEEP, where Ec is only 2 % larger than fc/ecc: the stress drops from 60 to 13.2 MPa. The state of
+    the material changes in this loop. The second loop is closed and its work is positive"""
+    fc, ec = c[:2]
+    loops = Loops(c)
+    epl, fnew = loops.ref.epl(ec), loops.ref.env(ec, 0.9)
+    loops.go(ec, 1000)
+    first = loops.go(epl, 1000) + loops.go(ec, 1000)
+    assert loops.f == pytest.approx(fnew, rel=1e-9)
+    assert first == pytest.approx((fnew / 2 - fc / 3) * (ec - epl), abs=1e-5 * fc * ec)
+    second = loops.go(epl, 1000) + loops.go(ec, 1000)
+    assert loops.f == pytest.approx(fnew, rel=1e-9)
+    assert second == pytest.approx(fnew * (ec - epl) / 6, abs=1e-5 * fc * ec) and second > 0.0
+    if c is STEEP:
+        assert fnew == pytest.approx(13.206, abs=1e-3)
+        assert (first, second) == pytest.approx((-0.033262, 0.005464), abs=1e-6)
+    else:
+        assert fnew > 0.89 * fc and first > 0.0
 
 
 def test_return_to_a_steep_envelope_does_not_exceed_it():
@@ -514,45 +578,64 @@ def test_crushing_is_permanent():
 # ---------------------------------------------------------------------------
 class KarsanJirsa:
     """The original Concrete04"""
-    def __init__(self, c, etu, beta):
-        self.c, self.etu, self.beta = c, etu, beta
-        self.emin = self.emax = self.eend = self.e = self.s = 0.0
+    def __init__(self, c, ft, etu, beta):
+        self.c, self.ft, self.etu, self.beta = c, ft, etu, beta
+        self.emin = self.emax = self.eend = self.e = 0.0
         self.k = self.kt = c[3]
 
     def go(self, e):
-        fc, ec, ecu, Ec, ft = self.c
+        """Stress and tangent"""
+        fc, ec, ecu, Ec, _ = self.c
         de, self.e = e - self.e, e
-        if e > 0.0 or (e == 0.0 and de > 0.0):
+        if e > 0.0:
+            if self.ft == 0.0:
+                return 0.0, 0.0
             if de <= 0.0 or e < self.emax:
-                self.s = self.kt * e
+                return self.kt * e, self.kt
+            self.emax = e
+            et = self.ft / Ec
+            if e <= et:
+                s, k = Ec * e, Ec
+            elif e > self.etu:
+                s = k = 0.0
             else:
-                self.emax = e
-                et = ft / Ec
-                self.s = Ec * e if e <= et else 0.0 if e > self.etu else ft * self.beta ** ((e - et) / (self.etu - et))
-                self.kt = self.s / e
-        elif de <= 0.0 and e <= self.emin:
+                s = self.ft * self.beta ** ((e - et) / (self.etu - et))
+                k = s * math.log(self.beta) / (self.etu - et)
+            self.kt = s / e
+            return s, k
+        if de <= 0.0 and e <= self.emin:
             self.emin = e
             r, x = Ec / (Ec - fc / ec), -e / ec
-            self.s = -fc * x * r / (r - 1 + x ** r) if e >= -ecu else 0.0
+            s = k = 0.0
+            if e >= -ecu:
+                d = r - 1 + x ** r
+                s, k = -fc * x * r / d, fc / ec * r * (r - 1) * (1 - x ** r) / d ** 2
             x = min(x, ecu / ec)
             ratio = 0.145 * x * x + 0.13 * x if x < 2 else 0.707 * (x - 2) + 0.834
-            length = min(e + ratio * ec, self.s / Ec)
-            self.eend, self.k = e - length, self.s / length
-        else:
-            self.s = self.k * min(0.0, e - self.eend)
-        return self.s
+            length = min(e + ratio * ec, s / Ec)
+            self.eend, self.k = e - length, s / length
+            return s, k
+        return (self.k * (e - self.eend), self.k) if e < self.eend else (0.0, 0.0)
 
 
 @pytest.mark.parametrize("options", [(), ("-cyclic", "KarsanJirsa")])
-def test_original_rules_are_unchanged(options):
+@pytest.mark.parametrize("tension", ["none", "zero", "brittle", "softening", "beta"])
+def test_original_rules_are_unchanged(tension, options):
+    """Stress and tangent, also after crushing"""
     rng = random.Random(21)
     for c in CONCRETES:
+        fc, ec, ecu, Ec, ft = c
+        args = {"none": (), "zero": (0.0, 0.0), "brittle": (ft, 0.0), "softening": (ft, 0.001),
+                "beta": (ft, 0.001, 0.4)}[tension]
         ops.wipe()
-        material(c, 0.001, 0.1, options)
-        ref = KarsanJirsa(c, 0.001, 0.1)
+        ops.uniaxialMaterial("Concrete04", 1, -fc, -ec, -ecu, Ec, *args, *options)
+        ops.testUniaxialMaterial(1)
+        ref = KarsanJirsa(c, *(args + (0.0, 0.0, 0.1)[len(args):]))
         for _ in range(500):
-            e = _random_strain(rng, c)
-            assert point(e) == pytest.approx(ref.go(e), rel=1e-9, abs=1e-9)
+            e = -rng.uniform(-0.3, min(3.5, 1.02 * ecu / ec)) * ec
+            s, k = ref.go(e)
+            assert point(e) == pytest.approx(s, rel=1e-9, abs=1e-9)
+            assert ops.getTangent() == pytest.approx(k, rel=1e-9, abs=1e-9 * Ec)
 
 
 NUMBERS = (-30.0, -0.002, -0.01, 30000.0)
@@ -579,6 +662,15 @@ def test_valid_input(args):
 def test_invalid_input(args):
     with pytest.raises(Exception):
         ops.uniaxialMaterial("Concrete04", 1, *args)
+
+
+@pytest.mark.parametrize("value", [math.nan, math.inf, -math.inf])
+@pytest.mark.parametrize("i", range(7))
+def test_values_must_be_finite(i, value):
+    args = [-30.0, -0.002, -0.01, 30000.0, 2.0, 0.001, 0.1]
+    args[i] = value
+    with pytest.raises(Exception):
+        ops.uniaxialMaterial("Concrete04", 1, *args, *RULE)
 
 
 # the material of the web page (ksi) and concretes of this file: concrete, etu, amplitude, mean strain
