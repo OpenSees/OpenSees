@@ -50,6 +50,11 @@ void* OPS_ElasticSection2d()
 	return 0;
     }
 
+    if (numArgs == 5) {
+      opserr << "WARNING: give both G and alphaY, or none of them: ElasticSection" << endln;
+      return 0;
+    }
+
     bool isShear = numArgs >= 6 ? true : false; // Either 6 or 4
     
     // get tag

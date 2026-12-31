@@ -1,9 +1,10 @@
-"""Input of the 3D elastic sections: product of inertia and shear shape factors.
+"""Input of the elastic sections: product of inertia and shear shape factors.
 
 -Izy can stand anywhere after the tag. It was accepted only at the end; in front
 of alphaY and alphaZ the command failed. Izy^2 < Iz Iy is required, otherwise the
 bending stiffness is not positive definite. alphaY without alphaZ is an error; it
-was ignored, and the section had no shear flexibility.
+was ignored, and the section had no shear flexibility. The same holds for G without
+alphaY in 2D.
 
 Cantilever with a tip load P in y. With D = Iz Iy - Izy^2 and one shear stiffness
 alpha G A for both directions:
@@ -104,6 +105,40 @@ def test_wrong_input_is_rejected(case):
     ops.wipe()
 
 
+@pytest.mark.parametrize("shear", [False, True])
+def test_2d(shear):
+    ops.wipe()
+    ops.model("basic", "-ndm", 2, "-ndf", 3)
+    ops.node(1, 0.0, 0.0)
+    ops.node(2, L, 0.0)
+    ops.fix(1, 1, 1, 1)
+    ops.section("Elastic", 1, E, A, IZ, *([G, ALPHA] if shear else []))
+    ops.geomTransf("Linear", 1)
+    ops.beamIntegration("Lobatto", 1, 1, 3)
+    ops.element("forceBeamColumn", 1, 1, 2, 1, 1)
+    ops.timeSeries("Linear", 1)
+    ops.pattern("Plain", 1, 1)
+    ops.load(2, 0.0, P, 0.0)
+    ops.constraints("Plain")
+    ops.numberer("Plain")
+    ops.system("FullGeneral")
+    ops.algorithm("Linear")
+    ops.integrator("LoadControl", 1.0)
+    ops.analysis("Static")
+    assert ops.analyze(1) == 0
+    uy = P * L**3 / (3.0 * E * IZ) + (P * L / (ALPHA * G * A) if shear else 0.0)
+    assert ops.nodeDisp(2, 2) == pytest.approx(uy, rel=1e-9)
+    ops.wipe()
+
+
+def test_2d_shear_modulus_without_alpha_is_rejected():
+    ops.wipe()
+    ops.model("basic", "-ndm", 2, "-ndf", 3)
+    with pytest.raises(Exception):
+        ops.section("Elastic", 1, E, A, IZ, G)
+    ops.wipe()
+
+
 @pytest.mark.skipif(not EXECUTABLE, reason="set OPENSEES_TCL to test the Tcl executable")
 def test_tcl(tmp_path):
     lines = ["model basic -ndm 3 -ndf 6"]
@@ -122,6 +157,8 @@ def test_tcl(tmp_path):
     for args in REJECTED.values():
         lines += ["wipe", "model basic -ndm 3 -ndf 6",
                   f'puts "REJECTED [catch {{section Elastic {" ".join(map(str, args))}}}]"']
+    lines += ["wipe", "model basic -ndm 2 -ndf 3",
+              f'puts "REJECTED [catch {{section Elastic 1 {E} {A} {IZ} {G}}}]"']
     script = tmp_path / "izy.tcl"
     script.write_text("\n".join(lines) + "\nexit\n")
     run = subprocess.run([EXECUTABLE, str(script)], capture_output=True, text=True, timeout=60)
@@ -132,4 +169,4 @@ def test_tcl(tmp_path):
         expected_uy, expected_uz = expected(izy, shear)
         assert float(uy) == pytest.approx(expected_uy, rel=1e-4)
         assert abs(float(uz)) == pytest.approx(expected_uz, rel=1e-4, abs=1e-12)
-    assert [line for line in output if line.startswith("REJECTED")] == ["REJECTED 1"] * len(REJECTED)
+    assert [line for line in output if line.startswith("REJECTED")] == ["REJECTED 1"] * (len(REJECTED) + 1)
