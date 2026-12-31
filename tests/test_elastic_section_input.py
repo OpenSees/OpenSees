@@ -1,8 +1,7 @@
 """Input of the elastic sections: product of inertia and shear shape factors.
 
--Izy is given after the required arguments (tag, E, A, Iz, Iy, G, J), before or after
-alphaY and alphaZ. It was accepted only at the end; in front of alphaY and alphaZ the
-command failed. Izy^2 < Iz Iy is required, otherwise the
+-Izy is the last argument, after the required ones (tag, E, A, Iz, Iy, G, J) and after
+alphaY and alphaZ if they are given. Any other position is an error. Izy^2 < Iz Iy is required, otherwise the
 bending stiffness is not positive definite. alphaY without alphaZ is an error; it
 was ignored, and the section had no shear flexibility. The same holds for G without
 alphaY in 2D.
@@ -39,17 +38,19 @@ ACCEPTED = {
     "no Izy, shear": (BASE + SHEAR, 0.0, True),
     "Izy": (BASE + OPTION, IZY, False),
     "Izy after alpha": (BASE + SHEAR + OPTION, IZY, True),
-    "Izy before alpha": (BASE + OPTION + SHEAR, IZY, True),
-    "negative Izy before alpha": (BASE + ["-Izy", -IZY] + SHEAR, -IZY, True),
-    "Izy close to the limit": (BASE + ["-Izy", 0.99 * LIMIT] + SHEAR, 0.99 * LIMIT, True),
-    "Izy = 0": (BASE + ["-Izy", 0.0] + SHEAR, 0.0, True),
-    "Ixy before alpha": (BASE + ["-Ixy", IZY] + SHEAR, IZY, True),
+    "negative Izy": (BASE + SHEAR + ["-Izy", -IZY], -IZY, True),
+    "Izy close to the limit": (BASE + SHEAR + ["-Izy", 0.99 * LIMIT], 0.99 * LIMIT, True),
+    "Izy = 0": (BASE + SHEAR + ["-Izy", 0.0], 0.0, True),
+    "Ixy": (BASE + ["-Ixy", IZY], IZY, False),
     "Ixy after alpha": (BASE + SHEAR + ["-Ixy", IZY], IZY, True),
 }
 REJECTED = {
     "no value": BASE + ["-Izy"],
-    "no value before alpha": BASE + ["-Izy", "alphaY"] + SHEAR,
-    "given twice": BASE + OPTION + SHEAR + OPTION,
+    "no value after alpha": BASE + SHEAR + ["-Izy"],
+    "value is not a number": BASE + ["-Izy", "alphaY"],
+    "given twice": BASE + SHEAR + OPTION + OPTION,
+    "Izy before alpha": BASE + OPTION + SHEAR,
+    "Ixy before alpha": BASE + ["-Ixy", IZY] + SHEAR,
     "J is missing": BASE[:6] + OPTION,
     "Izy after the tag": BASE[:1] + OPTION + BASE[1:],
     "Izy after the tag, shear": BASE[:1] + OPTION + BASE[1:] + SHEAR,
@@ -60,7 +61,10 @@ REJECTED = {
     "only alphaY": BASE + [ALPHA],
     "only alphaY, then Izy": BASE + [ALPHA] + OPTION,
     "Izy, then only alphaY": BASE + OPTION + [ALPHA],
-    "unknown option": BASE + ["-Iyz", IZY] + SHEAR,
+    "unknown option": BASE + ["-Iyz", IZY],
+    "unknown option after alpha": BASE + SHEAR + ["-Iyz", IZY],
+    "third number after J": BASE + SHEAR + [ALPHA],
+    "number after Izy": BASE + SHEAR + OPTION + [ALPHA],
 }
 
 

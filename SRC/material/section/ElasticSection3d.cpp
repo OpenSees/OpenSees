@@ -63,26 +63,14 @@ void* OPS_ElasticSection3d()
       return 0;
     }
 
-    // Optional arguments: <alphaY alphaZ> <-Izy Izy>, in either order
+    // Optional arguments: <alphaY alphaZ> <-Izy Izy>, in this order
     bool isShear = false;
-    bool isIzy = false;
     double Izy = 0.0;
-    while (OPS_GetNumRemainingInputArgs() > 0) {
-      std::string type = OPS_GetString();
-      if (type == "-Izy" || type == "-Ixy") {
-	if (isIzy) {
-	  opserr << "WARNING: Izy given more than once: ElasticSection " << tag << endln;
-	  return 0;
-	}
-	numData = 1;
-	if (OPS_GetNumRemainingInputArgs() < 1 || OPS_GetDoubleInput(&numData, &Izy) < 0) {
-	  opserr << "WARNING: failed to get Izy: ElasticSection " << tag << endln;
-	  return 0;
-	}
-	isIzy = true;
-      }
-      else if (!isShear) {
-	// not an option, go back and read alphaY and alphaZ
+    std::string type;
+    if (OPS_GetNumRemainingInputArgs() > 0) {
+      type = OPS_GetString();
+      if (type != "-Izy" && type != "-Ixy") {
+	// not the option, go back and read alphaY and alphaZ
 	OPS_ResetCurrentInputArg(-1);
 	numData = 2;
 	if (OPS_GetNumRemainingInputArgs() < 2 || OPS_GetDoubleInput(&numData,&data[6]) < 0) {
@@ -90,7 +78,21 @@ void* OPS_ElasticSection3d()
 	  return 0;
 	}
 	isShear = true;
+	type = OPS_GetNumRemainingInputArgs() > 0 ? OPS_GetString() : "";
       }
+    }
+    if (type == "-Izy" || type == "-Ixy") {
+      numData = 1;
+      if (OPS_GetNumRemainingInputArgs() < 1 || OPS_GetDoubleInput(&numData, &Izy) < 0) {
+	opserr << "WARNING: failed to get Izy: ElasticSection " << tag << endln;
+	return 0;
+      }
+      type = "";
+    }
+    if (type != "" || OPS_GetNumRemainingInputArgs() > 0) {
+      opserr << "WARNING: too many arguments or wrong order, want: section Elastic tag? E? A? Iz? Iy? G? J? <alphaY? alphaZ?> <-Izy Izy?>: ElasticSection "
+	     << tag << endln;
+      return 0;
     }
 
     // The bending stiffness must be positive definite
