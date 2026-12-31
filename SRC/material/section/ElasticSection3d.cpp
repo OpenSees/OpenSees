@@ -77,6 +77,11 @@ void* OPS_ElasticSection3d()
       return 0;
     }
 
+    if (numValues == 8) {
+      opserr << "WARNING: give both alphaY and alphaZ, or none of them: ElasticSection" << endln;
+      return 0;
+    }
+
     bool isShear = numValues >= 9 ? true : false; // Either 9 or 7
 
     // get tag
@@ -101,6 +106,12 @@ void* OPS_ElasticSection3d()
 	opserr << "ERROR reading inputs: ElasticSection" << endln;
 	return 0;
       }
+    }
+
+    // The bending stiffness must be positive definite
+    if (izyArg >= 0 && Izy != 0.0 && !(Izy*Izy < data[2]*data[3])) {
+      opserr << "WARNING: Izy^2 must be smaller than Iz*Iy: ElasticSection " << tag << endln;
+      return 0;
     }
 
     if (isShear) {

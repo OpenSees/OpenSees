@@ -1,7 +1,9 @@
-"""Product of inertia of the 3D elastic sections: position of -Izy in the command.
+"""Input of the 3D elastic sections: product of inertia and shear shape factors.
 
 -Izy can stand anywhere after the tag. It was accepted only at the end; in front
-of alphaY and alphaZ the command failed.
+of alphaY and alphaZ the command failed. Izy^2 < Iz Iy is required, otherwise the
+bending stiffness is not positive definite. alphaY without alphaZ is an error; it
+was ignored, and the section had no shear flexibility.
 
 Cantilever with a tip load P in y. With D = Iz Iy - Izy^2 and one shear stiffness
 alpha G A for both directions:
@@ -22,6 +24,7 @@ EXECUTABLE = os.environ.get("OPENSEES_TCL")
 
 E, A, IZ, IY, G, J, IZY = 2.0e8, 0.01, 2.0e-4, 1.0e-4, 8.0e7, 1.0e-5, 5.0e-5
 ALPHA = 0.8
+LIMIT = (IZ * IY) ** 0.5
 L, P = 3.0, 10.0
 
 BASE = [1, E, A, IZ, IY, G, J]
@@ -39,6 +42,8 @@ ACCEPTED = {
     "Izy after the tag": (BASE[:1] + OPTION + BASE[1:] + SHEAR, IZY, True),
     "Izy before J": (BASE[:6] + OPTION + BASE[6:], IZY, False),
     "negative Izy before alpha": (BASE + ["-Izy", -IZY] + SHEAR, -IZY, True),
+    "Izy close to the limit": (BASE + ["-Izy", 0.99 * LIMIT] + SHEAR, 0.99 * LIMIT, True),
+    "Izy = 0": (BASE + ["-Izy", 0.0] + SHEAR, 0.0, True),
     "Ixy before alpha": (BASE + ["-Ixy", IZY] + SHEAR, IZY, True),
 }
 REJECTED = {
@@ -46,6 +51,11 @@ REJECTED = {
     "no value before alpha": BASE + ["-Izy", "alphaY"] + SHEAR,
     "given twice": BASE + OPTION + SHEAR + OPTION,
     "J is missing": BASE[:6] + OPTION,
+    "Izy above the limit": BASE + ["-Izy", 1.01 * LIMIT],
+    "Izy below the negative limit": BASE + SHEAR + ["-Izy", -1.01 * LIMIT],
+    "only alphaY": BASE + [ALPHA],
+    "only alphaY, then Izy": BASE + [ALPHA] + OPTION,
+    "Izy, then only alphaY": BASE + OPTION + [ALPHA],
     "unknown option": BASE + ["-Iyz", IZY] + SHEAR,
 }
 
