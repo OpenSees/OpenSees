@@ -1,10 +1,10 @@
 """Input of the elastic sections: product of inertia and shear shape factors.
 
 -Izy is the last argument, after the required ones (tag, E, A, Iz, Iy, G, J) and after
-alphaY and alphaZ if they are given. Any other position is an error. Izy^2 < Iz Iy is required, otherwise the
-bending stiffness is not positive definite. alphaY without alphaZ is an error; it
-was ignored, and the section had no shear flexibility. The same holds for G without
-alphaY in 2D.
+alphaY and alphaZ if they are given. Any other position is an error. alphaY without
+alphaZ is an error; it was ignored, and the section had no shear flexibility. The same
+holds for G without alphaY in 2D. The constructors report Izy^2 >= Iz Iy, for which the
+bending stiffness is not positive definite.
 
 Cantilever with a tip load P in y. With D = Iz Iy - Izy^2 and one shear stiffness
 alpha G A for both directions:
@@ -56,8 +56,6 @@ REJECTED = {
     "Izy after the tag, shear": BASE[:1] + OPTION + BASE[1:] + SHEAR,
     "Izy before J": BASE[:6] + OPTION + BASE[6:],
     "Izy between alphas": BASE + [ALPHA] + OPTION + [ALPHA],
-    "Izy above the limit": BASE + ["-Izy", 1.01 * LIMIT],
-    "Izy below the negative limit": BASE + SHEAR + ["-Izy", -1.01 * LIMIT],
     "only alphaY": BASE + [ALPHA],
     "only alphaY, then Izy": BASE + [ALPHA] + OPTION,
     "Izy, then only alphaY": BASE + OPTION + [ALPHA],
@@ -65,6 +63,17 @@ REJECTED = {
     "unknown option after alpha": BASE + SHEAR + ["-Iyz", IZY],
     "third number after J": BASE + SHEAR + [ALPHA],
     "number after Izy": BASE + SHEAR + OPTION + [ALPHA],
+}
+# the section is defined, its constructor reports the bending stiffness
+MESSAGE = "bending stiffness is not positive definite"
+EQUAL = [1, E, A, 1.0e-4, 1.0e-4, G, J]
+REPORTED = {
+    "Izy above the limit": BASE + ["-Izy", 1.01 * LIMIT],
+    "Izy above the limit, shear": BASE + SHEAR + ["-Izy", 1.01 * LIMIT],
+    "Izy below the negative limit": BASE + ["-Izy", -1.01 * LIMIT],
+    "Izy below the negative limit, shear": BASE + SHEAR + ["-Izy", -1.01 * LIMIT],
+    "Izy at the limit": EQUAL + ["-Izy", 1.0e-4],
+    "Izy at the limit, shear": EQUAL + SHEAR + ["-Izy", 1.0e-4],
 }
 
 
@@ -110,6 +119,28 @@ def test_wrong_input_is_rejected(case):
     with pytest.raises(Exception):
         ops.section("Elastic", *REJECTED[case])
     ops.wipe()
+
+
+def messages(args, capfd):
+    ops.wipe()
+    ops.model("basic", "-ndm", 3, "-ndf", 6)
+    capfd.readouterr()
+    ops.section("Elastic", *args)
+    err = capfd.readouterr().err
+    ops.wipe()
+    return err
+
+
+@pytest.mark.parametrize("case", REPORTED)
+def test_constructor_reports_indefinite_bending_stiffness(case, capfd):
+    err = messages(REPORTED[case], capfd)
+    name = "ElasticShearSection3d" if len(REPORTED[case]) == 11 else "ElasticSection3d"
+    assert MESSAGE in err and f"{name}::{name}" in err
+
+
+@pytest.mark.parametrize("case", ACCEPTED)
+def test_no_message_for_admissible_input(case, capfd):
+    assert MESSAGE not in messages(ACCEPTED[case][0], capfd)
 
 
 @pytest.mark.parametrize("shear", [False, True])
@@ -164,6 +195,9 @@ def test_tcl(tmp_path):
     for args in REJECTED.values():
         lines += ["wipe", "model basic -ndm 3 -ndf 6",
                   f'puts "REJECTED [catch {{section Elastic {" ".join(map(str, args))}}}]"']
+    for args in REPORTED.values():
+        lines += ["wipe", "model basic -ndm 3 -ndf 6",
+                  f'puts "REPORTED [catch {{section Elastic {" ".join(map(str, args))}}}]"']
     lines += ["wipe", "model basic -ndm 2 -ndf 3",
               f'puts "REJECTED [catch {{section Elastic 1 {E} {A} {IZ} {G}}}]"']
     script = tmp_path / "izy.tcl"
@@ -177,3 +211,5 @@ def test_tcl(tmp_path):
         assert float(uy) == pytest.approx(expected_uy, rel=1e-4)
         assert abs(float(uz)) == pytest.approx(expected_uz, rel=1e-4, abs=1e-12)
     assert [line for line in output if line.startswith("REJECTED")] == ["REJECTED 1"] * (len(REJECTED) + 1)
+    assert [line for line in output if line.startswith("REPORTED")] == ["REPORTED 0"] * len(REPORTED)
+    assert sum(MESSAGE in line for line in output) == len(REPORTED)

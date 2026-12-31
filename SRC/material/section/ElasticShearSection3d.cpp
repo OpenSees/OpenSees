@@ -93,6 +93,10 @@ ElasticShearSection3d::ElasticShearSection3d
       opserr << "ElasticShearSection3d::ElasticShearSection3d -- Input alphaZ <= 0.0\n";
     }
 
+    if (Izy != 0.0 && Izy*Izy >= Iz*Iy)  {
+      opserr << "ElasticShearSection3d::ElasticShearSection3d -- Input Izy^2 >= Iz*Iy, bending stiffness is not positive definite\n";
+    }
+
 	if (code(0) != SECTION_RESPONSE_P) {
 	code(0) = SECTION_RESPONSE_P;	// P is the first quantity
 	code(1) = SECTION_RESPONSE_MZ;	// Mz is the second

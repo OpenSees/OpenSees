@@ -95,12 +95,6 @@ void* OPS_ElasticSection3d()
       return 0;
     }
 
-    // The bending stiffness must be positive definite
-    if (Izy != 0.0 && !(Izy*Izy < data[2]*data[3])) {
-      opserr << "WARNING: Izy^2 must be smaller than Iz*Iy: ElasticSection " << tag << endln;
-      return 0;
-    }
-
     if (isShear) {
       return new ElasticShearSection3d(tag,data[0],data[1],data[2],
 				       data[3],data[4],data[5],data[6],data[7],Izy);      
@@ -151,6 +145,10 @@ ElasticSection3d::ElasticSection3d
   
   if (J <= 0.0)  {
     //opserr << "ElasticSection3d::ElasticSection3d -- Input J <= 0.0\n";
+  }
+
+  if (Izy != 0.0 && Izy*Izy >= Iz*Iy)  {
+    opserr << "ElasticSection3d::ElasticSection3d -- Input Izy^2 >= Iz*Iy, bending stiffness is not positive definite\n";
   }
   
   if (code(0) != SECTION_RESPONSE_P) {
