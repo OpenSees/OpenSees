@@ -484,7 +484,9 @@ int TripleFrictionPendulum::update()
     // vertical force for computing friction
     if (Fvert >= 0.0) {
         Kvert = theMaterials[0]->getInitialTangent();
-        if (Fvert > Kvert*DBL_EPSILON) {
+        // a no-tension material gives zero force after uplift, so the
+        // deformation needs to be checked as well
+        if (Fvert > Kvert*DBL_EPSILON || Dz > 0.0) {
             theMaterials[0]->setTrialStrain(DzOld, 0.0);
             Kvert = Kvt;
         }
@@ -502,13 +504,12 @@ int TripleFrictionPendulum::update()
     q1 = q1pr; q3 = q3pr; q5 = q5pr;
     ep1tmp = ep1pr; ep3tmp = ep3pr; ep5tmp = ep5pr;
     q1tmp = q1pr; q3tmp = q3pr; q5tmp = q5pr;
-    Vector ErrDisp = dusub;
     
     // averaging vertical force
     Wavg = (Wpr + Wcr)/2.0;
     
     // get coefficients of friction
-    double Fy1cr, Fy3cr, Fy5cr, dFy1, dFy3, dFy5;
+    double Fy1cr, Fy3cr, Fy5cr;
     theFrnMdls[0]->setTrial(Wavg, v1Fact*Vel1Avg);
     theFrnMdls[1]->setTrial(Wavg, v3Fact*Vel3Avg);
     theFrnMdls[2]->setTrial(Wavg, v5Fact*Vel5Avg);
@@ -516,38 +517,20 @@ int TripleFrictionPendulum::update()
     Fy3cr = theFrnMdls[1]->getFrictionCoeff();
     Fy5cr = theFrnMdls[2]->getFrictionCoeff();
     
-    dFy1 = Fy1cr - Fy1pr; dFy3 = Fy3cr - Fy3pr; dFy5 = Fy5cr - Fy5pr;
-    Fy1 = Fy1pr; Fy3 = Fy3pr; Fy5 = Fy5pr;
+    // the incremental displacement can be of the order of round-off, so the
+    // relative tolerance needs a lower bound
+    if (Tol < 1.0E-9*Uy)
+        Tol = 1.0E-9*Uy;
     
-    int nDiv = 0; int nWhileIter = 0;
-    double TolOriginal = Tol;
-    while ((nDiv < 10) && (ErrDisp.Norm() > TolOriginal)) {
-        Fy1 = Fy1 + dFy1; Fy3 = Fy3 + dFy3; Fy5 = Fy5 + dFy5;
+    if (dusub.Norm() > 0.0) {
+        Fy1 = Fy1cr; Fy3 = Fy3cr; Fy5 = Fy5cr;
         TFPElement(Conv, ep1tmp, ep3tmp, ep5tmp, q1tmp, q3tmp, q5tmp, K, f, k12, k34, k56, d1, d3, d5, ep1, ep3, ep5, q1, q3, q5, u, dusub, Fy1, Fy3, Fy5, E1, E3, E5, H1, H3, H5, E2, E4, E6, Gap2, Gap4, Gap6, Tol, Niter);
-        if ((!Conv) && (nDiv < 7)){
-            u(0) = uNd2(0) - uNd1(0);
-            u(1) = uNd2(1) - uNd1(1);
-            dFy1 /= 2.0; dFy3 /= 2.0; dFy5 /= 2.0;
-            Fy1 = Fy1pr; Fy3 = Fy3pr; Fy5 = Fy5pr;
-            K = Kpr;
-            f = fpr;
-            k12 = k12pr; k34 = k34pr; k56 = k56pr;
-            d1 = d1pr; d3 = d3pr; d5 = d5pr;
-            ep1 = ep1pr; ep3 = ep3pr; ep5 = ep5pr;
-            q1 = q1pr; q3 = q3pr; q5 = q5pr;
-            dusub /= 2.0;
-            nDiv++;
-            nWhileIter = 0;
-        } else {
-            if (nWhileIter >= pow(2.0, nDiv)) {
-                break;
-            }
-            ep1 = ep1tmp; ep3 = ep3tmp; ep5 = ep5tmp;
-            q1 = q1tmp; q3 = q3tmp; q5 = q5tmp;
-            u += dusub;
-            ErrDisp(0) = utrial(0) - u(0);
-            ErrDisp(1) = utrial(1) - u(1);
-            nWhileIter++;
+        // plain Newton can cycle between sliding, sticking and restrainer
+        // contact; in that case use the globally convergent solution
+        if (!Conv && EnergyMinimization(utrial, Tol) != 0) {
+            opserr << "WARNING: TripleFrictionPendulum::update() - element: "
+                << this->getTag() << " - internal equilibrium not found.\n";
+            return -1;
         }
         v1 = (1.0/ops_Dt)*(d1 - d1pr);
         v3 = (1.0/ops_Dt)*(d3 - d3pr);
@@ -555,11 +538,6 @@ int TripleFrictionPendulum::update()
         Vel1Avg = v1.Norm();
         Vel3Avg = v3.Norm();
         Vel5Avg = v5.Norm();
-    }
-    if (nDiv == 10) {
-        if ((!Conv) || (Tol < ErrDisp.Norm())) {
-            opserr << "Warning: isolator " << this->getTag() << " has not converged, ErrDisp = "<< ErrDisp << endln;
-        }
     }
     
     // 3) get moment and stiffness about vertical direction
@@ -640,18 +618,19 @@ const Matrix& TripleFrictionPendulum::getInitialStiff()
 
 const Matrix& TripleFrictionPendulum::getDamp()
 {
-    // zero the matrix
-    eleD.Zero();
+    // Rayleigh damping: getResistingForceIncInertia() of the base class adds
+    // these forces, so they have to be in the damping matrix as well
+    eleD = this->Element::getDamp();
     
     // add damping tangent from materials
-    eleD(2,2) = eleD(8,8) = theMaterials[0]->getDampTangent();
-    eleD(2,8) = eleD(8,2) = -eleD(2,2);
-    eleD(3,3) = eleD(9,9) = theMaterials[2]->getDampTangent();
-    eleD(3,9) = eleD(9,3) = -eleD(3,3);
-    eleD(4,4) = eleD(10,10) = theMaterials[3]->getDampTangent();
-    eleD(4,10) = eleD(10,4) = -eleD(4,4);
-    eleD(5,5) = eleD(11,11) = theMaterials[1]->getDampTangent();
-    eleD(5,11) = eleD(11,5) = -eleD(5,5);
+    const int dir[4] = {2, 3, 4, 5}, mat[4] = {0, 2, 3, 1};
+    for (int i=0; i<4; i++) {
+        double c = theMaterials[mat[i]]->getDampTangent();
+        eleD(dir[i],dir[i]) += c;
+        eleD(dir[i]+6,dir[i]+6) += c;
+        eleD(dir[i],dir[i]+6) -= c;
+        eleD(dir[i]+6,dir[i]) -= c;
+    }
     
     return eleD;
 }
@@ -677,9 +656,12 @@ const Vector& TripleFrictionPendulum::getResistingForce()
     Mx = -Fvert*Dy + eleR(7)*Hisolator;
     My = Fvert*Dx - eleR(6)*Hisolator;
     Mz = eleR(6)*Dy - eleR(7)*Dx;
-    eleR(3) = eleR(9) = TorqX + Mx/2;
-    eleR(4) = eleR(10)= TorqY + My/2;
-    eleR(5) = eleR(11)= TorqZ + Mz/2;
+    eleR(3) = -TorqX + Mx/2;
+    eleR(9) = TorqX + Mx/2;
+    eleR(4) = -TorqY + My/2;
+    eleR(10) = TorqY + My/2;
+    eleR(5) = -TorqZ + Mz/2;
+    eleR(11) = TorqZ + Mz/2;
     eleR(2) = -Fvert;
     eleR(8) = Fvert;
     
@@ -1366,4 +1348,126 @@ void TripleFrictionPendulum::StiffnessForm(Matrix &K, Matrix k12, Matrix k34, Ma
             K(i,j) = Ktmp2(i+2,j+2);
         }
     }
+}
+
+
+void TripleFrictionPendulum::PairForce(const double *d, double Fyi, double Ei, double Hi, double Ej, double Gapj, const Vector &epi, const Vector &qi, double *fi, double *ki, double *epn, double *qn)
+{
+    // force and stiffness of one sliding pair (bidirectional plasticity with
+    // kinematic hardening) in parallel with its displacement restrainer
+    double fx = Ei*(d[0] - epi(0)), fy = Ei*(d[1] - epi(1));
+    double xx = fx - qi(0), xy = fy - qi(1);
+    double n = sqrt(xx*xx + xy*xy);
+    epn[0] = epi(0); epn[1] = epi(1);
+    qn[0] = qi(0); qn[1] = qi(1);
+    ki[0] = ki[2] = Ei; ki[1] = 0.0;
+    if (n > Fyi) {
+        double dlam = (n - Fyi)/(Ei + Hi);
+        double nx = xx/n, ny = xy/n;
+        double B = Ei*Ei*dlam/n, A = Ei*Ei/(Ei + Hi);
+        fx -= Ei*dlam*nx; fy -= Ei*dlam*ny;
+        ki[0] = Ei - B + (B - A)*nx*nx;
+        ki[1] = (B - A)*nx*ny;
+        ki[2] = Ei - B + (B - A)*ny*ny;
+        epn[0] += dlam*nx; epn[1] += dlam*ny;
+        qn[0] += Hi*dlam*nx; qn[1] += Hi*dlam*ny;
+    }
+    double r = sqrt(d[0]*d[0] + d[1]*d[1]);
+    if (r > Gapj) {
+        double cs = d[0]/r, sn = d[1]/r;
+        fx += Ej*(r - Gapj)*cs; fy += Ej*(r - Gapj)*sn;
+        ki[0] += Ej*(1.0 - Gapj/r*sn*sn);
+        ki[1] += Ej*Gapj/r*sn*cs;
+        ki[2] += Ej*(1.0 - Gapj/r*cs*cs);
+    }
+    fi[0] = fx; fi[1] = fy;
+}
+
+
+int TripleFrictionPendulum::EnergyMinimization(const Vector &utrial, double Tol)
+{
+    // The displacements of the three pairs in series minimize a convex function
+    // (sum of the incremental energies) subject to d1 + d3 + d5 = utrial, so
+    // Newton's method with a line search converges from any starting point.
+    const double Fy[3] = {Fy1, Fy3, Fy5}, E[3] = {E1, E3, E5}, H[3] = {H1, H3, H5};
+    const double Eg[3] = {E2, E4, E6}, Gap[3] = {Gap2, Gap4, Gap6};
+    const Vector *ep[3] = {&ep1pr, &ep3pr, &ep5pr}, *q[3] = {&q1pr, &q3pr, &q5pr};
+    double x[4], xn[4], g[4], gn[4], dx[4], d[3][2], fi[3][2], ki[3][3], epn[3][2], qn[3][2];
+    double tolF = E1*Tol;
+    
+    for (int j=0; j<2; j++) {
+        double r = (utrial(j) - d1pr(j) - d3pr(j) - d5pr(j))/3.0;
+        x[j] = d1pr(j) + r;
+        x[j+2] = d3pr(j) + r;
+    }
+    
+    // gradient and state for given displacements of the first two pairs
+    #define TFP_EVAL(y, grad) \
+        for (int j=0; j<2; j++) { d[0][j] = y[j]; d[1][j] = y[j+2]; d[2][j] = utrial(j) - y[j] - y[j+2]; } \
+        for (int i=0; i<3; i++) PairForce(d[i], Fy[i], E[i], H[i], Eg[i], Gap[i], *ep[i], *q[i], fi[i], ki[i], epn[i], qn[i]); \
+        gmax = 0.0; \
+        for (int j=0; j<2; j++) { grad[j] = fi[0][j] - fi[2][j]; grad[j+2] = fi[1][j] - fi[2][j]; } \
+        for (int j=0; j<4; j++) gmax = fmax(gmax, fabs(grad[j]));
+    
+    double gmax;
+    TFP_EVAL(x, g)
+    int iter = 0;
+    while (gmax > tolF) {
+        if (++iter > 100 || !(gmax < DBL_MAX))
+            return -1;
+        double A[4][5];
+        for (int a=0; a<2; a++)
+            for (int b=0; b<2; b++) {
+                A[a][b] = ki[0][a+b] + ki[2][a+b];
+                A[a+2][b+2] = ki[1][a+b] + ki[2][a+b];
+                A[a][b+2] = A[a+2][b] = ki[2][a+b];
+            }
+        for (int a=0; a<4; a++) A[a][4] = -g[a];
+        // the matrix is symmetric and positive definite: no pivoting required
+        for (int a=0; a<4; a++)
+            for (int b=a+1; b<4; b++) {
+                double m = A[b][a]/A[a][a];
+                for (int c=a; c<5; c++) A[b][c] -= m*A[a][c];
+            }
+        for (int a=3; a>=0; a--) {
+            dx[a] = A[a][4];
+            for (int c=a+1; c<4; c++) dx[a] -= A[a][c]*dx[c];
+            dx[a] /= A[a][a];
+        }
+        // line search: the slope along dx increases monotonically because the
+        // function is convex, so its zero can be bracketed
+        double slope0 = 0.0, s = 1.0, sLow = 0.0, sHigh = -1.0;
+        for (int a=0; a<4; a++) slope0 += g[a]*dx[a];
+        double slopeLow = slope0, slopeHigh = 0.0;
+        for (int k=0; k<60; k++) {
+            for (int a=0; a<4; a++) xn[a] = x[a] + s*dx[a];
+            TFP_EVAL(xn, gn)
+            double slope = 0.0;
+            for (int a=0; a<4; a++) slope += gn[a]*dx[a];
+            if ((slope <= 0.0 && sHigh < 0.0) || fabs(slope) <= 0.1*fabs(slope0))
+                break;
+            if (slope > 0.0) {
+                sHigh = s; slopeHigh = slope;
+            } else {
+                sLow = s; slopeLow = slope;
+            }
+            double ratio = -slopeLow/(slopeHigh - slopeLow);
+            s = sLow + (sHigh - sLow)*fmin(fmax(ratio, 0.1), 0.9);
+        }
+        for (int a=0; a<4; a++) { x[a] = xn[a]; g[a] = gn[a]; }
+    }
+    #undef TFP_EVAL
+    
+    for (int j=0; j<2; j++) {
+        d1(j) = d[0][j]; d3(j) = d[1][j]; d5(j) = d[2][j];
+        ep1tmp(j) = epn[0][j]; ep3tmp(j) = epn[1][j]; ep5tmp(j) = epn[2][j];
+        q1tmp(j) = qn[0][j]; q3tmp(j) = qn[1][j]; q5tmp(j) = qn[2][j];
+        f(j) = fi[2][j];
+        for (int k=0; k<2; k++) {
+            k12(j,k) = ki[0][j+k]; k34(j,k) = ki[1][j+k]; k56(j,k) = ki[2][j+k];
+        }
+    }
+    StiffnessForm(K, k12, k34, k56);
+    
+    return 0;
 }

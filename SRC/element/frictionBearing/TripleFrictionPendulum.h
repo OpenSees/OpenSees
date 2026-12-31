@@ -105,6 +105,8 @@ private:
     void Segment(Vector &epitmp, Vector &qitmp, bool &conv, Matrix &kij, Vector &di, Vector epi, Vector qi, Vector f, Vector df, double Fyi, double Ei, double Hi, double Ej, double Gapj, double Tol, int Niter);
     void TFPElement(bool &Conv, Vector &ep1tmp, Vector &ep3tmp, Vector &ep5tmp, Vector &q1tmp, Vector &q3tmp, Vector &q5tmp, Matrix &K, Vector &f, Matrix &k12, Matrix &k34, Matrix &k56, Vector &d1, Vector &d3, Vector &d5, Vector ep1, Vector ep3, Vector ep5, Vector q1, Vector q3, Vector q5, Vector u, Vector dusub, double Fy1, double Fy3, double Fy5, double E1, double E3, double E5, double H1, double H3, double H5, double E2, double E4, double E6, double Gap2, double Gap4, double Gap6, double Tol, int Niter);
     void StiffnessForm(Matrix &K, Matrix k12, Matrix k34, Matrix k56);
+    void PairForce(const double *d, double Fyi, double Ei, double Hi, double Ej, double Gapj, const Vector &epi, const Vector &qi, double *fi, double *ki, double *epn, double *qn);
+    int EnergyMinimization(const Vector &utrial, double Tol);
     
     FrictionModel *theFrnMdls[3];  // array of friction models for three sliding surfaces
     UniaxialMaterial *theMaterials[4];  // array of uniaxial materials
