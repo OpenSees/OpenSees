@@ -1347,7 +1347,12 @@ void FSAM::Stage1(double &ex, double &ey, double &gamma)
 	}
 
 	// Principal Strain Direction
-	alfa = 0.5*atan((gamma)/(ex - ey)); // careful
+	if (ex == ey) {
+		alfa = 0.5*atan2(gamma, 0.0); // 45 or -45 degrees
+	}
+	else {
+		alfa = 0.5*atan((gamma)/(ex - ey)); // careful
+	}
 
 	// Principal Strains
 	double epslon1 = 0.5*(ex+ey) + 0.5*gamma/sin(2.0*alfa); //  strain along concrete strut One - epslon1

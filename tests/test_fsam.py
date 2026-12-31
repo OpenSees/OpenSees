@@ -59,7 +59,13 @@ def define_panel(strains):
       ops.pattern('Plain', tag, tag)
       ops.sp(node, dof, 1.0)
 
-   ops.constraints('Penalty', 1.0e12, 1.0e12)
+   # A free spring, because the analysis needs at least one unknown displacement
+   ops.node(5, 0.0, 0.0)
+   ops.fix(5, 0, 1)
+   ops.uniaxialMaterial('Elastic', 4, 1.0)
+   ops.element('zeroLength', 2, 1, 5, '-mat', 4, '-dir', 1)
+
+   ops.constraints('Transformation')
    ops.numberer('Plain')
    ops.system('FullGeneral')
    ops.algorithm('Linear')
@@ -107,8 +113,11 @@ def test_current_stiffness_after_initial_stiffness(cracks):
    assert damping_force(1.0, 0.0) == pytest.approx(current, rel=1.0e-9, abs=1.0e-9)
 
 
+# The last two cases have equal horizontal and vertical strains. They are powers of 2 to avoid
+# rounding, so that both strains are exactly equal in several points of the panel.
 @pytest.mark.parametrize('strains', [(0.00001, -0.00002, 0.00003), (-0.00002, 0.00001, -0.00003),
-                                     (-0.00002, -0.00002, 0.0)])
+                                     (-2.0**-16, -2.0**-16, 0.0),
+                                     (-2.0**-16, -2.0**-16, 2.0**-15)])
 def test_stiffness_of_uncracked_panel(strains):
    change = 1.0e-9
    # Displacements of the nodes for a horizontal, a vertical and a shear strain of 1.0
