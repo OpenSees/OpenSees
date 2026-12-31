@@ -388,7 +388,7 @@ ForceBeamColumn3d::ForceBeamColumn3d():
   kv(NEBD,NEBD), Se(NEBD),
   kvcommit(NEBD,NEBD), Secommit(NEBD),
   fs(0), vs(0), Ssr(0), vscommit(0),
-  numEleLoads(0), sizeEleLoads(0), eleLoads(0), eleLoadFactors(0), load(12),
+  numEleLoads(0), eleLoadsInSections(true), commitLoadsInSections(true), sizeEleLoads(0), eleLoads(0), eleLoadFactors(0), load(12),
   Ki(0), isTorsion(false), maxSubdivisions(1), subdivideFactor(1.0), parameterID(0),
   theDamping(0)
 {
@@ -415,7 +415,7 @@ ForceBeamColumn3d::ForceBeamColumn3d (int tag, int nodeI, int nodeJ,
   kv(NEBD,NEBD), Se(NEBD), 
   kvcommit(NEBD,NEBD), Secommit(NEBD),
   fs(0), vs(0),Ssr(0), vscommit(0),
-  numEleLoads(0), sizeEleLoads(0), eleLoads(0), eleLoadFactors(0), load(12),
+  numEleLoads(0), eleLoadsInSections(true), commitLoadsInSections(true), sizeEleLoads(0), eleLoads(0), eleLoadFactors(0), load(12),
   Ki(0), isTorsion(false), maxSubdivisions(maxNumSub), subdivideFactor(subFac), parameterID(0),
   theDamping(0)
 {
@@ -642,7 +642,9 @@ ForceBeamColumn3d::commitState()
   // commit the element variables state
   kvcommit = kv;
   Secommit = Se;
-  
+  commitEleLoads = stateEleLoads;
+  commitLoadsInSections = eleLoadsInSections;
+
   //   initialFlag = 0;  fmk - commented out, see what happens to Example3.1.tcl if uncommented
   //                         - i have not a clue why, ask remo if he ever gets in contact with us again!
   
@@ -679,7 +681,10 @@ int ForceBeamColumn3d::revertToLastCommit()
   // revert the element state to last commit
   Se   = Secommit;
   kv   = kvcommit;
-  
+
+  stateEleLoads = commitEleLoads;
+  eleLoadsInSections = commitLoadsInSections;
+
   initialFlag = 0;
   // this->update();
   
@@ -716,7 +721,11 @@ int ForceBeamColumn3d::revertToStart()
   
   Se.Zero();
   kv.Zero();
-  
+
+  stateEleLoads.Zero();
+  commitEleLoads.Zero();
+  eleLoadsInSections = commitLoadsInSections = true;
+
   initialFlag = 0;
   // this->update();
 
@@ -910,7 +919,13 @@ ForceBeamColumn3d::getResistingForce(void)
 {
   // Will remove once we clean up the corotational 3d transformation -- MHS
   crdTransf->update();
-  
+
+  // Se has the element loads of the last update(). An integrator may have applied others
+  // since then (LoadControl does): add the fixed-end forces of the difference
+  static Vector q(NEBD);
+  q = Se;
+  this->addFixedEndForces(q);
+
   double p0[5];
   Vector p0Vec(p0, 5);
   p0Vec.Zero();
@@ -918,11 +933,11 @@ ForceBeamColumn3d::getResistingForce(void)
   if (numEleLoads > 0)
     this->computeReactions(p0);
   
-  theVector =  crdTransf->getGlobalResistingForce(Se, p0Vec);
-  
+  theVector =  crdTransf->getGlobalResistingForce(q, p0Vec);
+
   if (rho != 0)
     theVector.addVector(1.0, load, -1.0);
-  
+
   return theVector;
 }
 
@@ -967,8 +982,15 @@ void
     static Vector dv(NEBD);
     dv = crdTransf->getBasicIncrDeltaDisp();    
 
-    if (initialFlag != 0 && dv.Norm() <= DBL_EPSILON && numEleLoads == 0)
+    // the removal of element loads needs a new state determination even when dv = 0
+    if (initialFlag != 0 && dv.Norm() <= DBL_EPSILON && numEleLoads == 0 &&
+	eleLoadsInSections && eleLoadForces == stateEleLoads)
       return 0;
+
+    // With initialFlag 0 (after a revert) the section deformations are left as they are, and may
+    // then still be those of other loads
+    const bool loadsInSections = initialFlag != 0 ||
+      (eleLoadsInSections && eleLoadForces == stateEleLoads);
 
     static Vector vin(NEBD);
     vin = v;
@@ -1030,6 +1052,7 @@ void
 
 	//      if (l == 1) l = 2;
 	SeTrial = Se;
+	this->addFixedEndForces(SeTrial); // as in the residual that dv was solved from
 	kvTrial = kv;
 	for (i=0; i<numSections; i++) {
 	  vsSubdivide[i] = vs[i];
@@ -1109,7 +1132,7 @@ void
 	  // Add the effects of element loads, if present
           // s = b*q + sp
           if (numEleLoads > 0)
-            this->computeSectionForces(Ss, i);
+            this->addEleLoadForces(Ss, i);
 	  
 	  // dSs = Ss - Ssr[i];
 	  dSs = Ss;
@@ -1358,6 +1381,9 @@ void
 	      // set kv, vs and Se values
 	      kv = kvTrial;
 	      Se = SeTrial;
+	      // Se is that of the present loads now, also if a later part of dv fails
+	      stateEleLoads = eleLoadForces;
+	      eleLoadsInSections = converged && loadsInSections;
 
 	      for (int k=0; k<numSections; k++) {
 		vs[k] = vsSubdivide[k];
@@ -1498,6 +1524,7 @@ void
     
     // This is a semi-hack -- MHS
     numEleLoads = 0;
+    eleLoadForces.Zero();
     
     return;
   }
@@ -1530,11 +1557,88 @@ ForceBeamColumn3d::addLoad(ElementalLoad *theLoad, double loadFactor)
   eleLoads[numEleLoads] = theLoad;
   numEleLoads++;
 
+  // the section forces are kept, because the load may be deleted before they are used
+  if (eleLoadForces.Size() == 0) {
+    int size = 0;
+    for (int i = 0; i < numSections; i++)
+      size += sections[i]->getOrder();
+    eleLoadForces.resize(size);
+    eleLoadForces.Zero();
+    stateEleLoads = eleLoadForces;
+    commitEleLoads = eleLoadForces;
+  }
+
+  int start = 0;
+  for (int i = 0; i < numSections; i++) {
+    int order = sections[i]->getOrder();
+    Vector sp(&eleLoadForces(start), order);
+    this->computeSectionForces(sp, i, numEleLoads-1);
+    start += order;
+  }
+
   return 0;
 }
 
 void
-ForceBeamColumn3d::computeSectionForces(Vector &sp, int isec)
+ForceBeamColumn3d::addEleLoadForces(Vector &s, int isec)
+{
+  int start = 0;
+  for (int i = 0; i < isec; i++)
+    start += sections[i]->getOrder();
+
+  for (int ii = 0; ii < s.Size(); ii++)
+    s(ii) += eleLoadForces(start + ii);
+}
+
+// Adds the change of the basic forces at fixed ends when the element loads change from
+// stateEleLoads to eleLoadForces, to first order with the present flexibility of the sections.
+// The state of the element does not change; update() finds the rest.
+void
+ForceBeamColumn3d::addFixedEndForces(Vector &q)
+{
+  if (eleLoadForces == stateEleLoads)
+    return;
+
+  double L = crdTransf->getInitialLength();
+  double xi[maxNumSections];
+  beamIntegr->getSectionLocations(numSections, L, xi);
+  double wt[maxNumSections];
+  beamIntegr->getSectionWeights(numSections, L, wt);
+
+  // flexibility of the element (kv may have the factor of the damping), and the deformations
+  // of the free element: v0 = sum of b^ * fs * dsp * wtL
+  static Matrix f(NEBD, NEBD);
+  static Vector v0(NEBD);
+  f.Zero();
+  v0.Zero();
+
+  int start = 0;
+  for (int i = 0; i < numSections; i++) {
+    int order = sections[i]->getOrder();
+    Vector dsp(workArea, order);
+    Vector dvs(&workArea[order], order);
+    Matrix b(&workArea[2*order], order, NEBD);
+
+    for (int ii = 0; ii < order; ii++)
+      dsp(ii) = eleLoadForces(start+ii) - stateEleLoads(start+ii);
+    start += order;
+
+    dvs.addMatrixVector(0.0, fs[i], dsp, 1.0);
+    this->getForceInterpolatMatrix(xi[i], b, sections[i]->getType());
+    v0.addMatrixTransposeVector(1.0, b, dvs, wt[i]*L);
+    f.addMatrixTripleProduct(1.0, b, fs[i], wt[i]*L);
+  }
+
+  if (!isTorsion)
+    f(5,5) = DefaultLoverGJ;
+
+  static Vector dq(NEBD);
+  if (f.Solve(v0, dq) == 0)
+    q -= dq;
+}
+
+void
+ForceBeamColumn3d::computeSectionForces(Vector &sp, int isec, int firstLoad)
 {
   int type;
 
@@ -1547,7 +1651,7 @@ ForceBeamColumn3d::computeSectionForces(Vector &sp, int isec)
   int order = sections[isec]->getOrder();
   const ID &code = sections[isec]->getType();
 
-  for (int i = 0; i < numEleLoads; i++) {
+  for (int i = firstLoad; i < numEleLoads; i++) {
 
     double loadFactor = eleLoadFactors[i];
     const Vector &data = eleLoads[i]->getData(type, loadFactor);
@@ -2380,7 +2484,8 @@ ForceBeamColumn3d::computeSectionForceSensitivity(Vector &dspdh, int isec,
     betaK0 = dData(loc++);
     betaKc = dData(loc++);
     
-    initialFlag = 2;  
+    initialFlag = 2;
+    commitLoadsInSections = false; // the loads of the received state are not known
 
     // Check if the Damping is null; if so, get a new one
     int dmpTag = (int)idData(11);
