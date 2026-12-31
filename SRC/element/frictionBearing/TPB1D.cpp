@@ -213,8 +213,8 @@ TPB1D::TPB1D(int tag,
   int damage = 0;
   double eta = 0.0;
 
-  //uniaxialMaterial ElasticPP 11 k02 epsyP1;
-  theMaterials[0] = new ElasticPPMaterial(11, k02, epsyP1);
+  //uniaxialMaterial ElasticPP 11 W*k02 epsyP1;
+  theMaterials[0] = new ElasticPPMaterial(11, W*k02, epsyP1);
   
   //uniaxialMaterial ElasticPP 12  W*k12 epsyP2;
   theMaterials[1] = new ElasticPPMaterial(12, W*k12, epsyP2);
