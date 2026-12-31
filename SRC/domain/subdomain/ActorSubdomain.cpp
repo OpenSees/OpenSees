@@ -945,10 +945,8 @@ opserr << "ActorSubdomain::addSP_AXIS :: DONE\n";
 	    break;
 
 	  case ShadowActorSubdomain_calculateNodalReactions:
-	    if (msgData(0) == 0)
-	      this->calculateNodalReactions(true);
-	    else
-	      this->calculateNodalReactions(false);
+	    // msgData(1) is the flag; msgData(0) is this message's tag
+	    this->calculateNodalReactions(msgData(1));
 	    break;
 
          case ShadowActorSubdomain_setRayleighDampingFactors:

@@ -1,0 +1,45 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": { "major": 3, "minor": 25, "patch": 0 },
+  "configurePresets": [
+    {
+      "name": "win-oneapi-mpi",
+      "displayName": "Windows MPI: cl + ifx, Intel MPI, MKL static LP64 sequential, /MT",
+      "description": "Builds OpenSees, OpenSeesSP and OpenSeesMP. Run inside the oneAPI environment (setvars.bat) after cmake/windows/build_win_mpi.py has built MUMPS into build-mpi/mumps and run conan into build-mpi/conan. makeWinMPI.bat does all of that.",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build-mpi/opensees",
+      "toolchainFile": "${sourceDir}/build-mpi/conan/build/Release/generators/conan_toolchain.cmake",
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_C_COMPILER": "cl",
+        "CMAKE_CXX_COMPILER": "cl",
+        "CMAKE_Fortran_COMPILER": "ifx",
+        "CMAKE_MSVC_RUNTIME_LIBRARY": "MultiThreaded",
+
+        "MKL_LINK": "static",
+        "MKL_INTERFACE_FULL": "intel_lp64",
+        "MKL_THREADING": "sequential",
+        "MKL_MPI": "intelmpi",
+        "BLA_STATIC": "ON",
+        "BLA_VENDOR": "Intel10_64lp_seq",
+
+        "MUMPS_DIR": "${sourceDir}/build-mpi/mumps",
+
+        "BUILD_TESTING": "OFF",
+
+        "CMAKE_EXE_LINKER_FLAGS": "/MAP",
+        "CMAKE_NINJA_FORCE_RESPONSE_FILE": "ON",
+        "CMAKE_C_USE_RESPONSE_FILE_FOR_OBJECTS": "ON",
+        "CMAKE_CXX_USE_RESPONSE_FILE_FOR_OBJECTS": "ON"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "win-oneapi-mpi",
+      "configurePreset": "win-oneapi-mpi",
+      "targets": [ "OpenSees", "OpenSeesSP", "OpenSeesMP" ]
+    }
+  ]
+}

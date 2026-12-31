@@ -387,6 +387,41 @@ ArpackSOE::setLinearSOE(LinearSOE &theLinearSOE)
 }
 
 int
+ArpackSOE::setProcessID(int dTag)
+{
+  processID = dTag;
+  return 0;
+}
+
+int
+ArpackSOE::setChannels(int nChannels, Channel **theC)
+{
+  if (theChannels != 0)
+    delete [] theChannels;
+  if (localCol != 0)
+    delete [] localCol;
+  if (sizeLocal != 0)
+    delete sizeLocal;
+
+  numChannels = nChannels;
+  theChannels = 0;
+  localCol = 0;
+  sizeLocal = 0;
+
+  if (numChannels > 0) {
+    theChannels = new Channel *[numChannels];
+    localCol = new ID *[numChannels];
+    for (int i=0; i<numChannels; i++) {
+      theChannels[i] = theC[i];
+      localCol[i] = 0;
+    }
+    sizeLocal = new ID(numChannels);
+  }
+
+  return 0;
+}
+
+int
 ArpackSOE::checkSameInt(int value)
 {
 	if (processID == -1)
