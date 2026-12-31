@@ -65,11 +65,13 @@ void* OPS_ElasticSection3d()
 
     // Optional arguments: <alphaY alphaZ> <-Izy Izy>, in this order
     bool isShear = false;
+    bool isIzy = false;
+    bool isUnknown = false;
     double Izy = 0.0;
-    std::string type;
     if (OPS_GetNumRemainingInputArgs() > 0) {
-      type = OPS_GetString();
-      if (type != "-Izy" && type != "-Ixy") {
+      std::string type = OPS_GetString();
+      isIzy = (type == "-Izy" || type == "-Ixy");
+      if (!isIzy) {
 	// not the option, go back and read alphaY and alphaZ
 	OPS_ResetCurrentInputArg(-1);
 	numData = 2;
@@ -78,18 +80,21 @@ void* OPS_ElasticSection3d()
 	  return 0;
 	}
 	isShear = true;
-	type = OPS_GetNumRemainingInputArgs() > 0 ? OPS_GetString() : "";
+	if (OPS_GetNumRemainingInputArgs() > 0) {
+	  type = OPS_GetString();
+	  isIzy = (type == "-Izy" || type == "-Ixy");
+	  isUnknown = !isIzy;
+	}
       }
     }
-    if (type == "-Izy" || type == "-Ixy") {
+    if (isIzy) {
       numData = 1;
       if (OPS_GetNumRemainingInputArgs() < 1 || OPS_GetDoubleInput(&numData, &Izy) < 0) {
 	opserr << "WARNING: failed to get Izy: ElasticSection " << tag << endln;
 	return 0;
       }
-      type = "";
     }
-    if (type != "" || OPS_GetNumRemainingInputArgs() > 0) {
+    if (isUnknown || OPS_GetNumRemainingInputArgs() > 0) {
       opserr << "WARNING: too many arguments or wrong order, want: section Elastic tag? E? A? Iz? Iy? G? J? <alphaY? alphaZ?> <-Izy Izy?>: ElasticSection "
 	     << tag << endln;
       return 0;
@@ -147,8 +152,8 @@ ElasticSection3d::ElasticSection3d
     //opserr << "ElasticSection3d::ElasticSection3d -- Input J <= 0.0\n";
   }
 
-  if (Izy != 0.0 && Izy*Izy >= Iz*Iy)  {
-    opserr << "ElasticSection3d::ElasticSection3d -- Input Izy^2 >= Iz*Iy, bending stiffness is not positive definite\n";
+  if (Izy != 0.0 && !(Iz > 0.0 && Iy > 0.0 && Izy*Izy < Iz*Iy))  {
+    opserr << "ElasticSection3d::ElasticSection3d -- Input Iz, Iy, Izy: bending stiffness is not positive definite\n";
   }
   
   if (code(0) != SECTION_RESPONSE_P) {

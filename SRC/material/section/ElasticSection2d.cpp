@@ -50,12 +50,12 @@ void* OPS_ElasticSection2d()
 	return 0;
     }
 
-    if (numArgs == 5) {
-      opserr << "WARNING: give both G and alphaY, or none of them: ElasticSection" << endln;
+    if (numArgs != 4 && numArgs != 6) {
+      opserr << "WARNING: wrong number of arguments, want in 2D: section Elastic tag? E? A? Iz? <G? alphaY?>" << endln;
       return 0;
     }
 
-    bool isShear = numArgs >= 6 ? true : false; // Either 6 or 4
+    bool isShear = (numArgs == 6);
     
     // get tag
     int tag;

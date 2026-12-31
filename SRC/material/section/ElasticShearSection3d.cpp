@@ -93,8 +93,8 @@ ElasticShearSection3d::ElasticShearSection3d
       opserr << "ElasticShearSection3d::ElasticShearSection3d -- Input alphaZ <= 0.0\n";
     }
 
-    if (Izy != 0.0 && Izy*Izy >= Iz*Iy)  {
-      opserr << "ElasticShearSection3d::ElasticShearSection3d -- Input Izy^2 >= Iz*Iy, bending stiffness is not positive definite\n";
+    if (Izy != 0.0 && !(Iz > 0.0 && Iy > 0.0 && Izy*Izy < Iz*Iy))  {
+      opserr << "ElasticShearSection3d::ElasticShearSection3d -- Input Iz, Iy, Izy: bending stiffness is not positive definite\n";
     }
 
 	if (code(0) != SECTION_RESPONSE_P) {
