@@ -47,37 +47,9 @@ void* OPS_ElasticSection3d()
 	return 0;
     }
 
-    double Izy = 0.0;
-    
-    // Read optional arguments first
-    int numOptionalArgs = 0;
-    int numArgs = OPS_GetNumRemainingInputArgs();
-    int numData;
-    while (OPS_GetNumRemainingInputArgs() > 0) {
-      std::string type = OPS_GetString();
-      if (type == "-Izy" || type == "-Ixy") {
-	numOptionalArgs++;
-	if (OPS_GetNumRemainingInputArgs() > 0) {
-	  numData = 1;	  
-	  if (OPS_GetDoubleInput(&numData, &Izy) < 0) {
-	    opserr << "WARNING: failed to get Izy" << endln;
-	    return 0;
-	  }
-	  numOptionalArgs++;
-	}
-      }
-    }
-
-    if (numArgs > 0) {
-      OPS_ResetCurrentInputArg(-numArgs);
-    }
-    numArgs = numArgs - numOptionalArgs;
-
-    bool isShear = numArgs >= 9 ? true : false; // Either 9 or 7
-
     // get tag
     int tag;
-    numData = 1;
+    int numData = 1;
     if(OPS_GetIntInput(&numData,&tag) < 0) {
       opserr << "ERROR reading tag: ElasticSection" << endln;
       return 0;
@@ -90,14 +62,45 @@ void* OPS_ElasticSection3d()
       opserr << "ERROR reading inputs: ElasticSection" << endln;      
       return 0;
     }
-     
-    if (isShear) {
-      numData = 2;
-      if(OPS_GetDoubleInput(&numData,&data[6]) < 0) {
-	opserr << "ERROR reading inputs: ElasticSection" << endln;
+
+    // Optional arguments: <alphaY alphaZ> <-Izy Izy>, in this order
+    bool isShear = false;
+    bool isIzy = false;
+    bool isUnknown = false;
+    double Izy = 0.0;
+    if (OPS_GetNumRemainingInputArgs() > 0) {
+      std::string type = OPS_GetString();
+      isIzy = (type == "-Izy" || type == "-Ixy");
+      if (!isIzy) {
+	// not the option, go back and read alphaY and alphaZ
+	OPS_ResetCurrentInputArg(-1);
+	numData = 2;
+	if (OPS_GetNumRemainingInputArgs() < 2 || OPS_GetDoubleInput(&numData,&data[6]) < 0) {
+	  opserr << "WARNING: give both alphaY and alphaZ, or none of them: ElasticSection " << tag << endln;
+	  return 0;
+	}
+	isShear = true;
+	if (OPS_GetNumRemainingInputArgs() > 0) {
+	  type = OPS_GetString();
+	  isIzy = (type == "-Izy" || type == "-Ixy");
+	  isUnknown = !isIzy;
+	}
+      }
+    }
+    if (isIzy) {
+      numData = 1;
+      if (OPS_GetNumRemainingInputArgs() < 1 || OPS_GetDoubleInput(&numData, &Izy) < 0) {
+	opserr << "WARNING: failed to get Izy: ElasticSection " << tag << endln;
 	return 0;
       }
+    }
+    if (isUnknown || OPS_GetNumRemainingInputArgs() > 0) {
+      opserr << "WARNING: too many arguments or wrong order, want: section Elastic tag? E? A? Iz? Iy? G? J? <alphaY? alphaZ?> <-Izy Izy?>: ElasticSection "
+	     << tag << endln;
+      return 0;
+    }
 
+    if (isShear) {
       return new ElasticShearSection3d(tag,data[0],data[1],data[2],
 				       data[3],data[4],data[5],data[6],data[7],Izy);      
     }
@@ -147,6 +150,10 @@ ElasticSection3d::ElasticSection3d
   
   if (J <= 0.0)  {
     //opserr << "ElasticSection3d::ElasticSection3d -- Input J <= 0.0\n";
+  }
+
+  if (Izy != 0.0 && !(Iz > 0.0 && Iy > 0.0 && Izy*Izy < Iz*Iy))  {
+    opserr << "ElasticSection3d::ElasticSection3d -- Input Iz, Iy, Izy: bending stiffness is not positive definite\n";
   }
   
   if (code(0) != SECTION_RESPONSE_P) {
