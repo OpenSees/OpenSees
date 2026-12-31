@@ -159,6 +159,15 @@ void *OPS_ElasticTimoshenkoBeam3d()
         return 0;
     }
 
+    // PDelta and Corotational add no geometric stiffness to this element;
+    // only -geomNonlinear does
+    if (!geomNonlinear && (strncmp(theTrans->getClassType(), "PDelta", 6) == 0 ||
+                           strncmp(theTrans->getClassType(), "Corot", 5) == 0)) {
+        opserr << "WARNING ElasticTimoshenkoBeam3d " << iData[0] << " - the "
+               << theTrans->getClassType() << " transformation adds no geometric"
+               << " stiffness to this element, use -geomNonlinear" << endln;
+    }
+
     if (section) {
       SectionForceDeformation *theSection = OPS_getSectionForceDeformation(sectionTag);
       if (theSection == 0) {
@@ -672,7 +681,7 @@ int ElasticTimoshenkoBeam3d::sendSelf(int commitTag, Channel &sChannel)
 {
     int res = 0;
     
-    static Vector data(19);
+    static Vector data(20);
     data(0) = this->getTag();
     data(1) = connectedExternalNodes(0);
     data(2) = connectedExternalNodes(1);
@@ -699,6 +708,7 @@ int ElasticTimoshenkoBeam3d::sendSelf(int commitTag, Channel &sChannel)
             theCoordTransf->setDbTag(dbTag);
     }
     data(18) = dbTag;
+    data(19) = nlGeo;
     
     // send the data vector
     res += sChannel.sendVector(this->getDbTag(), commitTag, data);
@@ -723,7 +733,7 @@ int ElasticTimoshenkoBeam3d::recvSelf(int commitTag, Channel &rChannel,
 {
     int res = 0;
     
-    static Vector data(19);
+    static Vector data(20);
     res += rChannel.recvVector(this->getDbTag(), commitTag, data);
     if (res < 0) {
         opserr << "ElasticTimoshenkoBeam3d::recvSelf() - could not receive data Vector.\n";
@@ -777,18 +787,7 @@ int ElasticTimoshenkoBeam3d::recvSelf(int commitTag, Channel &rChannel,
         return res;
     }
     
-    // get coordinate transformation type and save flag
-    if (strncmp(theCoordTransf->getClassType(),"Linear",6) == 0)  {
-        nlGeo = 0;
-    } else if (strncmp(theCoordTransf->getClassType(),"PDelta",6) == 0)  {
-        nlGeo = 1;
-    } else if (strncmp(theCoordTransf->getClassType(),"Corot",5) == 0)  {
-        nlGeo = 1;
-        opserr << "\nWARNING ElasticTimoshenkoBeam3d::recvSelf()"
-            << " - Element: " << this->getTag() << endln
-            << "Unsupported Corotational transformation assigned.\n"
-            << "Using PDelta transformation instead.\n";
-    }
+    nlGeo = (int)data(19);
     
     // revert the CoordTransf to its last committed state
     theCoordTransf->revertToLastCommit();
