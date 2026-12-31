@@ -34,6 +34,7 @@
 // 
 
 #include <ElasticTimoshenkoBeam3d.h>
+#include <ElasticBeam3d.h>
 
 #include <Domain.h>
 #include <Node.h>
@@ -108,6 +109,7 @@ void *OPS_ElasticTimoshenkoBeam3d()
       else if (type == "-geomNonlinear") {
 	numOptionalArgs++;	
 	geomNonlinear = 1;
+	opserr << "ElasticTimoshenkoBeam: -geomNonlinear is disabled, use the geometric transformation\n";	
       }      
     }
 
@@ -117,7 +119,7 @@ void *OPS_ElasticTimoshenkoBeam3d()
     numArgs = numArgs - numOptionalArgs;
 
     
-    if (numArgs != 12 && numArgs != 5)  {
+    if (numArgs < 5)  {
         opserr << "ERROR not enough args provided, want: element ElasticTimoshenkoBeam3d $tag $iNode $jNode <$E $G $A $J $Iy $Iz $Avy $Avz>or<$sectionTag> $transTag <-mass $m> <-cMass> \n";
         return 0;
     }
@@ -165,14 +167,21 @@ void *OPS_ElasticTimoshenkoBeam3d()
 	opserr << "section with tag " << sectionTag << " not found" << endln;
 	return 0;
       }
-      theElement = new ElasticTimoshenkoBeam3d(iData[0], iData[1], iData[2],
-					       *theSection,
-					       *theTrans, mass, cMass, geomNonlinear);
+      //theElement = new ElasticTimoshenkoBeam3d(iData[0], iData[1], iData[2],
+      //				       *theSection,
+      //				       *theTrans, mass, cMass, geomNonlinear);
+      theElement = new ElasticBeam3d(iData[0],iData[1],iData[2],
+				     *theSection,*theTrans,mass,cMass);
     }
     else
-      theElement = new ElasticTimoshenkoBeam3d(iData[0], iData[1], iData[2],
-					       dData[0], dData[1], dData[2], dData[3], dData[4], dData[5], dData[6], dData[7],
-					       *theTrans, mass, cMass, geomNonlinear);
+      //theElement = new ElasticTimoshenkoBeam3d(iData[0], iData[1], iData[2],
+      //				       dData[0], dData[1], dData[2], dData[3], dData[4], dData[5], dData[6], dData[7],
+      //				       *theTrans, mass, cMass, geomNonlinear);
+      theElement = new ElasticBeam3d(iData[0],
+				     dData[2],dData[0],dData[1],
+				     dData[3],dData[4],dData[5],dData[6],dData[7],
+				     iData[1],iData[2],
+				     *theTrans,mass,cMass);
     
     return theElement;
 }
