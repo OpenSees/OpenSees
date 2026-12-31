@@ -114,7 +114,7 @@ class MVLEM : public Element {
   double density;					// material density
   double c;							// center of rotation
   int m;							// no. of RC panels
-  Vector *theLoad;						// pointer to element load
+  Vector *theLoad;						// pointer to ground motion load
 
   // calculated element parameters
   double h;								// height of MVLEM element (undeformed configuration)

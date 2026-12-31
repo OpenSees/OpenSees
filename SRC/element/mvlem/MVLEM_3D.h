@@ -131,7 +131,7 @@ private:
 	double density;							// material density
 	double c;								// center of rotation
 	int m;									// no. of RC panels
-	Vector *theLoad;						// pointer to element load
+	Vector *theLoad;						// pointer to ground motion load
 
 	// Node coordinates
 	Vector nd1Crds;

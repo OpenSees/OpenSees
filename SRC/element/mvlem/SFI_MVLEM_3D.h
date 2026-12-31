@@ -131,7 +131,7 @@ private:
 	Node *theNd4;						// pointer to top node
 	double density;						// material density
 	NDMaterial **theMaterial;			// array of ND materials
-	Vector *theLoad;					// pointer to element load
+	Vector *theLoad;					// pointer to ground motion load
 	double c;							// center of rotation
 	double NUelastic;					// Poisson ratio
 	double Tfactor;						// Thickness factor

@@ -703,7 +703,7 @@ void E_SFI_MVLEM_3D::setDomain(Domain* theDomain)
 
 	Tave *= Tfactor; // multiply Tave with the modification factor
 
-	// Create a vector to hop applied loads - NOT used in the current model formulation (no element loads)
+	// Create a vector to hold the ground motion load (no element loads in the current model formulation)
 	if (theLoad == 0)
 		theLoad = new Vector(24);
 	if (theLoad == 0) {
@@ -2188,10 +2188,11 @@ const Matrix& E_SFI_MVLEM_3D::getDamp(void)
 	return E_SFI_MVLEM_3DD;
 }
 
-// N/A to this model - no element loads
+// Clear the ground motion load
 void E_SFI_MVLEM_3D::zeroLoad(void)
 {
-	// does nothing - no elemental loads
+	if (theLoad != 0)
+		theLoad->Zero();
 }
 
 // N/A to this model - no element loads
@@ -2240,12 +2241,9 @@ int E_SFI_MVLEM_3D::addInertiaLoadToUnbalance(const Vector& accel)
 	// Take advantage of lumped mass matrix
 	for (int i = 0; i < 4; i++) {
 		for (int j = 0; j < 3; j++) {
-			E_SFI_MVLEM_3DRlocal(6 * i + j) += -E_SFI_MVLEM_3DMlocal(6 * i + j, 6 * i + j) * RaccelL(6 * i + j);
+			(*theLoad)(6 * i + j) -= E_SFI_MVLEM_3DMlocal(6 * i + j, 6 * i + j) * RaccelL(6 * i + j);
 		}
 	}
-
-	// Transform forces from local to global cs
-	E_SFI_MVLEM_3DR.addMatrixTransposeVector(1.0, T, E_SFI_MVLEM_3DRlocal, 1.0);
 
 	return 0;
 }
@@ -2351,6 +2349,10 @@ const Vector& E_SFI_MVLEM_3D::getResistingForce()
 	E_SFI_MVLEM_3DRlocal(22) = (Eave * NUelastic * (Tave * Tave * Tave) * (dispL(21))) / (12.0 * (NUelastic * NUelastic) - 12.0) - (dispL(22)) * ((Eave * h * (Tave * Tave * Tave)) / (9.0 * Lw * ((NUelastic * NUelastic) - 1.0)) - (Eave * (Tave * Tave * Tave) * Lw * (NUelastic - 1.0)) / (45.0 * h * ((NUelastic * NUelastic) - 1.0))) - (dispL(16)) * ((Eave * h * (Tave * Tave * Tave)) / (18.0 * Lw * ((NUelastic * NUelastic) - 1.0)) + (Eave * (Tave * Tave * Tave) * Lw * (NUelastic - 1.0)) / (180.0 * h * ((NUelastic * NUelastic) - 1.0))) - (dispL(4)) * ((Eave * h * (Tave * Tave * Tave)) / (36.0 * Lw * ((NUelastic * NUelastic) - 1.0)) - (Eave * (Tave * Tave * Tave) * Lw * (NUelastic - 1.0)) / (180.0 * h * ((NUelastic * NUelastic) - 1.0))) - (dispL(10)) * ((Eave * h * (Tave * Tave * Tave)) / (18.0 * Lw * ((NUelastic * NUelastic) - 1.0)) + (Eave * (Tave * Tave * Tave) * Lw * (2.0 * NUelastic - 2.0)) / (90.0 * h * ((NUelastic * NUelastic) - 1.0))) + (Eave * (Tave * Tave * Tave) * (dispL(8)) * (4.0 * NUelastic * (Lw * Lw) - 5.0 * (h * h) + (Lw * Lw))) / (60.0 * h * (Lw * Lw) * ((NUelastic * NUelastic) - 1.0)) + (Eave * (Tave * Tave * Tave) * (dispL(14)) * (10.0 * (h * h) - NUelastic * (Lw * Lw) + (Lw * Lw))) / (60.0 * h * (Lw * Lw) * ((NUelastic * NUelastic) - 1.0)) - (Eave * (Tave * Tave * Tave) * (dispL(20)) * (4.0 * NUelastic * (Lw * Lw) + 10.0 * (h * h) + (Lw * Lw))) / (60.0 * h * (Lw * Lw) * ((NUelastic * NUelastic) - 1.0)) + (Eave * (Tave * Tave * Tave) * (dispL(2)) * (NUelastic * (Lw * Lw) + 5.0 * (h * h) - (Lw * Lw))) / (60.0 * h * (Lw * Lw) * ((NUelastic * NUelastic) - 1.0));
 	E_SFI_MVLEM_3DRlocal(23) = R6 / (2.0 * (d * d) + 2.0) + (6.0 * Eib * Iib * dispL(13)) / (Lw * Lw) + (2.0 * Eib * Iib * dispL(17)) / Lw - (6.0 * Eib * Iib * dispL(19)) / (Lw * Lw) + (4.0 * Eib * Iib * dispL(23)) / Lw;
 
+	// Subtract the ground motion load (in local cs)
+	if (density != 0.0)
+		E_SFI_MVLEM_3DRlocal.addVector(1.0, *theLoad, -1.0);
+
 	// Convert force vector from local to global cs
 	E_SFI_MVLEM_3DR.addMatrixTransposeVector(0.0, T, E_SFI_MVLEM_3DRlocal, 1.0);
 
@@ -2409,7 +2411,7 @@ const Vector& E_SFI_MVLEM_3D::getResistingForceIncInertia()
 	}
 
 	// Transform forces from local to global cs
-	E_SFI_MVLEM_3DR.addMatrixTransposeVector(1.0, T, E_SFI_MVLEM_3DRlocal, 1.0);
+	E_SFI_MVLEM_3DR.addMatrixTransposeVector(0.0, T, E_SFI_MVLEM_3DRlocal, 1.0);
 
 	// Add the damping forces if rayleigh damping
 	if (alphaM != 0.0 || betaK != 0.0 || betaK0 != 0.0 || betaKc != 0.0)
@@ -2902,7 +2904,8 @@ double E_SFI_MVLEM_3D::getCurvature(void)
 // Get global forces at 24 DOFs (top and bottom node)
 Vector E_SFI_MVLEM_3D::getResistingForce_24DOF(void)
 {
-
+	// The last dynamic residual may still include inertia and damping.
+	this->getResistingForce();
 	for (int i = 0; i < 24; i++) {
 		P_24DOF(i) = E_SFI_MVLEM_3DR(i);
 	}
@@ -2939,6 +2942,8 @@ int E_SFI_MVLEM_3D::getResponse(int responseID, Information& eleInfo)
 // Return element local forces 
 Vector E_SFI_MVLEM_3D::getResistingForce_24DOF_local(void)
 {
+	// The last dynamic residual may still include inertia.
+	this->getResistingForce();
 	for (int i = 0; i < 24; i++) {
 		P_24DOF_local(i) = E_SFI_MVLEM_3DRlocal(i);
 	}

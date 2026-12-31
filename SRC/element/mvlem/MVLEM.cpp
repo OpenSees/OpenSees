@@ -586,7 +586,7 @@ MVLEM::setDomain(Domain *theDomain)
 	     << dofNd2 << " provided\n";
     }
   
-  // Create a vector to hop applied loads
+  // Create a vector to hold the ground motion load
   if (theLoad == 0)
     theLoad = new Vector(6);
   if (theLoad == 0)  {
@@ -848,7 +848,8 @@ const Matrix & MVLEM::getDamp(void)
 void
 MVLEM::zeroLoad(void)
 {
-	// does nothing - no elemental loads
+	if (theLoad != 0)
+		theLoad->Zero();
 }
 
 int
@@ -860,6 +861,18 @@ MVLEM::addLoad(ElementalLoad *theLoad, double loadFactor)
 int
 MVLEM::addInertiaLoadToUnbalance(const Vector &accel)
 {
+	if (NodeMass == 0.0)
+		return 0;
+
+	// Get R * accel from the nodes
+	const Vector &Raccel1 = theNodes[0]->getRV(accel);
+	const Vector &Raccel2 = theNodes[1]->getRV(accel);
+
+	(*theLoad)(0) -= NodeMass*Raccel1(0);
+	(*theLoad)(1) -= NodeMass*Raccel1(1);
+	(*theLoad)(3) -= NodeMass*Raccel2(0);
+	(*theLoad)(4) -= NodeMass*Raccel2(1);
+
 	return 0;
 }
 
@@ -889,6 +902,10 @@ const Vector & MVLEM::getResistingForce()
 	MVLEMR(3) = -MVLEMR(0);
 	MVLEMR(4) = -MVLEMR(1);
 	MVLEMR(5) += -MVLEMR(0)*(1 - c)*h;
+
+	// Subtract the ground motion load
+	if (NodeMass != 0.0)
+		MVLEMR.addVector(1.0, *theLoad, -1.0);
 
 	// Return element force vector
 	return MVLEMR;

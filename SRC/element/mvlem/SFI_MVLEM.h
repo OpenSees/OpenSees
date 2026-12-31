@@ -121,7 +121,7 @@ private:
 	Node *theNd1;						// pointer to bottom node
 	Node *theNd2;						// pointer to top node
 	NDMaterial **theMaterial;			// array of ND materials
-	Vector *theLoad;					// pointer to element load
+	Vector *theLoad;					// pointer to ground motion load
 	double c;						// center of rotation
 	int m;						// no. of RC panels
     const int Coupling;				// Coupling Type between shear strain and axial strains can be 0,1,or 2. 

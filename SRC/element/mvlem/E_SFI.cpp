@@ -444,6 +444,8 @@ double E_SFI::getCurvature(void)
 // Get global forces at 6 DOFs (top and bottom node)
 Vector E_SFI::getResistingForce_6DOF(void)
 {
+	// The last dynamic residual may still include inertia and damping.
+	this->getResistingForce();
 	for (int i = 0; i < 6; i++) {
 		P_6DOF(i) = E_SFIR(i);
 	}
@@ -542,7 +544,7 @@ void E_SFI::setDomain(Domain* theDomain)
 
 	NodeMass = TotalMass / 2.0;
 
-	// Create a vector to hop applied loads - NOT used in the current model formulation (no element loads)
+	// Create a vector to hold the ground motion load (no element loads in the current model formulation)
 	if (theLoad == 0) { theLoad = new Vector(6); }
 		
 	if (theLoad == 0) {
@@ -1084,10 +1086,11 @@ const Matrix& E_SFI::getDamp(void)
 	return E_SFID;
 }
 
-// N/A to this model - no element loads
+// Clear the ground motion load
 void E_SFI::zeroLoad(void)
 {
-	// does nothing 
+	if (theLoad != 0)
+		theLoad->Zero();
 }
 
 // N/A to this model - no element loads
@@ -1096,9 +1099,21 @@ int E_SFI::addLoad(ElementalLoad* theLoad, double loadFactor)
 	return 0;
 }
 
-// N/A to this model - no element loads
+// Add the ground motion load -M R a
 int E_SFI::addInertiaLoadToUnbalance(const Vector& accel)
 {
+	if (NodeMass == 0.0)
+		return 0;
+
+	// Get R * accel from the nodes
+	const Vector& Raccel1 = theNodes[0]->getRV(accel);
+	const Vector& Raccel2 = theNodes[1]->getRV(accel);
+
+	(*theLoad)(0) -= NodeMass*Raccel1(0);
+	(*theLoad)(1) -= NodeMass*Raccel1(1);
+	(*theLoad)(3) -= NodeMass*Raccel2(0);
+	(*theLoad)(4) -= NodeMass*Raccel2(1);
+
 	return 0;
 }
 
@@ -1141,6 +1156,10 @@ const Vector& E_SFI::getResistingForce()
 		E_SFIR(2) -= Fy[i] * x[i];
 		E_SFIR(5) += +Fy[i] * x[i];
 	}
+
+	// Subtract the ground motion load
+	if (NodeMass != 0.0)
+		E_SFIR.addVector(1.0, *theLoad, -1.0);
 
 	// Return element force vector
 	return E_SFIR;
