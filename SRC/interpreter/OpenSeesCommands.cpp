@@ -1872,6 +1872,9 @@ int OPS_Integrator()
 	} else if (strcmp(type, "ExplicitDifferenceStatic") == 0) {
     ti = (TransientIntegrator*)OPS_ExplicitDifferenceStatic();
 
+	} else if (strcmp(type, "ExplicitBathe") == 0) {
+    ti = (TransientIntegrator*)OPS_ExplicitBathe();
+
     } else {
 	opserr<<"WARNING unknown integrator type "<<type<<"\n";
     }

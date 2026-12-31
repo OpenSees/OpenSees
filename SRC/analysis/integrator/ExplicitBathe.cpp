@@ -84,23 +84,11 @@ void *OPS_ExplicitBathe(void) {
     double alpha_lnvd = 0.0;
     while (OPS_GetNumRemainingInputArgs() > 0) {
         const char* opt = OPS_GetString();
-        if (opt == 0) {
-            // numeric argument from Python: the critical-timestep flag
-            OPS_ResetCurrentInputArg(-1);
-            int flag = 0;
-            numArgs = 1;
-            if (OPS_GetIntInput(&numArgs, &flag) < 0) {
-                opserr << "WARNING: Invalid compute_critical_timestep parameter\n";
-                return nullptr;
-            }
-            compute_critical_timestep = (flag > 0) ? 1 : 0;
-            continue;
-        }
         char *endp = 0;
-        long flagValue = strtol(opt, &endp, 10);
+        double flagValue = strtod(opt, &endp);
         if (endp != opt && *endp == '\0') {
-            // any integer is accepted for the critical-timestep flag (> 0 enables it)
-            compute_critical_timestep = (flagValue > 0) ? 1 : 0;
+            // any number is accepted for the critical-timestep flag (> 0 enables it)
+            compute_critical_timestep = (flagValue > 0.0) ? 1 : 0;
         }
         else if (strcmp(opt, "-lnvd") == 0) {
             // invalid values are reported and ignored (damping stays off) rather than
@@ -588,10 +576,6 @@ int ExplicitBathe::update(const Vector &U) {
     theLinSOE->solve();
     *A_tdt = theLinSOE->getX();
     this->applyLocalDamping(*A_tdt, *V_fake);    // V_fake: predicted velocity of sub-step 2
-
-    // Report maximum acceleration for monitoring
-    double A_max = A_tdt->pNorm(0);
-    opserr << "ExplicitBathe::update() - max acceleration = " << A_max << endln;
 
     // Final velocity update at t + dt using all three accelerations
     // v_{t+dt} = v_{t+p*dt} + q0*a_t*(1-p)*dt + (0.5+q1)*a_{t+p*dt}*(1-p)*dt + q2*a_{t+dt}*(1-p)*dt

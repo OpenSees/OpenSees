@@ -243,6 +243,23 @@ PythonModule::getString() {
     PyObject *o = PyTuple_GetItem(wrapper.getCurrentArgv(), wrapper.getCurrentArg());
     wrapper.incrCurrentArg();
 #if PY_MAJOR_VERSION >= 3
+    // Numbers are returned as text, as in Tcl, so that parsers calling
+    // OPS_GetString() need no special case for numeric Python arguments.
+    if (PyBool_Check(o)) {
+        return (o == Py_True) ? "1" : "0";
+    }
+    if (PyLong_Check(o) || PyFloat_Check(o)) {
+        PyObject* text = PyObject_Str(o);
+        const char* num = (text != NULL) ? PyUnicode_AsUTF8AndSize(text, NULL) : NULL;
+        if (num == NULL) {
+            PyErr_Clear();
+            Py_XDECREF(text);
+            return 0;
+        }
+        // num points into text, so keep text until the next command starts
+        wrapper.keepTrimmedString(text);
+        return num;
+    }
     if (!PyUnicode_Check(o)) {
         return 0;
     }
