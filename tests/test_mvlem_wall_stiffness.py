@@ -12,7 +12,9 @@ import pytest
 # Damping matrix: if the only damping is 1.0 times the current stiffness or 1.0 times the
 # stiffness of the last committed step, then the damping matrix must be the stiffness
 # matrix, also after the stiffness has changed. After reset(), the damping must be the same
-# as at the start, so that a second run is equal to the first one.
+# as at the start, so that a second run is equal to the first one. This is also checked with
+# a material that starts beyond yield, and with one that restores its tangent only in the
+# next update.
 #
 # Spring: a wall whose top can only move horizontally is a spring with the material of its
 # shear spring. So a yielding wall must move like a zeroLength element with this material.
@@ -37,9 +39,11 @@ def define_materials():
    ops.uniaxialMaterial('ConcreteCM', 3, -6.2, -0.0021, 4500.0, 7.0, 1.035,
                         0.3, 0.00008, 1.2, 10000.0)
    ops.nDMaterial('FSAM', 4, 0.0, 2, 2, 3, 0.0073, 0.0606, 0.1, 0.01)
+   ops.uniaxialMaterial('InitStrainMaterial', 5, 1, 0.001)
+   ops.uniaxialMaterial('Steel4', 6, 0.1, 200.0, '-kin', 0.05, 20.0, 0.9, 0.15)
 
 
-def define_wall(name, free_direction=None):
+def define_wall(name, free_direction=None, material=1):
    """Returns the number of dimensions and the nodes at the top."""
    ops.wipe()
    if name in WALLS_3D:
@@ -69,7 +73,8 @@ def define_wall(name, free_direction=None):
    if 'SFI' in name:
       options += ['-mat', 4, 4]
    else:
-      options += ['-rho', 0.01, 0.01, '-matConcrete', 1, 1, '-matSteel', 1, 1, '-matShear', 1]
+      options += ['-rho', 0.01, 0.01, '-matConcrete', material, material,
+                  '-matSteel', material, material, '-matShear', material]
    if ndm == 3:
       ops.element(name, 1, *bottom, *top, 2, *options)
    elif name == 'MVLEM':
@@ -147,9 +152,10 @@ def damping_force(ndm, top):
    return force
 
 
-@pytest.mark.parametrize('name', WALLS)
-def test_damping_force_after_reset(name):
-   ndm, top = define_wall(name, free_direction=3 if name in WALLS_3D else 2)
+@pytest.mark.parametrize('name, material', [(name, 1) for name in WALLS] + [
+   ('MVLEM', 5), ('MVLEM', 6), ('MVLEM_3D', 5), ('MVLEM_3D', 6)])
+def test_damping_force_after_reset(name, material):
+   ndm, top = define_wall(name, 3 if name in WALLS_3D else 2, material)
    ops.rayleigh(*RAYLEIGH['committed stiffness'])
    initial = damping_force(ndm, top)
    shorten_wall(ndm, top)
