@@ -9,7 +9,11 @@ import pytest
 # Reset: after reset(), the panel must not have any cracks. So a second run must give the same
 # results as the first one.
 #
-# Stiffness: forming the initial stiffness must not change the current stiffness.
+# Stiffness: forming the initial stiffness must not change the current stiffness. The current
+# stiffness must agree with the change of the forces.
+#
+# Wall: near zero displacement, the horizontal and the vertical strain can both be zero while
+# the shear strain is not. Then the stiffness must still be the one of the start.
 
 # Number of cracks and strains (horizontal, vertical, shear) at the end of each part of a run
 RUNS = {1: [(0.00005, -0.0005, 0.0), (0.0, 0.0005, 0.0001), (0.0, -0.0005, 0.0002)],
@@ -29,6 +33,13 @@ def clean_model():
    ops.wipe()
 
 
+def define_material():
+   ops.uniaxialMaterial('SteelMPF', 1, 60.0, 60.0, 29000.0, 0.02, 0.02, 20.0, 0.925, 0.15)
+   ops.uniaxialMaterial('ConcreteCM', 2, -6.2, -0.0021, 4500.0, 7.0, 1.035,
+                        0.3, 0.00008, 1.2, 10000.0)
+   ops.nDMaterial('FSAM', 3, 0.0, 1, 1, 2, 0.0073, 0.0606, 0.1, 0.01)
+
+
 def define_panel(strains):
    ops.wipe()
    ops.model('basic', '-ndm', 2, '-ndf', 2)
@@ -36,10 +47,7 @@ def define_panel(strains):
       ops.node(node, *point)
    ops.fix(1, 1, 1)
    ops.fix(2, 0, 1)
-   ops.uniaxialMaterial('SteelMPF', 1, 60.0, 60.0, 29000.0, 0.02, 0.02, 20.0, 0.925, 0.15)
-   ops.uniaxialMaterial('ConcreteCM', 2, -6.2, -0.0021, 4500.0, 7.0, 1.035,
-                        0.3, 0.00008, 1.2, 10000.0)
-   ops.nDMaterial('FSAM', 3, 0.0, 1, 1, 2, 0.0073, 0.0606, 0.1, 0.01)
+   define_material()
    ops.element('quad', 1, 1, 2, 3, 4, 1.0, 'PlaneStress', 3)
 
    # Displacements of the nodes for these strains
@@ -97,3 +105,45 @@ def test_current_stiffness_after_initial_stiffness(cracks):
    initial = damping_force(0.0, 1.0)
    assert max(abs(f - f0) for f, f0 in zip(current, initial)) > 0.1*max(map(abs, initial))
    assert damping_force(1.0, 0.0) == pytest.approx(current, rel=1.0e-9, abs=1.0e-9)
+
+
+@pytest.mark.parametrize('strains', [(0.00001, -0.00002, 0.00003), (-0.00002, 0.00001, -0.00003),
+                                     (-0.00002, -0.00002, 0.0)])
+def test_stiffness_of_uncracked_panel(strains):
+   change = 1.0e-9
+   # Displacements of the nodes for a horizontal, a vertical and a shear strain of 1.0
+   for i, displacements in enumerate([[(2, 1), (3, 1)], [(3, 2), (4, 2)], [(3, 1), (4, 1)]]):
+      forces = []
+      for sign in [1.0, -1.0, 0.0]:
+         changed = [strain + sign*change*(i == j) for j, strain in enumerate(strains)]
+         define_panel([changed])
+         run([changed])
+         forces.append(ops.eleForce(1))
+      expected = [(f1 - f2)/(2.0*change) for f1, f2 in zip(*forces[:2])]
+      for node, dof in displacements:
+         ops.setNodeVel(node, dof, 1.0)
+      assert damping_force(1.0, 0.0) == pytest.approx(expected, rel=0.0, abs=0.01*4500.0)
+
+
+def test_stiffness_of_wall_near_zero_displacement():
+   ops.model('basic', '-ndm', 2, '-ndf', 3)
+   ops.node(1, 0.0, 0.0)
+   ops.node(2, 0.0, 1.0)
+   ops.fix(1, 1, 1, 1)
+   ops.fix(2, 0, 1, 1)
+   define_material()
+   ops.element('E_SFI', 1, 1, 2, 1, 0.4, '-thick', 0.2, '-width', 1.0, '-mat', 3)
+   ops.timeSeries('Linear', 1)
+   ops.pattern('Plain', 1, 1)
+   ops.load(2, 1.0, 0.0, 0.0)
+   ops.constraints('Plain')
+   ops.numberer('Plain')
+   ops.system('FullGeneral')
+   ops.algorithm('Linear')
+   ops.integrator('DisplacementControl', 2, 1, 1.0e-20)
+   ops.analysis('Static')
+   assert ops.analyze(1) == 0
+   assert ops.eleResponse(1, 'RCPanel', '1', 'panel_strain')[:2] == [0.0, 0.0]
+   for dof in [1, 2, 3]:
+      ops.setNodeVel(2, dof, 1.0)
+   assert damping_force(1.0, 0.0) == pytest.approx(damping_force(0.0, 1.0), rel=1.0e-9)
