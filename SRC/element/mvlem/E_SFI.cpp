@@ -555,7 +555,7 @@ void E_SFI::setDomain(Domain* theDomain)
 // Commit state
 int E_SFI::commitState()
 {
-	int errCode = 0;
+	int errCode = this->Element::commitState();
 
 	// Commit material models
 	for (int i = 0; i < m; i++)
@@ -588,8 +588,10 @@ int E_SFI::revertToStart()
 	for (int i = 0; i < m; i++)
 		errCode += theMaterial[i]->revertToStart();
 
-	// Compute initial stiffness
-	this->getInitialStiff();
+	// Compute initial stiffness, also for betaKcomm damping
+	const Matrix &initialStiff = this->getInitialStiff();
+	if (Kc != 0)
+		*Kc = initialStiff;
 
 	return errCode;
 

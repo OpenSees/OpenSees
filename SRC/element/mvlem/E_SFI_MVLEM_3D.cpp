@@ -741,7 +741,7 @@ void E_SFI_MVLEM_3D::setDomain(Domain* theDomain)
 // Commit state of the materials
 int E_SFI_MVLEM_3D::commitState()
 {
-	int errCode = 0;
+	int errCode = this->Element::commitState();
 
 	// Commit material models
 	for (int i = 0; i < m; i++) {
@@ -772,6 +772,10 @@ int E_SFI_MVLEM_3D::revertToStart()
 	// Revert material models
 	for (int i = 0; i < m; i++)
 		errCode += theMaterial[i]->revertToStart();
+
+	// Stiffness of the start for betaKcomm damping
+	if (Kc != 0)
+		*Kc = this->getInitialStiff();
 
 	return errCode;
 

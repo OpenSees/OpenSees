@@ -747,7 +747,7 @@ void MVLEM_3D::setDomain(Domain *theDomain)
 // Commit state of the materials
 int MVLEM_3D::commitState() {
 
-	int errCode = 0;
+	int errCode = this->Element::commitState();
 
 	// Commit Concrete material models
 	for (int i = 0; i < m; i++)
@@ -800,6 +800,13 @@ int MVLEM_3D::revertToStart() {
 	// Revert Shear material model
 	for (int i = 0; i < 1; i++)
 		errCode += theMaterialsShear[i]->revertToStart();
+
+	// Stiffness of the start for betaKcomm damping. It is not always the elastic one, and
+	// some materials restore their tangent only in the next update.
+	if (Kc != 0) {
+		errCode += this->update();
+		*Kc = this->getTangentStiff();
+	}
 
 	return errCode;
 }

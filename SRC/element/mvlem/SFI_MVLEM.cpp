@@ -724,7 +724,7 @@ void SFI_MVLEM::setDomain(Domain *theDomain)
 // Commit state
 int SFI_MVLEM::commitState()
 {
-  int errCode = 0;
+  int errCode = this->Element::commitState();
   
   // Commit material models
   for (int i=0; i < m; i++)
@@ -757,9 +757,11 @@ int SFI_MVLEM::revertToStart()
   for (int i=0; i < m; i++)
     errCode += theMaterial[i]->revertToStart();
   
-  // Compute initial stiffness
-  this->getInitialStiff();
-  
+  // Compute initial stiffness, also for betaKcomm damping
+  const Matrix &initialStiff = this->getInitialStiff();
+  if (Kc != 0)
+    *Kc = initialStiff;
+
   return errCode;
   
 }
@@ -1394,7 +1396,9 @@ SFI_MVLEMK.Zero();
 // Get current element tangent stiffness matrix from the material for the last updated strain
 const Matrix & SFI_MVLEM::getTangentStiff(void)
 {   
-	
+	// Most entries are sums over the panels
+	SFI_MVLEMK.Zero();
+
 	double Kh=0.0;
 	
 	for (int i=0; i < m; i++)
