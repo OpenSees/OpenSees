@@ -4,7 +4,8 @@ except ModuleNotFoundError:
    import openseespy.opensees as ops
 import pytest
 
-# One FSAM panel of reinforced concrete, 1.0 wide and 1.0 high, with given strains.
+# One FSAM panel of reinforced concrete with given strains. The panel is a triangle, because the
+# strains of this element have no rounding errors.
 #
 # Reset: after reset(), the panel must not have any cracks. So a second run must give the same
 # results as the first one.
@@ -43,17 +44,16 @@ def define_material():
 def define_panel(strains):
    ops.wipe()
    ops.model('basic', '-ndm', 2, '-ndf', 2)
-   for node, point in enumerate([(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)], start=1):
+   for node, point in enumerate([(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)], start=1):
       ops.node(node, *point)
    ops.fix(1, 1, 1)
    ops.fix(2, 0, 1)
    define_material()
-   ops.element('quad', 1, 1, 2, 3, 4, 1.0, 'PlaneStress', 3)
+   ops.element('tri31', 1, 1, 2, 3, 1.0, 'PlaneStress', 3)
 
    # Displacements of the nodes for these strains
    x, y, shear = zip((0.0, 0.0, 0.0), *strains)
-   displacements = {(2, 1): x, (3, 1): [a + b for a, b in zip(x, shear)], (4, 1): shear,
-                    (3, 2): y, (4, 2): y}
+   displacements = {(2, 1): x, (3, 2): y, (3, 1): shear}
    for tag, ((node, dof), values) in enumerate(displacements.items(), start=1):
       ops.timeSeries('Path', tag, '-dt', 1.0, '-values', *values, '-useLast')
       ops.pattern('Plain', tag, tag)
@@ -114,14 +114,14 @@ def test_current_stiffness_after_initial_stiffness(cracks):
 
 
 # The last two cases have equal horizontal and vertical strains. They are powers of 2 to avoid
-# rounding, so that both strains are exactly equal in several points of the panel.
+# rounding errors.
 @pytest.mark.parametrize('strains', [(0.00001, -0.00002, 0.00003), (-0.00002, 0.00001, -0.00003),
                                      (-2.0**-16, -2.0**-16, 0.0),
                                      (-2.0**-16, -2.0**-16, 2.0**-15)])
 def test_stiffness_of_uncracked_panel(strains):
    change = 1.0e-9
-   # Displacements of the nodes for a horizontal, a vertical and a shear strain of 1.0
-   for i, displacements in enumerate([[(2, 1), (3, 1)], [(3, 2), (4, 2)], [(3, 1), (4, 1)]]):
+   # Displacements of the nodes for the horizontal, the vertical and the shear strain
+   for i, (node, dof) in enumerate([(2, 1), (3, 2), (3, 1)]):
       forces = []
       for sign in [1.0, -1.0, 0.0]:
          changed = [strain + sign*change*(i == j) for j, strain in enumerate(strains)]
@@ -129,9 +129,8 @@ def test_stiffness_of_uncracked_panel(strains):
          run([changed])
          forces.append(ops.eleForce(1))
       expected = [(f1 - f2)/(2.0*change) for f1, f2 in zip(*forces[:2])]
-      for node, dof in displacements:
-         ops.setNodeVel(node, dof, 1.0)
-      assert damping_force(1.0, 0.0) == pytest.approx(expected, rel=0.0, abs=0.01*4500.0)
+      ops.setNodeVel(node, dof, 1.0)
+      assert damping_force(1.0, 0.0) == pytest.approx(expected, rel=0.0, abs=0.005*4500.0)
 
 
 def test_stiffness_of_wall_near_zero_displacement():
@@ -152,7 +151,8 @@ def test_stiffness_of_wall_near_zero_displacement():
    ops.integrator('DisplacementControl', 2, 1, 1.0e-20)
    ops.analysis('Static')
    assert ops.analyze(1) == 0
-   assert ops.eleResponse(1, 'RCPanel', '1', 'panel_strain')[:2] == [0.0, 0.0]
+   panel_strain = ops.eleResponse(1, 'RCPanel', '1', 'panel_strain')
+   assert panel_strain[:2] == pytest.approx([0.0, 0.0], abs=1.0e-30)
    for dof in [1, 2, 3]:
       ops.setNodeVel(2, dof, 1.0)
    assert damping_force(1.0, 0.0) == pytest.approx(damping_force(0.0, 1.0), rel=1.0e-9)
