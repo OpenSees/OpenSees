@@ -45,7 +45,14 @@
 #include <stdio.h> 
 
 double SurfaceLoad :: oneOverRoot3 = 1.0/sqrt(3.0);
-double SurfaceLoad :: GsPts[4][2];
+// Gauss points (xi, eta), set here rather than in the full constructor: an element
+// made with the default constructor (recvSelf, e.g. on an OpenSeesSP worker) must
+// integrate with the same points, not with all four at (0,0)
+double SurfaceLoad :: GsPts[4][2] = {
+  {-0.57735026918962576, -0.57735026918962576},
+  { 0.57735026918962576, -0.57735026918962576},
+  { 0.57735026918962576,  0.57735026918962576},
+  {-0.57735026918962576,  0.57735026918962576}};
 
 Matrix SurfaceLoad::tangentStiffness12(12,12);
 Matrix SurfaceLoad::tangentStiffness24(24,24);
@@ -115,15 +122,6 @@ SurfaceLoad::SurfaceLoad(int tag, int Nd1, int Nd2, int Nd3, int Nd4, double pre
     myExternalNodes(1) = Nd2;
     myExternalNodes(2) = Nd3;
     myExternalNodes(3) = Nd4;
-
-	GsPts[0][0] = -oneOverRoot3;
-	GsPts[0][1] = -oneOverRoot3;
-	GsPts[1][0] = oneOverRoot3;
-	GsPts[1][1] = -oneOverRoot3;
-	GsPts[2][0] = oneOverRoot3;
-	GsPts[2][1] = oneOverRoot3;
-	GsPts[3][0] = -oneOverRoot3;
-	GsPts[3][1] = oneOverRoot3;
 
     my_pressure = pressure;
 

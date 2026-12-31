@@ -66,6 +66,11 @@ class ArpackSOE : public EigenSOE
 
 	int checkSameInt(int);
 
+    // _PARALLEL_INTERPRETERS (OpenSeesMP): set rank & channels directly,
+    // as done for MumpsParallelSOE; OpenSeesSP sets them in sendSelf/recvSelf
+    int setProcessID(int domainTag);
+    int setChannels(int numChannels, Channel **theChannels);
+
   protected:
     
   private:

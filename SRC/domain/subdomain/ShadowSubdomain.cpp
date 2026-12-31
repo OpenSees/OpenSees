@@ -1662,13 +1662,11 @@ ShadowSubdomain::getElementResponse(int tag, const char **argv, int argc)
 
 
 int
-ShadowSubdomain::calculateNodalReactions(bool incInertia)
+ShadowSubdomain::calculateNodalReactions(int flag)
 {
+  // flag as for Domain::calculateNodalReactions: 0, 1 (incl. inertia) or 2 (rayleigh)
   msgData(0) = ShadowActorSubdomain_calculateNodalReactions;
-  if (incInertia == true)
-    msgData(1) = 0;
-  else
-    msgData(1) = 1;
+  msgData(1) = flag;
   this->sendID(msgData);
   return 0;
 }

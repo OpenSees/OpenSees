@@ -148,8 +148,11 @@ class PartitionedDomain: public Domain
     virtual double getNodeDisp(int nodeTag, int dof, int &errorFlag);
     virtual int setMass(const Matrix &mass, int nodeTag);
 
-    virtual int calculateNodalReactions(bool inclInertia);
-    
+    virtual int calculateNodalReactions(int flag);
+    // after calculateNodalReactions(): add each subdomain's reaction at the boundary
+    // nodes to the nodes here; uses request/reply, so never call it from a recorder
+    int addSubdomainBoundaryReactions(void);
+
     virtual int activateElements(const ID& elementList);
     virtual int deactivateElements(const ID& elementList);
 
