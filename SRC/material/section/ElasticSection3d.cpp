@@ -42,74 +42,59 @@ ID ElasticSection3d::code(4);
 
 void* OPS_ElasticSection3d()
 {
-    double Izy = 0.0;
-
-    // Look for the optional product of inertia first, it can stand anywhere
-    // after the tag, e.g. before or after alphaY and alphaZ
-    int numArgs = OPS_GetNumRemainingInputArgs();
-    int izyArg = -1; // number of arguments in front of -Izy
-    int numData;
-    while (OPS_GetNumRemainingInputArgs() > 0) {
-      int currentArg = numArgs - OPS_GetNumRemainingInputArgs();
-      std::string type = OPS_GetString();
-      if (type == "-Izy" || type == "-Ixy") {
-	if (izyArg >= 0) {
-	  opserr << "WARNING: Izy given more than once: ElasticSection" << endln;
-	  return 0;
-	}
-	izyArg = currentArg;
-	numData = 1;
-	if (OPS_GetDoubleInput(&numData, &Izy) < 0) {
-	  opserr << "WARNING: failed to get Izy" << endln;
-	  return 0;
-	}
-      }
+    if(OPS_GetNumRemainingInputArgs() < 7) {
+	opserr<<"insufficient arguments for elastic 3d section\n";
+	return 0;
     }
-
-    if (numArgs > 0) {
-      OPS_ResetCurrentInputArg(-numArgs);
-    }
-
-    // Arguments without -Izy and its value
-    int numValues = izyArg < 0 ? numArgs : numArgs - 2;
-    if (numValues < 7) {
-      opserr << "insufficient arguments for elastic 3d section\n";
-      return 0;
-    }
-
-    if (numValues == 8) {
-      opserr << "WARNING: give both alphaY and alphaZ, or none of them: ElasticSection" << endln;
-      return 0;
-    }
-
-    bool isShear = numValues >= 9 ? true : false; // Either 9 or 7
 
     // get tag
     int tag;
-    numData = 1;
+    int numData = 1;
     if(OPS_GetIntInput(&numData,&tag) < 0) {
       opserr << "ERROR reading tag: ElasticSection" << endln;
       return 0;
     }
-
-    // get data: E, A, Iz, Iy, G, J and, with shear, alphaY, alphaZ
+    
+    // get data
+    numData = 6;
     double data[8];
-    int numSectionData = isShear ? 8 : 6;
-    for (int i = 0; i < numSectionData; i++) {
-      if (izyArg == i + 1) {
-	// -Izy and its value were read above
-	OPS_GetString();
-	OPS_GetString();
+    if(OPS_GetDoubleInput(&numData,&data[0]) < 0) {
+      opserr << "ERROR reading inputs: ElasticSection" << endln;      
+      return 0;
+    }
+
+    // Optional arguments: <alphaY alphaZ> <-Izy Izy>, in either order
+    bool isShear = false;
+    bool isIzy = false;
+    double Izy = 0.0;
+    while (OPS_GetNumRemainingInputArgs() > 0) {
+      std::string type = OPS_GetString();
+      if (type == "-Izy" || type == "-Ixy") {
+	if (isIzy) {
+	  opserr << "WARNING: Izy given more than once: ElasticSection " << tag << endln;
+	  return 0;
+	}
+	numData = 1;
+	if (OPS_GetNumRemainingInputArgs() < 1 || OPS_GetDoubleInput(&numData, &Izy) < 0) {
+	  opserr << "WARNING: failed to get Izy: ElasticSection " << tag << endln;
+	  return 0;
+	}
+	isIzy = true;
       }
-      numData = 1;
-      if (OPS_GetDoubleInput(&numData, &data[i]) < 0) {
-	opserr << "ERROR reading inputs: ElasticSection" << endln;
-	return 0;
+      else if (!isShear) {
+	// not an option, go back and read alphaY and alphaZ
+	OPS_ResetCurrentInputArg(-1);
+	numData = 2;
+	if (OPS_GetNumRemainingInputArgs() < 2 || OPS_GetDoubleInput(&numData,&data[6]) < 0) {
+	  opserr << "WARNING: give both alphaY and alphaZ, or none of them: ElasticSection " << tag << endln;
+	  return 0;
+	}
+	isShear = true;
       }
     }
 
     // The bending stiffness must be positive definite
-    if (izyArg >= 0 && Izy != 0.0 && !(Izy*Izy < data[2]*data[3])) {
+    if (Izy != 0.0 && !(Izy*Izy < data[2]*data[3])) {
       opserr << "WARNING: Izy^2 must be smaller than Iz*Iy: ElasticSection " << tag << endln;
       return 0;
     }

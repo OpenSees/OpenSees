@@ -1,7 +1,8 @@
 """Input of the elastic sections: product of inertia and shear shape factors.
 
--Izy can stand anywhere after the tag. It was accepted only at the end; in front
-of alphaY and alphaZ the command failed. Izy^2 < Iz Iy is required, otherwise the
+-Izy is given after the required arguments (tag, E, A, Iz, Iy, G, J), before or after
+alphaY and alphaZ. It was accepted only at the end; in front of alphaY and alphaZ the
+command failed. Izy^2 < Iz Iy is required, otherwise the
 bending stiffness is not positive definite. alphaY without alphaZ is an error; it
 was ignored, and the section had no shear flexibility. The same holds for G without
 alphaY in 2D.
@@ -39,19 +40,21 @@ ACCEPTED = {
     "Izy": (BASE + OPTION, IZY, False),
     "Izy after alpha": (BASE + SHEAR + OPTION, IZY, True),
     "Izy before alpha": (BASE + OPTION + SHEAR, IZY, True),
-    "Izy between alphas": (BASE + [ALPHA] + OPTION + [ALPHA], IZY, True),
-    "Izy after the tag": (BASE[:1] + OPTION + BASE[1:] + SHEAR, IZY, True),
-    "Izy before J": (BASE[:6] + OPTION + BASE[6:], IZY, False),
     "negative Izy before alpha": (BASE + ["-Izy", -IZY] + SHEAR, -IZY, True),
     "Izy close to the limit": (BASE + ["-Izy", 0.99 * LIMIT] + SHEAR, 0.99 * LIMIT, True),
     "Izy = 0": (BASE + ["-Izy", 0.0] + SHEAR, 0.0, True),
     "Ixy before alpha": (BASE + ["-Ixy", IZY] + SHEAR, IZY, True),
+    "Ixy after alpha": (BASE + SHEAR + ["-Ixy", IZY], IZY, True),
 }
 REJECTED = {
     "no value": BASE + ["-Izy"],
     "no value before alpha": BASE + ["-Izy", "alphaY"] + SHEAR,
     "given twice": BASE + OPTION + SHEAR + OPTION,
     "J is missing": BASE[:6] + OPTION,
+    "Izy after the tag": BASE[:1] + OPTION + BASE[1:],
+    "Izy after the tag, shear": BASE[:1] + OPTION + BASE[1:] + SHEAR,
+    "Izy before J": BASE[:6] + OPTION + BASE[6:],
+    "Izy between alphas": BASE + [ALPHA] + OPTION + [ALPHA],
     "Izy above the limit": BASE + ["-Izy", 1.01 * LIMIT],
     "Izy below the negative limit": BASE + SHEAR + ["-Izy", -1.01 * LIMIT],
     "only alphaY": BASE + [ALPHA],
