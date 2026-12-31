@@ -34,6 +34,7 @@
 // 
 
 #include <ElasticTimoshenkoBeam3d.h>
+#include <ElasticBeamCommon.h>
 
 #include <Domain.h>
 #include <Node.h>
@@ -537,6 +538,40 @@ void ElasticTimoshenkoBeam3d::zeroLoad()
 }
 
 
+// Adds the fixed-end forces of an element load to ql0 (local system).  NI and
+// NJ are the parts of the axial load carried to nodes I and J.  For the load
+// along y (z), V1y and V2y (V1z, V2z) are the simply supported reactions in the
+// sense of the load, and M1y and M2y (M1z, M2z) its Euler-Bernoulli fixed-end
+// moments, with the signs they have for a load along y in the basic system
+// (bending about z).  The moments are turned into the shear-deformable ones,
+// with phiZ for bending about z and phiY for bending about y, see
+// elasticBeamEndMoments(); the end shears then follow from equilibrium.
+static void addFixedEndForces(Vector &ql0, double L, double phiY, double phiZ,
+                              double NI, double NJ,
+                              double V1y, double V2y, double M1y, double M2y,
+                              double V1z, double V2z, double M1z, double M2z)
+{
+    ql0(0) -= NI;
+    ql0(6) -= NJ;
+    
+    // load along y, bending about z
+    elasticBeamEndMoments(M1y, M2y, phiZ, 0);
+    double V = (M1y + M2y)/L;
+    ql0(1)  += V - V1y;
+    ql0(5)  += M1y;
+    ql0(7)  -= V + V2y;
+    ql0(11) += M2y;
+    
+    // load along z, bending about y: the moments change sign
+    elasticBeamEndMoments(M1z, M2z, phiY, 0);
+    V = (M1z + M2z)/L;
+    ql0(2)  += V - V1z;
+    ql0(4)  -= M1z;
+    ql0(8)  -= V + V2z;
+    ql0(10) -= M2z;
+}
+
+
 int ElasticTimoshenkoBeam3d::addLoad(ElementalLoad *theLoad, double loadFactor)
 {
     int type;
@@ -564,6 +599,68 @@ int ElasticTimoshenkoBeam3d::addLoad(ElementalLoad *theLoad, double loadFactor)
         ql0(8)  -= Vz;
         ql0(10) -= My;
         ql0(11) += Mz;
+    }
+    
+    else if (type == LOAD_TAG_Beam3dPointLoad) {
+        double Py = data(0)*loadFactor;  // Transverse y
+        double Pz = data(1)*loadFactor;  // Transverse z
+        double N  = data(2)*loadFactor;  // Axial (+ve from node I to J)
+        double aOverL = data(3);
+        
+        if (aOverL < 0.0 || aOverL > 1.0)
+            return 0;
+        
+        double a = aOverL*L;
+        double b = L - a;
+        
+        // simply supported reactions and Euler-Bernoulli fixed-end moments,
+        // in the sense of a load along y (the z plane is mapped in the helper)
+        addFixedEndForces(ql0, L, phiY, phiZ, N*(1.0 - aOverL), N*aOverL,
+            Py*(1.0 - aOverL), Py*aOverL, -a*b*b*Py/(L*L), a*a*b*Py/(L*L),
+            Pz*(1.0 - aOverL), Pz*aOverL, -a*b*b*Pz/(L*L), a*a*b*Pz/(L*L));
+    }
+    
+    else if (type == LOAD_TAG_Beam3dPartialUniformLoad) {
+        double wya = data(0)*loadFactor;  // Transverse y at a
+        double wza = data(1)*loadFactor;  // Transverse z at a
+        double wxa = data(2)*loadFactor;  // Axial at a (+ve from node I to J)
+        double a = data(3)*L;
+        double b = data(4)*L;
+        double wyb = data(5)*loadFactor;  // Transverse y at b
+        double wzb = data(6)*loadFactor;  // Transverse z at b
+        double wxb = data(7)*loadFactor;  // Axial at b
+        
+        // The loads vary linearly from a to b.  The integrands below are then
+        // polynomials of degree 4 at most, which three-point Gauss-Legendre
+        // quadrature integrates exactly.
+        static const double xi[3] = {-sqrt(0.6), 0.0, sqrt(0.6)};
+        static const double wi[3] = {5.0/9.0, 8.0/9.0, 5.0/9.0};
+        double NI = 0.0, NJ = 0.0;
+        double V1y = 0.0, V2y = 0.0, M1y = 0.0, M2y = 0.0;
+        double V1z = 0.0, V2z = 0.0, M1z = 0.0, M2z = 0.0;
+        for (int i = 0; i < 3; i++) {
+            double s = 0.5*(1.0 + xi[i]);  // 0 at a, 1 at b
+            double x = a + s*(b - a);
+            double dx = 0.5*wi[i]*(b - a);
+            double wy = (wya + s*(wyb - wya))*dx;
+            double wz = (wza + s*(wzb - wza))*dx;
+            double wx = (wxa + s*(wxb - wxa))*dx;
+            double c1 = x*(L - x)*(L - x)/(L*L);
+            double c2 = x*x*(L - x)/(L*L);
+            NI += wx*(L - x)/L;
+            NJ += wx*x/L;
+            V1y += wy*(L - x)/L;
+            V2y += wy*x/L;
+            M1y -= wy*c1;
+            M2y += wy*c2;
+            V1z += wz*(L - x)/L;
+            V2z += wz*x/L;
+            M1z -= wz*c1;
+            M2z += wz*c2;
+        }
+        
+        addFixedEndForces(ql0, L, phiY, phiZ, NI, NJ,
+            V1y, V2y, M1y, M2y, V1z, V2z, M1z, M2z);
     }
     
     else {
