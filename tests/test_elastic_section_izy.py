@@ -1,0 +1,125 @@
+"""Product of inertia of the 3D elastic sections: position of -Izy in the command.
+
+-Izy can stand anywhere after the tag. It was accepted only at the end; in front
+of alphaY and alphaZ the command failed.
+
+Cantilever with a tip load P in y. With D = Iz Iy - Izy^2 and one shear stiffness
+alpha G A for both directions:
+
+   uy = P L^3/(3E) Iy/D + P L/(alpha G A),   |uz| = P L^3/(3E) |Izy|/D
+"""
+import os
+import subprocess
+
+import pytest
+
+try:
+    import opensees as ops
+except ModuleNotFoundError:
+    import openseespy.opensees as ops
+
+EXECUTABLE = os.environ.get("OPENSEES_TCL")
+
+E, A, IZ, IY, G, J, IZY = 2.0e8, 0.01, 2.0e-4, 1.0e-4, 8.0e7, 1.0e-5, 5.0e-5
+ALPHA = 0.8
+L, P = 3.0, 10.0
+
+BASE = [1, E, A, IZ, IY, G, J]
+SHEAR = [ALPHA, ALPHA]
+OPTION = ["-Izy", IZY]
+
+# arguments, product of inertia, shear flexibility
+ACCEPTED = {
+    "no Izy": (BASE, 0.0, False),
+    "no Izy, shear": (BASE + SHEAR, 0.0, True),
+    "Izy": (BASE + OPTION, IZY, False),
+    "Izy after alpha": (BASE + SHEAR + OPTION, IZY, True),
+    "Izy before alpha": (BASE + OPTION + SHEAR, IZY, True),
+    "Izy between alphas": (BASE + [ALPHA] + OPTION + [ALPHA], IZY, True),
+    "Izy after the tag": (BASE[:1] + OPTION + BASE[1:] + SHEAR, IZY, True),
+    "Izy before J": (BASE[:6] + OPTION + BASE[6:], IZY, False),
+    "negative Izy before alpha": (BASE + ["-Izy", -IZY] + SHEAR, -IZY, True),
+    "Ixy before alpha": (BASE + ["-Ixy", IZY] + SHEAR, IZY, True),
+}
+REJECTED = {
+    "no value": BASE + ["-Izy"],
+    "no value before alpha": BASE + ["-Izy", "alphaY"] + SHEAR,
+    "given twice": BASE + OPTION + SHEAR + OPTION,
+    "J is missing": BASE[:6] + OPTION,
+    "unknown option": BASE + ["-Iyz", IZY] + SHEAR,
+}
+
+
+def expected(izy, shear):
+    det = IZ * IY - izy**2
+    bending = P * L**3 / (3.0 * E)
+    uy = bending * IY / det + (P * L / (ALPHA * G * A) if shear else 0.0)
+    return uy, bending * abs(izy) / det
+
+
+@pytest.mark.parametrize("case", ACCEPTED)
+def test_position_of_izy(case):
+    args, izy, shear = ACCEPTED[case]
+    ops.wipe()
+    ops.model("basic", "-ndm", 3, "-ndf", 6)
+    ops.node(1, 0.0, 0.0, 0.0)
+    ops.node(2, L, 0.0, 0.0)
+    ops.fix(1, 1, 1, 1, 1, 1, 1)
+    ops.section("Elastic", *args)
+    ops.geomTransf("Linear", 1, 0.0, 0.0, 1.0)
+    ops.beamIntegration("Lobatto", 1, 1, 3)
+    ops.element("forceBeamColumn", 1, 1, 2, 1, 1)
+    ops.timeSeries("Linear", 1)
+    ops.pattern("Plain", 1, 1)
+    ops.load(2, 0.0, P, 0.0, 0.0, 0.0, 0.0)
+    ops.constraints("Plain")
+    ops.numberer("Plain")
+    ops.system("FullGeneral")
+    ops.algorithm("Linear")
+    ops.integrator("LoadControl", 1.0)
+    ops.analysis("Static")
+    assert ops.analyze(1) == 0
+    uy, uz = expected(izy, shear)
+    assert ops.nodeDisp(2, 2) == pytest.approx(uy, rel=1e-9)
+    assert abs(ops.nodeDisp(2, 3)) == pytest.approx(uz, rel=1e-9, abs=1e-12)
+    ops.wipe()
+
+
+@pytest.mark.parametrize("case", REJECTED)
+def test_wrong_input_is_rejected(case):
+    ops.wipe()
+    ops.model("basic", "-ndm", 3, "-ndf", 6)
+    with pytest.raises(Exception):
+        ops.section("Elastic", *REJECTED[case])
+    ops.wipe()
+
+
+@pytest.mark.skipif(not EXECUTABLE, reason="set OPENSEES_TCL to test the Tcl executable")
+def test_tcl(tmp_path):
+    lines = ["model basic -ndm 3 -ndf 6"]
+    for name, (args, _, _) in ACCEPTED.items():
+        lines += [
+            "wipe", "model basic -ndm 3 -ndf 6",
+            "node 1 0.0 0.0 0.0", f"node 2 {L} 0.0 0.0", "fix 1 1 1 1 1 1 1",
+            "section Elastic " + " ".join(map(str, args)),
+            "geomTransf Linear 1 0.0 0.0 1.0",
+            "element forceBeamColumn 1 1 2 3 1 1",
+            f"pattern Plain 1 Linear {{load 2 0.0 {P} 0.0 0.0 0.0 0.0}}",
+            "constraints Plain", "numberer Plain", "system FullGeneral", "algorithm Linear",
+            "integrator LoadControl 1.0", "analysis Static", "analyze 1",
+            'puts "RESULT [nodeDisp 2 2] [nodeDisp 2 3]"',
+        ]
+    for args in REJECTED.values():
+        lines += ["wipe", "model basic -ndm 3 -ndf 6",
+                  f'puts "REJECTED [catch {{section Elastic {" ".join(map(str, args))}}}]"']
+    script = tmp_path / "izy.tcl"
+    script.write_text("\n".join(lines) + "\nexit\n")
+    run = subprocess.run([EXECUTABLE, str(script)], capture_output=True, text=True, timeout=60)
+    output = (run.stdout + run.stderr).splitlines()
+    results = [line.split()[1:] for line in output if line.startswith("RESULT")]
+    assert len(results) == len(ACCEPTED), "\n".join(output[-20:])
+    for (uy, uz), (_, izy, shear) in zip(results, ACCEPTED.values()):
+        expected_uy, expected_uz = expected(izy, shear)
+        assert float(uy) == pytest.approx(expected_uy, rel=1e-4)
+        assert abs(float(uz)) == pytest.approx(expected_uz, rel=1e-4, abs=1e-12)
+    assert [line for line in output if line.startswith("REJECTED")] == ["REJECTED 1"] * len(REJECTED)

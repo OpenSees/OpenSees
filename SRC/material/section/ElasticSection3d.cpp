@@ -42,28 +42,26 @@ ID ElasticSection3d::code(4);
 
 void* OPS_ElasticSection3d()
 {
-    if(OPS_GetNumRemainingInputArgs() < 7) {
-	opserr<<"insufficient arguments for elastic 3d section\n";
-	return 0;
-    }
-
     double Izy = 0.0;
-    
-    // Read optional arguments first
-    int numOptionalArgs = 0;
+
+    // Look for the optional product of inertia first, it can stand anywhere
+    // after the tag, e.g. before or after alphaY and alphaZ
     int numArgs = OPS_GetNumRemainingInputArgs();
+    int izyArg = -1; // number of arguments in front of -Izy
     int numData;
     while (OPS_GetNumRemainingInputArgs() > 0) {
+      int currentArg = numArgs - OPS_GetNumRemainingInputArgs();
       std::string type = OPS_GetString();
       if (type == "-Izy" || type == "-Ixy") {
-	numOptionalArgs++;
-	if (OPS_GetNumRemainingInputArgs() > 0) {
-	  numData = 1;	  
-	  if (OPS_GetDoubleInput(&numData, &Izy) < 0) {
-	    opserr << "WARNING: failed to get Izy" << endln;
-	    return 0;
-	  }
-	  numOptionalArgs++;
+	if (izyArg >= 0) {
+	  opserr << "WARNING: Izy given more than once: ElasticSection" << endln;
+	  return 0;
+	}
+	izyArg = currentArg;
+	numData = 1;
+	if (OPS_GetDoubleInput(&numData, &Izy) < 0) {
+	  opserr << "WARNING: failed to get Izy" << endln;
+	  return 0;
 	}
       }
     }
@@ -71,9 +69,15 @@ void* OPS_ElasticSection3d()
     if (numArgs > 0) {
       OPS_ResetCurrentInputArg(-numArgs);
     }
-    numArgs = numArgs - numOptionalArgs;
 
-    bool isShear = numArgs >= 9 ? true : false; // Either 9 or 7
+    // Arguments without -Izy and its value
+    int numValues = izyArg < 0 ? numArgs : numArgs - 2;
+    if (numValues < 7) {
+      opserr << "insufficient arguments for elastic 3d section\n";
+      return 0;
+    }
+
+    bool isShear = numValues >= 9 ? true : false; // Either 9 or 7
 
     // get tag
     int tag;
@@ -82,22 +86,24 @@ void* OPS_ElasticSection3d()
       opserr << "ERROR reading tag: ElasticSection" << endln;
       return 0;
     }
-    
-    // get data
-    numData = 6;
+
+    // get data: E, A, Iz, Iy, G, J and, with shear, alphaY, alphaZ
     double data[8];
-    if(OPS_GetDoubleInput(&numData,&data[0]) < 0) {
-      opserr << "ERROR reading inputs: ElasticSection" << endln;      
-      return 0;
-    }
-     
-    if (isShear) {
-      numData = 2;
-      if(OPS_GetDoubleInput(&numData,&data[6]) < 0) {
+    int numSectionData = isShear ? 8 : 6;
+    for (int i = 0; i < numSectionData; i++) {
+      if (izyArg == i + 1) {
+	// -Izy and its value were read above
+	OPS_GetString();
+	OPS_GetString();
+      }
+      numData = 1;
+      if (OPS_GetDoubleInput(&numData, &data[i]) < 0) {
 	opserr << "ERROR reading inputs: ElasticSection" << endln;
 	return 0;
       }
+    }
 
+    if (isShear) {
       return new ElasticShearSection3d(tag,data[0],data[1],data[2],
 				       data[3],data[4],data[5],data[6],data[7],Izy);      
     }
