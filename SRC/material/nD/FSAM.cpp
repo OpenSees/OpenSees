@@ -226,7 +226,7 @@ FSAM::FSAM (int tag,
 	: NDMaterial(tag, ND_TAG_FSAM), 
 	rho(RHO), roux(ROUX), rouy(ROUY),	
 	nu(NU), alfadow(ALFADOW),					
-	strain_vec(3), stress_vec(3), tangent_matrix(3,3), 
+	strain_vec(3), stress_vec(3), tangent_matrix(3,3), initial_tangent_matrix(3,3), 
 	CStress(3), CStrain(3), 
 	CPanelConcStress(3), CPanelSteelStress(3), TPanelConcStress(3), TPanelSteelStress(3), 
 	CStrainStressSteel1(2), CStrainStressSteel2(2), TStrainStressSteel1(2), TStrainStressSteel2(2),
@@ -481,7 +481,7 @@ FSAM::FSAM (int tag,
 
 // Blank constructor
 FSAM::FSAM():NDMaterial(0, ND_TAG_FSAM), 
-	strain_vec(3), stress_vec(3), tangent_matrix(3,3)
+	strain_vec(3), stress_vec(3), tangent_matrix(3,3), initial_tangent_matrix(3,3)
 {
 	theMaterial = 0;
 	theResponses = 0;
@@ -897,6 +897,35 @@ int FSAM::revertToStart(void)
 	stress_vec.Zero();
 	tangent_matrix.Zero();
 
+	// set the panel to uncracked
+	crackA = 0;
+	crackB = 0;
+	alpha_strain = 10.0;
+	alfa_crackA = 10.0;
+	alfa_crackB = 10.0;
+
+	// set the history variables to zero
+	Tprstrain1 = Tprstrain2 = Cprstrain1 = Cprstrain2 = 0.0;
+	Tepscmax1 = Tepscmax2 = Cepscmax1 = Cepscmax2 = 0.0;
+	TepscmaxA1 = TepscmaxA2 = CepscmaxA1 = CepscmaxA2 = 0.0;
+	TepscmaxB1 = TepscmaxB2 = CepscmaxB1 = CepscmaxB2 = 0.0;
+	TeA12 = TeB12 = CeA12 = CeB12 = 0.0;
+	Ttau_Interlock_A = Ttau_Interlock_B = Ctau_Interlock_A = Ctau_Interlock_B = 0.0;
+	TepsA2 = CepsA2 = 0.0;
+
+	// set the values for the recorders to zero
+	CStress.Zero();
+	CStrain.Zero();
+	CPanelConcStress.Zero();
+	CPanelSteelStress.Zero();
+	CStrainStressSteel1.Zero();
+	CStrainStressSteel2.Zero();
+	CStrainStressConc1.Zero();
+	CStrainStressConc2.Zero();
+	CStrainStressInterlock1.Zero();
+	CStrainStressInterlock2.Zero();
+	CCrackingAngles.Zero();
+
 	return 0;
 }
 
@@ -926,19 +955,19 @@ const Matrix& FSAM::getInitialTangent (void)
 	double dtxydey =-((-(E0x*roux) + E0y*rouy + (E0x*roux + E0y*rouy)*cos(2.0*TeTaSt))*sin(2.0*TeTaSt))/4.0;
 	double dtxydgamma =(Ecsafe/2.0)+(E0x*roux + E0y*rouy)*pow(cos(TeTaSt),2.0)*pow(sin(TeTaSt),2.0);
 
-	tangent_matrix(0,0) = dsxdex;
-	tangent_matrix(0,1) = dsxdey;
-	tangent_matrix(0,2) = dsxdgamma;
+	initial_tangent_matrix(0,0) = dsxdex;
+	initial_tangent_matrix(0,1) = dsxdey;
+	initial_tangent_matrix(0,2) = dsxdgamma;
 
-	tangent_matrix(1,0) = dsydex;
-	tangent_matrix(1,1) = dsydey;
-	tangent_matrix(1,2) = dsydgamma;
+	initial_tangent_matrix(1,0) = dsydex;
+	initial_tangent_matrix(1,1) = dsydey;
+	initial_tangent_matrix(1,2) = dsydgamma;
 
-	tangent_matrix(2,0) = dtxydex;
-	tangent_matrix(2,1) = dtxydey;
-	tangent_matrix(2,2) = dtxydgamma;
+	initial_tangent_matrix(2,0) = dtxydex;
+	initial_tangent_matrix(2,1) = dtxydey;
+	initial_tangent_matrix(2,2) = dtxydgamma;
 
-	return tangent_matrix;
+	return initial_tangent_matrix;
 }
 
 // Commit State - determines state of concrete panel based on strain field and commits uniaxial materials
@@ -1289,8 +1318,6 @@ void FSAM::Stage1(double &ex, double &ey, double &gamma)
 	double TeTaStper;	// Reinforcement Direction
 
 	// Elements of Partial Stiffness Matrix ..........................................
-	double R; // Parameter
-
 	double dsxdex; 
 	double dsxdey; 
 	double dsxdgamma; 
@@ -1320,7 +1347,12 @@ void FSAM::Stage1(double &ex, double &ey, double &gamma)
 	}
 
 	// Principal Strain Direction
-	alfa = 0.5*atan((gamma)/(ex - ey)); // careful
+	if (ex == ey) {
+		alfa = 0.5*atan2(gamma, 0.0); // 45 or -45 degrees
+	}
+	else {
+		alfa = 0.5*atan((gamma)/(ex - ey)); // careful
+	}
 
 	// Principal Strains
 	double epslon1 = 0.5*(ex+ey) + 0.5*gamma/sin(2.0*alfa); //  strain along concrete strut One - epslon1
@@ -1447,49 +1479,46 @@ void FSAM::Stage1(double &ex, double &ey, double &gamma)
 	stress_vec(2) = tauxy;
 
 	// Calculate tangent_matrix
-	if (ex == ey) {
-		R = 1.0;
+	// Stress and strain have the same principal directions, so the concrete shear stiffness is (fc1 - fc2)/(2*(ec1 - ec2))
+	double G12;
+	if (fabs(ec1 - ec2) > 1.0e-8*(fabs(ec1) + fabs(ec2))) {
+		G12 = 0.5*(Fcu1F - Fcu2F)/(ec1 - ec2);
 	}
 	else {
-		R = 1.0 + pow(gamma,2.0)/pow((ex - ey),2.0);
+		G12 = 0.25*(stifcu11F - stifcu12F - stifcu21F + stifcu22F); // limit for equal principal strains
 	}
 
+	double c2 = pow(cos(alfa),2.0);
+	double s2 = pow(sin(alfa),2.0);
+	double cs = cos(alfa)*sin(alfa);
+
 	// Calculating partial stiffnesses
-	dsxdex = ((pow((1.0 + sqrt(R)),2.0)*stifcu11F)/R + stifcu12F + stifcu21F + stifcu22F +
-		((2.0*(Fcu1F - Fcu2F)*pow(gamma,2.0))/pow((ex - ey),3.0) - sqrt(R)*(stifcu12F + stifcu21F - stifcu22F) - 2.0*R*stifcu22F)/pow(R,1.5))/4.0 + 
+	dsxdex = c2*(c2*stifcu11F + s2*stifcu12F) + s2*(c2*stifcu21F + s2*stifcu22F) + 4.0*c2*s2*G12 +
 		(4.0*(stifstxpF*roux - stifstypF*rouy)*cos(2.0*TeTaSt) + (stifstxpF*roux + stifstypF*rouy)*(3.0 + cos(4.0*TeTaSt)))/8.0;
 
-	dsxdey = (((-1.0 + R)*stifcu11F)/R + stifcu12F + stifcu21F + ((2.0*(-Fcu1F + Fcu2F)*pow(gamma,2.0))/pow((ex - ey),3.0) + 2.0*R*(stifcu12F - stifcu21F) + 
-		sqrt(R)*(stifcu12F + stifcu21F - stifcu22F))/pow(R,1.5) + stifcu22F)/4.0 + 
+	dsxdey = c2*(s2*stifcu11F + c2*stifcu12F) + s2*(s2*stifcu21F + c2*stifcu22F) - 4.0*c2*s2*G12 +
 		(stifstxpF*roux + stifstypF*rouy)*pow(cos(TeTaSt),2.0)*pow(sin(TeTaSt),2.0);
 
-	dsxdgamma = (gamma*((-2.0*Fcu1F + 2.0*Fcu2F)/((pow((ex - ey),2.0) + pow(gamma,2.0))*sqrt(R)) + stifcu11F/((ex - ey)*sqrt(R)) + stifcu12F/((-ex + ey)*sqrt(R)) +
-		stifcu21F/((ex - ey)*sqrt(R)) + stifcu22F/((-ex + ey)*sqrt(R)) + ((ex - ey)*(stifcu11F - stifcu12F - stifcu21F + stifcu22F))/(pow((ex - ey),2.0) + pow(gamma,2.0))))/4.0 + 
+	dsxdgamma = cs*(c2*(stifcu11F - stifcu12F) + s2*(stifcu21F - stifcu22F) - 2.0*(c2 - s2)*G12) +
 		((stifstxpF*roux - stifstypF*rouy + (stifstxpF*roux + stifstypF*rouy)*cos(2.0*TeTaSt))*sin(2.0*TeTaSt))/4.0;
 
-	dsydex = (((-1.0 + R)*stifcu11F)/R + stifcu12F + stifcu21F + ((2.0*(-Fcu1F + Fcu2F)*pow(gamma,2.0))/pow((ex - ey),3.0) - 2.0*R*(stifcu12F - stifcu21F) + 
-		sqrt(R)*(stifcu12F + stifcu21F - stifcu22F))/pow(R,1.5) + stifcu22F)/4.0 + 
+	dsydex = s2*(c2*stifcu11F + s2*stifcu12F) + c2*(c2*stifcu21F + s2*stifcu22F) - 4.0*c2*s2*G12 +
 		(stifstxpF*roux + stifstypF*rouy)*pow(cos(TeTaSt),2.0)*pow(sin(TeTaSt),2.0);
 
-	dsydey = ((pow((-1 + sqrt(R)),2.0)*stifcu11F)/R + stifcu12F + stifcu21F + stifcu22F + 
-		((2.0*(Fcu1F - Fcu2F)*pow(gamma,2.0))/pow((ex - ey),3.0) - sqrt(R)*(stifcu12F + stifcu21F - stifcu22F) + 2.0*R*stifcu22F)/pow(R,1.5))/4.0 + 
+	dsydey = s2*(s2*stifcu11F + c2*stifcu12F) + c2*(s2*stifcu21F + c2*stifcu22F) + 4.0*c2*s2*G12 +
 		((-4.0*stifstxpF*roux + 4.0*stifstypF*rouy)*cos(2.0*TeTaSt) + (stifstxpF*roux + stifstypF*rouy)*(3.0 + cos(4.0*TeTaSt)))/8.0;
 
-	dsydgamma = (gamma*((2.0*(Fcu1F - Fcu2F))/((pow((ex - ey),2.0) + pow(gamma,2.0))*sqrt(R)) + stifcu11F/((ex - ey)*sqrt(R)) + stifcu12F/((-ex + ey)*sqrt(R)) + 
-		stifcu21F/((ex - ey)*sqrt(R)) + stifcu22F/((-ex + ey)*sqrt(R)) - ((ex - ey)*(stifcu11F - stifcu12F - stifcu21F + stifcu22F))/(pow((ex - ey),2.0) + pow(gamma,2.0))))/4.0 + 
+	dsydgamma = cs*(s2*(stifcu11F - stifcu12F) + c2*(stifcu21F - stifcu22F) + 2.0*(c2 - s2)*G12) +
 		-((-(stifstxpF*roux) + stifstypF*rouy + (stifstxpF*roux + stifstypF*rouy)*cos(2.0*TeTaSt))*sin(2.0*TeTaSt))/4.0;
 
-	dtxydex = (gamma*(2.0*(Fcu1F - Fcu2F)*pow(gamma,2.0) - 2.0*(Fcu1F - Fcu2F)*(pow((ex - ey),2.0) + pow(gamma,2.0)) +
-		((ex - ey)*(pow((ex - ey),2.0) + pow(gamma,2.0))*(stifcu11F - stifcu12F - stifcu21F + sqrt(R)*(stifcu11F + stifcu12F - stifcu21F - stifcu22F) + 
-		stifcu22F))/sqrt(R)))/(4.0*pow((ex - ey),4.0)*pow(R,1.5)) + ((stifstxpF*roux - stifstypF*rouy + (stifstxpF*roux + stifstypF*rouy)*cos(2.0*TeTaSt))*sin(2.0*TeTaSt))/4.0;
+	dtxydex = cs*(c2*(stifcu11F - stifcu21F) + s2*(stifcu12F - stifcu22F) - 2.0*(c2 - s2)*G12) +
+		((stifstxpF*roux - stifstypF*rouy + (stifstxpF*roux + stifstypF*rouy)*cos(2.0*TeTaSt))*sin(2.0*TeTaSt))/4.0;
 
-	dtxydey = (gamma*(-2.0*(Fcu1F - Fcu2F)*pow(gamma,2.0) + 2.0*(Fcu1F - Fcu2F)*(pow((ex - ey),2.0) + pow(gamma,2.0)) + 
-		((ex - ey)*(pow((ex - ey),2.0) + pow(gamma,2.0))*(-stifcu11F + stifcu12F + stifcu21F + sqrt(R)*(stifcu11F + stifcu12F - stifcu21F - stifcu22F) - 
-		stifcu22F))/sqrt(R)))/(4.0*pow((ex - ey),4.0)*pow(R,1.5)) + 
+	dtxydey = cs*(s2*(stifcu11F - stifcu21F) + c2*(stifcu12F - stifcu22F) + 2.0*(c2 - s2)*G12) +
 		-((-(stifstxpF*roux) + stifstypF*rouy + (stifstxpF*roux + stifstypF*rouy)*cos(2.0*TeTaSt))*sin(2.0*TeTaSt))/4.0;
 
-	dtxydgamma=(2.0*(ex - ey)*(Fcu1F - Fcu2F) + pow(gamma,2.0)*sqrt(R)*(stifcu11F - stifcu12F - stifcu21F + stifcu22F))/
-		(4.0*(pow((ex - ey),2.0) + pow(gamma,2.0))*sqrt(R))+ (stifstxpF*roux + stifstypF*rouy)*pow(cos(TeTaSt),2.0)*pow(sin(TeTaSt),2.0);
+	dtxydgamma = c2*s2*(stifcu11F - stifcu12F - stifcu21F + stifcu22F) + pow((c2 - s2),2.0)*G12 +
+		(stifstxpF*roux + stifstypF*rouy)*pow(cos(TeTaSt),2.0)*pow(sin(TeTaSt),2.0);
 
 	// Assemble partial tangent stiffness matrix
 	tangent_matrix(0,0) = dsxdex;
