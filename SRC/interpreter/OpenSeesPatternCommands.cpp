@@ -296,10 +296,11 @@ int OPS_ElementalLoad()
 		return -1;
 	    }
 	    for (int i=0; i<theEleTags.Size(); i++) {
-		if (numdata == 3 || numdata == 4) {
+		// an end value that is not given is its start value
+		if (numdata < 5)
 		  data[4] = data[0];
+		if (numdata < 6)
 		  data[5] = data[1];
-		}
 		if (data[2] > 0.0 || data[3] < 1.0 || numdata > 4)
 		    theLoad = new Beam2dPartialUniformLoad(eleLoadTag, data[0],data[4], data[1], data[5], data[2], data[3], theEleTags(i));
 		else
@@ -336,11 +337,13 @@ int OPS_ElementalLoad()
 			return -1;
 		}
 		for (int i = 0; i < theEleTags.Size(); i++) {
-			if (numdata == 4 || numdata == 5) {
+			// an end value that is not given is its start value
+			if (numdata < 6)
 				data[5] = data[0];
+			if (numdata < 7)
 				data[6] = data[1];
+			if (numdata < 8)
 				data[7] = data[2];
-			}
 			if (numdata > 3)
 				theLoad = new Beam3dPartialUniformLoad(eleLoadTag, data[0],data[1],data[2],data[3],data[4],data[5],data[6],data[7], theEleTags(i));
 			else
