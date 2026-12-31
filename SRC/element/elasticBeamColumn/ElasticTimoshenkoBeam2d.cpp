@@ -38,6 +38,7 @@
 // 
 
 #include <ElasticTimoshenkoBeam2d.h>
+#include <ElasticBeam2d.h>
 
 #include <Domain.h>
 #include <Node.h>
@@ -112,6 +113,7 @@ void *OPS_ElasticTimoshenkoBeam2d()
       else if (type == "-geomNonlinear") {
 	numOptionalArgs++;	
 	geomNonlinear = 1;
+	opserr << "ElasticTimoshenkoBeam: -geomNonlinear is disabled, use the geometric transformation\n";
       }      
     }
 
@@ -121,7 +123,7 @@ void *OPS_ElasticTimoshenkoBeam2d()
     numArgs = numArgs - numOptionalArgs;
 
     
-    if (numArgs != 9 && numArgs != 5)  {
+    if (numArgs < 5)  {
         opserr << "ERROR not enough args provided, want: element ElasticTimoshenkoBeam2d $tag $iNode $jNode <$E $G $A $Iz $Avy>or<$sectionTag> $transTag <-mass $m> <-cMass> \n";
         return 0;
     }
@@ -169,14 +171,20 @@ void *OPS_ElasticTimoshenkoBeam2d()
 	opserr << "section with tag " << sectionTag << " not found" << endln;
 	return 0;
       }
-      theElement = new ElasticTimoshenkoBeam2d(iData[0], iData[1], iData[2],
-					       *theSection,
-					       *theTrans, mass, cMass, geomNonlinear);
+      //theElement = new ElasticTimoshenkoBeam2d(iData[0], iData[1], iData[2],
+      //				       *theSection,
+      //				       *theTrans, mass, cMass, geomNonlinear);
+      theElement = new ElasticBeam2d(iData[0],iData[1],iData[2],
+				     *theSection,*theTrans,0,0,mass,cMass);
     }
     else
-      theElement = new ElasticTimoshenkoBeam2d(iData[0], iData[1], iData[2],
-					       dData[0], dData[1], dData[2], dData[3], dData[4],
-					       *theTrans, mass, cMass, geomNonlinear);
+      //theElement = new ElasticTimoshenkoBeam2d(iData[0], iData[1], iData[2],
+      //				       dData[0], dData[1], dData[2], dData[3], dData[4],
+      //				       *theTrans, mass, cMass, geomNonlinear);
+      theElement = new ElasticBeam2d(iData[0],
+				     dData[2],dData[0],dData[3],dData[1],dData[4],
+				     iData[1],iData[2],
+				     *theTrans,0,0,mass,cMass);
     
     return theElement;
 }
