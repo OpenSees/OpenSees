@@ -1312,7 +1312,7 @@ ElasticBeam3d::sendSelf(int cTag, Channel &theChannel)
 {
     int res = 0;
 
-    static Vector data(21);
+    static Vector data(23);
     
     data(0) = A;
     data(1) = E; 
@@ -1320,6 +1320,8 @@ ElasticBeam3d::sendSelf(int cTag, Channel &theChannel)
     data(3) = Jx; 
     data(4) = Iy; 
     data(5) = Iz;     
+	data(21) = Avy;
+	data(22) = Avz;
     data(6) = rho;
     data(7) = cMass;
     data(8) = this->getTag();
@@ -1387,7 +1389,7 @@ int
 ElasticBeam3d::recvSelf(int cTag, Channel &theChannel, FEM_ObjectBroker &theBroker)
 {
   int res = 0;
-  static Vector data(21);
+  static Vector data(23);
 
   res += theChannel.recvVector(this->getDbTag(), cTag, data);
   if (res < 0) {
@@ -1401,6 +1403,8 @@ ElasticBeam3d::recvSelf(int cTag, Channel &theChannel, FEM_ObjectBroker &theBrok
   Jx = data(3); 
   Iy = data(4); 
   Iz = data(5);     
+  Avy = data(21);
+  Avz = data(22);
   rho = data(6);
   cMass = (int)data(7);
   this->setTag((int)data(8));
