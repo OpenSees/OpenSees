@@ -113,6 +113,10 @@ class FE_Element: public TaggedObject
     void  addLocalD_ForceSensitivity(int gradNumber, const Vector &vel, double fact = 1.0);    
 
 
+    // for subclasses that enforce constraints and hold their own tangent: returns
+    // the part of constraintTang to be assembled, see comments in FE_Element.cpp
+    const Matrix &getConstraintTangent(Integrator *theIntegrator, const Matrix &constraintTang);
+
     // protected variables - a copy for each object of the class        
     ID myDOF_Groups;
     ID myID;
@@ -122,6 +126,7 @@ class FE_Element: public TaggedObject
     int numDOF;
     AnalysisModel *theModel;
     Element *myEle;
+    double constraintFact; // stiffness factor requested since zeroTangent(), used if myEle == 0
     Vector *theResidual;
     Matrix *theTangent;
     Integrator *theIntegrator; // need for Subdomain

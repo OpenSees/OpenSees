@@ -133,7 +133,7 @@ LagrangeSP_FE::setID(void)
 const Matrix &
 LagrangeSP_FE::getTangent(Integrator *theIntegrator)
 {
-    return *tang;
+    return this->getConstraintTangent(theIntegrator, *tang);
 }
 
 const Vector &

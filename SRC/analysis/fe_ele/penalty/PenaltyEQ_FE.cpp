@@ -210,7 +210,7 @@ PenaltyEQ_FE::getTangent(Integrator *theNewIntegrator)
 {
     if (theEQ->isTimeVarying() == true)
 	    this->determineTangent();    
-    return *tang;
+    return this->getConstraintTangent(theNewIntegrator, *tang);
 }
 
 const Vector &

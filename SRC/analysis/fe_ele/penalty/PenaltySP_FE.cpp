@@ -114,7 +114,7 @@ const Matrix &
 PenaltySP_FE::getTangent(Integrator *theNewIntegrator)
 {
   tang(0,0) = alpha;
-  return tang;
+  return this->getConstraintTangent(theNewIntegrator, tang);
 }
 
 
