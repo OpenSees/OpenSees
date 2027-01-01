@@ -392,6 +392,8 @@ void StainlessECThermal::determineTrialState (double dStrain)
 //#ifdef 
 	 //	opserr<<"Ttangent:"<<Ttangent<<endln;
 //#endif
+	// almost nothing is left from 1198 degrees C on, and the formulas above divide by zero at 1200
+	if (E0 <= 0.0025*E0T) Tstress = 0.0;
    	if(Tloading == 1)
 	{
 	  Tstress = Tstress;
@@ -493,7 +495,7 @@ StainlessECThermal::getElongTangent(double TempT, double &ET, double &Elong, dou
 		double E0R[12] = { 0.96, 0.92 ,0.88, 0.84 ,0.80, 0.76,0.71, 0.63, 0.45, 0.20, 0.10 , 0.0 };
 		double EctR[12] = { 0.05, 0.02 ,0.02, 0.02 ,0.02, 0.02,0.02, 0.02, 0.02, 0.02, 0.02 , 0.02 };
 		double EpsiUR[12] = { 0.4, 0.4,0.4, 0.4 ,0.4, 0.35,0.3, 0.20, 0.2, 0.20, 0.20 , 0.20 };
-		for (int i = 0; i < 11; i++)
+		for (int i = 0; i < 12; i++)
 		{
 			FyRfactors[i] = FyR[i];
 			FuRfactors[i] = FuR[i];
@@ -506,12 +508,12 @@ StainlessECThermal::getElongTangent(double TempT, double &ET, double &Elong, dou
 	// Grade 1.4401/1.4404
 	else if(gradeTag==2)
 	{
-		double FyR[12] = {0.88 ,0.76, 0.71, 0.66, 0.63, 0.61, 0.51, 0.40, 0.19 ,0.10, 0.005, 0.0};
+		double FyR[12] = {0.88 ,0.76, 0.71, 0.66, 0.63, 0.61, 0.51, 0.40, 0.19 ,0.10, 0.05, 0.0};
 		double FuR[12] = {0.93,0.87,0.84, 0.83,0.79, 0.72, 0.55, 0.34, 0.18, 0.09 ,0.04, 0.0};
 		double E0R[12] = {0.96, 0.92 ,0.88, 0.84 ,0.80, 0.76, 0.71,0.63, 0.45, 0.20, 0.10 , 0.0};
 		double EctR[12] = { 0.049, 0.047 ,0.045, 0.030 ,0.025, 0.02,0.02, 0.02, 0.02, 0.02, 0.02 , 0.02 };
 		double EpsiUR[12] = { 0.4, 0.4,0.4, 0.4 ,0.4, 0.40,0.30, 0.20, 0.2, 0.20, 0.20 , 0.20 };
-		for (int i = 0; i < 11; i++)
+		for (int i = 0; i < 12; i++)
 		{
 			FyRfactors[i] = FyR[i];
 			FuRfactors[i] = FuR[i];
@@ -528,7 +530,7 @@ StainlessECThermal::getElongTangent(double TempT, double &ET, double &Elong, dou
 		double E0R[12] = { 0.96, 0.92 ,0.88, 0.84 ,0.80, 0.76, 0.71,0.63, 0.45, 0.20, 0.10 , 0.0 };
 		double EctR[12] = { 0.06, 0.05 ,0.04, 0.030 ,0.025, 0.02,0.02, 0.02, 0.02, 0.02, 0.02 , 0.02 };
 		double EpsiUR[12] = { 0.4, 0.4,0.4, 0.4 ,0.4, 0.35,0.30, 0.20, 0.2, 0.20, 0.20 , 0.20 };
-		for (int i = 0; i < 11; i++)
+		for (int i = 0; i < 12; i++)
 		{
 			FyRfactors[i] = FyR[i];
 			FuRfactors[i] = FuR[i];
@@ -545,7 +547,7 @@ StainlessECThermal::getElongTangent(double TempT, double &ET, double &Elong, dou
 		double E0R[12] = { 0.96, 0.92 ,0.88, 0.84 ,0.80, 0.76,0.71, 0.63, 0.45, 0.20, 0.10 , 0.0 };
 		double EctR[12] = { 0.03, 0.03 ,0.03, 0.030 ,0.03, 0.03,0.03, 0.03, 0.03, 0.03, 0.03 , 0.03 };
 		double EpsiUR[12] = { 0.2, 0.2,0.2, 0.15 ,0.15, 0.15,0.15, 0.15, 0.15, 0.15, 0.15 , 0.15 };
-		for (int i = 0; i < 11; i++)
+		for (int i = 0; i < 12; i++)
 		{
 			FyRfactors[i] = FyR[i];
 			FuRfactors[i] = FuR[i];
@@ -560,9 +562,9 @@ StainlessECThermal::getElongTangent(double TempT, double &ET, double &Elong, dou
 		double FyR[12] = { 0.91 ,0.80, 0.75, 0.72, 0.65, 0.56, 0.37, 0.26, 0.10 ,0.03, 0.015, 0.0 };
 		double FuR[12] = { 0.93,0.85,0.83, 0.82,0.71, 0.57, 0.38, 0.29, 0.12, 0.04,0.02, 0.0 };
 		double E0R[12] = { 0.96, 0.92 ,0.88, 0.84 ,0.80, 0.76, 0.71,0.63, 0.45, 0.20, 0.10 , 0.0 };
-		double EctR[12] = { 0.07, 0.037 ,0.035, 0.030 ,0.03, 0.025,0.025, 0.025, 0.025, 0.025, 0.025, 0.025 };
+		double EctR[12] = { 0.07, 0.037 ,0.035, 0.033 ,0.03, 0.030,0.025, 0.025, 0.025, 0.025, 0.025, 0.025 };
 		double EpsiUR[12] = { 0.2, 0.2,0.2, 0.20 ,0.20, 0.20,0.15, 0.15, 0.15, 0.15, 0.15 , 0.15 };
-		for (int i = 0; i < 11; i++)
+		for (int i = 0; i < 12; i++)
 		{
 			FyRfactors[i] = FyR[i];
 			FuRfactors[i] = FuR[i];
@@ -586,7 +588,7 @@ StainlessECThermal::getElongTangent(double TempT, double &ET, double &Elong, dou
 					fy = fyT*(1.0 - TempT*(1.0 - FyRfactors[0]) / 80);
 					fu = fuT*(1.0 - TempT*(1.0 - FuRfactors[0]) / 80);
 					E0 = E0T*(1.0 - TempT*(1.0 - E0Rfactors[0]) / 80);
-					Ect = E0T*(0.11 - TempT*(0.11- EctRfactors[0]) / 80);
+					Ect = EctT - TempT*(EctT - E0T*EctRfactors[0]) / 80;
 					EpsiU = EpsiUT - (EpsiUT - EpsiURfactors[0]) *TempT / 80;
 				}
 				else if (i == 12) {
