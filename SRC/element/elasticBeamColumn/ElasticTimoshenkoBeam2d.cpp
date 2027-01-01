@@ -190,6 +190,10 @@ ElasticTimoshenkoBeam2d::ElasticTimoshenkoBeam2d(int tag, int Nd1, int Nd2,
     Avy(avy), rho(r), cMass(cm), nlGeo(gnl), phi(0.0), L(0.0), ul(6), ql(6),
     ql0(6), kl(6,6), klgeo(6,6), Tgl(6,6), Ki(6,6), M(6,6), theLoad(6)
 {
+    if (G*Avy == 0.0)
+      opserr << "WARNING ElasticTimoshenkoBeam2d " << tag
+             << " - G or Avy is zero, shear deformation is neglected" << endln;
+
     // ensure the connectedExternalNode ID is of correct size & set values
     if (connectedExternalNodes.Size() != 2)  {
         opserr << "ElasticTimoshenkoBeam2d::ElasticTimoshenkoBeam2d() - element: "
@@ -261,6 +265,7 @@ ElasticTimoshenkoBeam2d::ElasticTimoshenkoBeam2d(int tag, int Nd1, int Nd2,
   ok = section.setParameter(argv, argc, param);
   if (ok >= 0)
     G = param.getValue();
+  const bool haveG = ok >= 0 && G != 0.0;
 
   if (G == 0.0) {
     opserr << "ElasticTimoshenkoBeam2d::ElasticTimoshenkoBeam2d - G from section is zero, using G = 1" << endln;
@@ -286,8 +291,16 @@ ElasticTimoshenkoBeam2d::ElasticTimoshenkoBeam2d(int tag, int Nd1, int Nd2,
     }
   }
 
-  if (Avy == 0.0)
-    Avy = A;
+  // section without shear stiffness: use its whole area if it has a G,
+  // otherwise neglect shear deformation (Avy = 0, see setUp)
+  if (Avy == 0.0) {
+    if (haveG)
+      Avy = A;
+    else
+      opserr << "WARNING ElasticTimoshenkoBeam2d " << tag << " - section " << section.getTag()
+             << " has no shear stiffness, shear deformation is neglected"
+             << " (G = 1, set parameter Avy to the shear stiffness to include it)" << endln;
+  }
     
   // ensure the connectedExternalNode ID is of correct size & set values
   if (connectedExternalNodes.Size() != 2)  {
@@ -983,7 +996,7 @@ void ElasticTimoshenkoBeam2d::setUp()
     Tgl(2,2) = Tgl(5,5) = 1.0;
     
     // determine ratio of bending to shear stiffness
-    phi = 12.0*E*Iz/(L*L*G*Avy);
+    phi = (G*Avy != 0.0) ? 12.0*E*Iz/(L*L*G*Avy) : 0.0;
     
     // compute initial stiffness matrix in local system
     kl.Zero();
