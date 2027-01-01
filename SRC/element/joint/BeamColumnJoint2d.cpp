@@ -1167,15 +1167,17 @@ double BeamColumnJoint2d::getStepSize(double s0,double s1,Vector uExt,Vector duE
 const Matrix &
 BeamColumnJoint2d::getDamp(void)
 {
-	//not applicable (stiffness being returned)
-	return K;
+	// the element has no damping
+	static Matrix zeroDamp(12,12);
+	return zeroDamp;
 }
 
 const Matrix &
 BeamColumnJoint2d::getMass(void)
 { 
-	//not applicable  (stiffness being returned)
-	return K;
+	// the element has no mass
+	static Matrix zeroMass(12,12);
+	return zeroMass;
 }
 
 void 
