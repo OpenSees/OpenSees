@@ -218,7 +218,6 @@ PathTimeSeries::PathTimeSeries(int tag,
   else {
     while (theFile >> dataPoint) {
       numDataPoints++;
-      theFile >> dataPoint;	// Read in second value of pair
     }
   }
 
@@ -263,13 +262,11 @@ PathTimeSeries::PathTimeSeries(int tag,
       time =0;
     }
     else { // read in the time and then read the value
-      int count = 0;
-      while (theFile1 >> dataPoint) {
+      for (int count = 0; count < numDataPoints/2; count++) {
+	theFile1 >> dataPoint;
 	(*time)(count) = dataPoint;
 	theFile1 >> dataPoint;
 	(*thePath)(count) = dataPoint;
-
-	count++;
       }
       
       // finally close the file
