@@ -38,6 +38,7 @@
 //   marin.grubisic@gfos.hr)
 //   - option -cyclic MartinezRueda; the original rules remain the default
 //   - etu and beta are included in sendSelf and recvSelf
+//   - a database of an older version can be restored if the material has no tension
 //   - ft without etu and unknown arguments are errors
 
 
@@ -822,11 +823,17 @@ UniaxialMaterial* Concrete04::getCopy ()
   return theCopy;
 }
 
+// Version of the data of sendSelf. A database finds a vector by its size, so a format with
+// another size also needs an attempt to read the previous size in recvSelf.
+static const int formatVersion = 1;
+static const int formatSize = 28;
+static const int legacySize = 16;  // until 12/2026: without etu, beta and the cyclic rules
+
 int Concrete04::sendSelf (int commitTag, Channel& theChannel)
 {   
   int res = 0;   
 
-  static Vector data(27);
+  static Vector data(formatSize);
   data(0) = this->getTag();
   
   /* Material properties*/   
@@ -864,6 +871,8 @@ int Concrete04::sendSelf (int commitTag, Channel& theChannel)
   data(24) = Ccyc.e0;
   data(25) = Ccyc.f0;
   data(26) = Ccyc.wmax;
+
+  data(27) = formatVersion;
   /*// Data is only sent after convergence, so no trial variables   // need to be sent through data vector*/
   
   res = theChannel.sendVector(this->getDbTag(), commitTag, data);   
@@ -876,12 +885,47 @@ int Concrete04::recvSelf (int commitTag, Channel& theChannel,
 			  FEM_ObjectBroker& theBroker)
 {
   int res = 0;
-  static Vector data(27);
+  Vector data(formatSize);
   res = theChannel.recvVector(this->getDbTag(), commitTag, data);
+
+  if (res < 0 && theChannel.isDatastore() == 1) {
+    // Database of an older version: 16 values, original rules
+    Vector legacy(legacySize);
+    res = theChannel.recvVector(this->getDbTag(), commitTag, legacy);
+    if (res == 0 && legacy(5) > 0.0) {
+      opserr << "Concrete04::recvSelf() - material " << int(legacy(0))
+	     << " was saved by an older version of OpenSees, which did not save etu and beta."
+	     << " It has tension (ft = " << legacy(5) << "), so it cannot be restored\n";
+      this->setTag(0);
+      return -1;
+    }
+    if (res == 0) {
+      static bool first = true;
+      if (first)
+	opserr << "Concrete04::recvSelf() - the database was saved by an older version of OpenSees;"
+	       << " materials without tension are restored with the original rules, and the"
+	       << " FileDatastore::recvVector() messages for them can be ignored\n";
+      first = false;
+
+      CyclicState state;
+      resetCyclicState(state);
+      data.Zero();
+      for (int i = 0; i < legacySize; i++)
+	data(i) = legacy(i);
+      data(18) = KarsanJirsa;
+      data(19) = state.branch;
+      data(27) = formatVersion;
+    }
+  }
   
   if (res < 0) {
     opserr << "Concrete04::recvSelf() - failed to receive data\n";
     this->setTag(0);      
+  }
+  else if (int(data(27)) != formatVersion) {
+    opserr << "Concrete04::recvSelf() - unknown version of the saved data: " << data(27) << "\n";
+    this->setTag(0);
+    res = -1;
   }
   else {
     this->setTag(int(data(0)));

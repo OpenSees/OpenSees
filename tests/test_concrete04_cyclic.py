@@ -9,10 +9,12 @@ stresses are positive in compression.
 
 Run as a script, the file restores a saved model (used by the save and restore test).
 """
+import csv
 import json
 import math
 import os
 import random
+import struct
 import subprocess
 import sys
 from statistics import NormalDist
@@ -447,11 +449,11 @@ class Loops:
     """Follows a path and checks it: stress within the envelope and the tensile strength, positive stiffness in
     reloading, and total work since the virgin state, which must never be negative. The work of a single loop can
     be negative while the material loses strength, see test_work_of_a_loop_with_loss_of_strength"""
-    def __init__(self, c):
+    def __init__(self, c, etu=0.0, beta=0.1):
         self.c, self.ref = c, Paper(c)
         self.e = self.f = self.work = self.eun = 0.0
         self.tolerance = 2e-5 * c[0] * c[1]
-        material(c)
+        material(c, etu, beta)
 
     def go(self, strain, n=100):
         """Work of the way to a strain, positive in compression"""
@@ -471,6 +473,7 @@ class Loops:
 
 # part of eun - epl that is unloaded; "crack" goes on into tension
 UNLOADING = ["crack", 1.0, 0.75, 0.5, 0.1, 0.01]
+SOFTENING = [(0.001, 0.1), (0.0004, 0.5)]   # etu, beta
 
 
 @pytest.mark.parametrize("nested", [False, True])
@@ -499,12 +502,13 @@ def test_repeated_cycles_are_stable(c, unloading, nested):
             assert cycles[4][0] == pytest.approx(loops.f * (eun - epl) / 6.0, rel=1e-2, abs=loops.tolerance)
 
 
+@pytest.mark.parametrize("etu,beta", [(0.0, 0.1), *SOFTENING])
 @pytest.mark.parametrize("c", CONCRETES)
-def test_random_loops_are_stable(c):
+def test_random_loops_are_stable(c, etu, beta):
     """Random loops with a growing amplitude, up to three times the strain at the peak"""
     rng = random.Random(13)
     limit = min(c[2], 3.0 * c[1])
-    loops = Loops(c)
+    loops = Loops(c, etu, beta)
     for i in range(300):
         eun = limit * (i + 1) / 300 * rng.uniform(0.5, 1.0)
         loops.go(eun, 40)
@@ -533,6 +537,62 @@ def test_work_of_a_loop_with_loss_of_strength(c):
         assert (first, second) == pytest.approx((-0.033262, 0.005464), abs=1e-6)
     else:
         assert fnew > 0.89 * fc and first > 0.0
+
+
+def softening_work(c, w, etu, beta):
+    """Area under the tension curve up to a strain w between ft/Ec and etu, without previous compression"""
+    ft, et = c[4], c[4] / c[3]
+    rate = math.log(1 / beta) / (etu - et)
+    return ft * et / 2 + ft * (1 - math.exp(-rate * (w - et))) / rate
+
+
+@pytest.mark.parametrize("etu,beta", SOFTENING)
+@pytest.mark.parametrize("c", CONCRETES)
+def test_work_of_exponential_softening(c, etu, beta):
+    """Only the opening of the crack dissipates energy: unloading and reloading follow the same line"""
+    loops, et = Loops(c, etu, beta), c[4] / c[3]
+    tolerance = 1e-5 * softening_work(c, etu, etu, beta)
+    loops.go(-et)
+    loops.go(0.0)
+    assert loops.work == pytest.approx(0.0, abs=tolerance)      # elastic before cracking
+    loops.go(-et)
+    for part in (0.3, 0.7, 1 - 1e-9):
+        w = et + part * (etu - et)
+        loops.go(-w, 1000)
+        opened = loops.work
+        assert opened == pytest.approx(softening_work(c, w, etu, beta), abs=tolerance)
+        for low in (0.5 * w, 0.0):
+            assert loops.go(-low) + loops.go(-w) == pytest.approx(0.0, abs=tolerance)
+    # nothing is left after etu
+    loops.go(-1.001 * etu, 1)
+    final = loops.work
+    for e in (0.0, -2 * etu, 0.0):
+        assert loops.go(e) == 0.0
+    assert final >= opened
+
+
+@pytest.mark.parametrize("etu,beta", SOFTENING)
+@pytest.mark.parametrize("x", [0.3, 1.0])
+@pytest.mark.parametrize("c", CONCRETES)
+def test_work_of_softening_after_compression(c, x, etu, beta):
+    """Cycles between compression and an open crack. The crack dissipates energy once, reduced by eq. (25); then the
+    work of a cycle is that of the loop in compression alone"""
+    loops, et, eun = Loops(c, etu, beta), c[4] / c[3], x * c[1]
+    epl = loops.ref.epl(eun)
+    w = et + 0.5 * (etu - et)
+    loops.go(eun, 1000)
+    loops.go(epl, 1000)
+    opened = loops.go(epl - et) + loops.go(epl - w, 1000)
+    assert opened == pytest.approx((1 - epl / c[1]) * softening_work(c, w, etu, beta), rel=1e-5)
+    cycles = []
+    for _ in range(3):
+        tension = loops.go(epl, 100)
+        work = loops.go(eun, 1000) + loops.go(epl, 1000)
+        tension += loops.go(epl - w, 100)
+        assert tension == pytest.approx(0.0, abs=1e-5 * opened)
+        cycles.append(work)
+        assert work == pytest.approx(loops.ref.env(eun, 0.9) * (eun - epl) / 6, abs=1e-5 * c[0] * c[1])
+    assert cycles[2] == pytest.approx(cycles[0], rel=1e-6) and cycles[2] > 0.0
 
 
 def test_return_to_a_steep_envelope_does_not_exceed_it():
@@ -571,6 +631,37 @@ def test_crushing_is_permanent():
     assert point(-1.01 * ecu) == 0.0
     for e in (-0.9 * ecu, -ec, 0.0, 0.5 * ft / Ec, -ecu, -2 * ecu):
         assert point(e) == 0.0
+
+
+# ---------------------------------------------------------------------------
+# Comparison with SeismoStruct
+# ---------------------------------------------------------------------------
+# Results of the material con_ma of SeismoStruct 2027, which is based on the same paper, for
+# fc = 28 MPa, ec = 0.002, Ec = 24870 MPa, ft = 2.2 MPa and confinement factors of 1.0 and 1.2
+# (fcc = 33.6 MPa, ecc = 0.004). Compression is negative. 100 steps between reversals at
+# -1, 0, -2, 0, -3, 0.4, -4, -2.4, -5, 0, -7, -5.6, -7, 0 and (not reached) -9 permille.
+SEISMOSTRUCT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "concrete04_seismostruct.csv")
+
+
+@pytest.mark.parametrize("column,fcc,ecc,same,rms,largest", [
+    # branches (from 1) in which both programs have the same rules; RMS and largest difference in MPa
+    ("unconfined", 28.0, 0.002, (1, 2, 6, 8, 10, 12), 0.335, 1.884),
+    ("confined", 33.6, 0.004, (1, 4, 6, 8, 10, 12), 0.408, 2.020),
+])
+def test_seismostruct(column, fcc, ecc, same, rms, largest):
+    """The envelope and the unloading parabola agree to the digits of the file. The other branches differ because
+    SeismoStruct has other rules for the loss of strength after partial unloading, the return to the envelope and
+    the drop after cracking"""
+    with open(SEISMOSTRUCT, newline="") as f:
+        rows = [(float(r["strain"]), float(r[column])) for r in csv.DictReader(f)]
+    assert len(rows) == 1500
+    ops.uniaxialMaterial("Concrete04", 1, -fcc, -ecc, -1.0, 24870.0, 2.2, 0.0, 0.1, *RULE)
+    ops.testUniaxialMaterial(1)
+    d = [point(e) - s for e, s in rows]
+    for branch in same:
+        assert max(map(abs, d[100 * branch - 99:100 * branch + 1])) < 1e-4, branch
+    assert math.sqrt(sum(x * x for x in d) / len(d)) == pytest.approx(rms, abs=1e-3)
+    assert max(map(abs, d)) == pytest.approx(largest, abs=1e-3)
 
 
 # ---------------------------------------------------------------------------
@@ -798,6 +889,63 @@ def test_save_and_restore_in_new_process(tmp_path, state):
     for a, b in zip(expected, _restored(db, len(after))):
         # the database keeps about six digits
         assert b == pytest.approx(a, rel=1e-3, abs=2e-3 * UNCONFINED[0])
+
+
+# The values that OpenSees saved before the cyclic rules were added (built from commit 5eea1fb29), for
+# Concrete04 -30.0 -0.002 -0.01 27386.0 after the strains -0.004 and -0.003; ft is the sixth value
+OLD_FORMAT = (1.0, -30.0, -0.002, -0.01, 27386.0, 0.0, -0.004, 0.0, 9739.169790812935, -0.0016680000000000002,
+              0.0, 0.0, 0.0, -0.003, -12.972574161362829, 9739.169790812935)
+
+
+def _old_database(db, values):
+    """Save a model with one Concrete04 and replace its data by that of the old version. Only this material is in
+    the old format, so that the test does not depend on the format of the other classes"""
+    before, after = history([-0.004, -0.003], 10), history(AFTER, 10, -0.003)
+    ops.model("basic", "-ndm", 1, "-ndf", 1)
+    ops.node(1, 0.0)
+    ops.node(2, 1.0)
+    ops.node(3, 2.0)
+    ops.fix(1, 1)
+    ops.uniaxialMaterial("Concrete04", 1, *OLD_FORMAT[1:5])
+    ops.uniaxialMaterial("Elastic", 9, 1000.0)
+    ops.element("Truss", 1, 1, 2, 1.0, 1)
+    ops.element("Truss", 2, 2, 3, 1.0, 9)
+    ops.timeSeries("Path", 1, "-dt", 1.0, "-values", 0.0, *before, *after, after[-1])
+    ops.pattern("Plain", 1, 1)
+    ops.sp(2, 1, 1.0)
+    _run(len(before))
+    ops.database("File", db)
+    ops.save(1)
+    expected = _run(len(after))
+    ops.wipe()
+
+    # a file has the vectors of one size: the largest database tag, then the tag and the values of each vector
+    with open(db + ".VECs.28.1", "rb") as f:
+        new = f.read()
+    assert len(new) == 4 + 4 + 28 * 8
+    os.remove(db + ".VECs.28.1")
+    assert not os.path.exists(db + ".VECs.16.1")
+    with open(db + ".VECs.16.1", "wb") as f:
+        f.write(new[4:8] + new[4:8] + struct.pack("=16d", *values))
+    return expected
+
+
+def test_restore_of_the_old_format(tmp_path):
+    """A material without tension continues with the original rules"""
+    db = str(tmp_path / "db")
+    expected = _old_database(db, OLD_FORMAT)
+    for a, b in zip(expected, _restored(db, len(expected)), strict=True):
+        assert b[0] == pytest.approx(a[0], rel=1e-3, abs=2e-3 * UNCONFINED[0])
+
+
+def test_old_format_with_tension_is_an_error(tmp_path):
+    """etu and beta were not saved"""
+    db = str(tmp_path / "db")
+    _old_database(db, OLD_FORMAT[:5] + (2.2,) + OLD_FORMAT[6:11] + (2.2, 27386.0) + OLD_FORMAT[13:])
+    p = subprocess.run([sys.executable, os.path.abspath(__file__), db, "1"],
+                       capture_output=True, text=True, timeout=300)
+    assert p.returncode != 0 and "RESULT" not in p.stdout
+    assert "did not save etu and beta" in p.stdout + p.stderr
 
 
 def test_white_noise_in_a_model(tmp_path):
