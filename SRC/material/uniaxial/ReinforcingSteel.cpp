@@ -2664,7 +2664,7 @@ ReinforcingSteel::scalefactorDeriv(void) const
 }
 
 // Slope at the start of a branch after a reversal. It decreases with the largest strain reached on
-// an envelope (Dodd and Cooke, 1994).
+// an envelope (see also Dodd and Restrepo-Posada, 1995).
 double
 ReinforcingSteel::ReturnSlope(double /*dea*/) const
 {
