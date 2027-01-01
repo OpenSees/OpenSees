@@ -208,46 +208,44 @@ TPB1D::TPB1D(int tag,
   
   double gapyield = 50*W;
 
-  UniaxialMaterial *theMaterials[10];
-  
   int damage = 0;
   double eta = 0.0;
 
   //uniaxialMaterial ElasticPP 11 W*k02 epsyP1;
-  theMaterials[0] = new ElasticPPMaterial(11, W*k02, epsyP1);
+  ElasticPPMaterial mat11(11, W*k02, epsyP1);
   
   //uniaxialMaterial ElasticPP 12  W*k12 epsyP2;
-  theMaterials[1] = new ElasticPPMaterial(12, W*k12, epsyP2);
+  ElasticPPMaterial mat12(12, W*k12, epsyP2);
 
   //  uniaxialMaterial ElasticPP 13  W*k22 epsyP3;
-  theMaterials[2] = new ElasticPPMaterial(13, W*k22, epsyP3);
+  ElasticPPMaterial mat13(13, W*k22, epsyP3);
 
   //uniaxialMaterial Elastic 14 W*k32;
-  theMaterials[3] = new ElasticMaterial(14, W*k32);
+  ElasticMaterial mat14(14, W*k32);
 
   //  uniaxialMaterial ElasticPPGap 15  -W*k32 gapyield epsyP4;
-  theMaterials[4] = new EPPGapMaterial(15, -W*k32, gapyield, epsyP4, eta, damage);
+  EPPGapMaterial mat15(15, -W*k32, gapyield, epsyP4, eta, damage);
 
   //  uniaxialMaterial ElasticPPGap 16  -W*k32 -gapyield -epsyP4;
-  theMaterials[5] = new EPPGapMaterial(16, -W*k32, -gapyield, -epsyP4, eta, damage);
+  EPPGapMaterial mat16(16, -W*k32, -gapyield, -epsyP4, eta, damage);
 
   //  uniaxialMaterial Elastic 17  W*k42;
-  theMaterials[6] = new ElasticMaterial(17, W*k42);
+  ElasticMaterial mat17(17, W*k42);
 
   //   uniaxialMaterial ElasticPPGap 18 -W*k42 gapyield epsyP5;
-  theMaterials[7] = new EPPGapMaterial(18, -W*k42, gapyield, epsyP5, eta, damage);
+  EPPGapMaterial mat18(18, -W*k42, gapyield, epsyP5, eta, damage);
 
   //  uniaxialMaterial ElasticPPGap 19 -W*k42 -gapyield -epsyP5;
-  theMaterials[8] = new EPPGapMaterial(19, -W*k42, -gapyield, -epsyP5, eta, damage);
+  EPPGapMaterial mat19(19, -W*k42, -gapyield, -epsyP5, eta, damage);
 
   //  uniaxialMaterial ElasticPP 20  W*k52  1000*epsyP5;
-  theMaterials[9] = new ElasticPPMaterial(20, W*k52, 1000*epsyP5);
+  ElasticPPMaterial mat20(20, W*k52, 1000*epsyP5);
   
   //  uniaxialMaterial Parallel 100 11 12 13 14 15 16 17 18 19 20;
+  // ParallelMaterial makes its own copies
+  UniaxialMaterial *theMaterials[10] = {&mat11, &mat12, &mat13, &mat14, &mat15,
+                                        &mat16, &mat17, &mat18, &mat19, &mat20};
   theMaterial = new ParallelMaterial(1, 10, theMaterials);
-
-  for (int i = 0; i < 10; i++)
-	  delete theMaterials[i];
 }
 
 
