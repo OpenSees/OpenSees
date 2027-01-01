@@ -1042,6 +1042,10 @@ int  ASDShellQ4::revertToLastCommit()
     if (m_eas) {
         m_eas->U = m_eas->U_converged;
         m_eas->Q = m_eas->Q_converged;
+        // the next AGQIupdate must not use the data of the failed step
+        m_eas->Q_residual.Zero();
+        m_eas->KQU.Zero();
+        m_eas->KQQ_inv.Zero();
     }
 
     // damping
@@ -1103,7 +1107,13 @@ const Matrix& ASDShellQ4::getInitialStiff()
     // calculate
     auto& LHS = ASDShellQ4Globals::instance().LHS_initial;
     auto& RHS = ASDShellQ4Globals::instance().RHS;
+    // the next AGQIupdate needs the current matrices of the internal DOFs, not the initial ones
+    static EASData current;
+    if (m_eas)
+        current = *m_eas;
     calculateAll(LHS, RHS, (OPT_LHS | OPT_LHS_IS_INITIAL));
+    if (m_eas)
+        *m_eas = current;
     return LHS;
 }
 
@@ -1870,8 +1880,9 @@ double ASDShellQ4::getCharacteristicLength(void)
 int ASDShellQ4::calculateAll(Matrix& LHS, Vector& RHS, int options)
 {
     // Check options
-    if (!m_transformation->isLinear()) {
+    if (!m_transformation->isLinear() || m_eas) {
         // corotational calculation of the tangent LHS requires the RHS!
+        // So does the AGQI: the next AGQIupdate needs the residual of the internal DOFs.
         if (options & OPT_LHS)
             options |= OPT_RHS;
     }
@@ -2171,6 +2182,7 @@ void ASDShellQ4::AGQIinitialize()
     m_eas->Q_converged.Zero();
     m_eas->U = UL;
     m_eas->U_converged = UL;
+    m_eas->Q_residual.Zero();
 }
 
 void ASDShellQ4::AGQIupdate(const Vector& UL)
