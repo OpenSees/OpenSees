@@ -42,6 +42,8 @@
 // Revision: 2. Optional cyclic rules of Martinez-Rueda and Elnashai (12/2026):
 //   '-cyclic MartinezRueda', see Concrete04.cpp for the equations. Without the
 //   option the response is that of the original material.
+//   By Marin Grubišić (University of Osijek, GRIT Engineering, Osijek, Croatia;
+//   marin.grubisic@gfos.hr)
 
 #include <UniaxialMaterial.h>
 

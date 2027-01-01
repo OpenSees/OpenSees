@@ -34,6 +34,11 @@
 // Revision 1. Adding in exponential tensile envelope for concrete
 // Dt. 05-16-05
 // Revision 2. Optional cyclic rules of Martinez-Rueda and Elnashai, 12/2026
+//   by Marin Grubišić (University of Osijek, GRIT Engineering, Osijek, Croatia;
+//   marin.grubisic@gfos.hr)
+//   - option -cyclic MartinezRueda; the original rules remain the default
+//   - etu and beta are included in sendSelf and recvSelf
+//   - ft without etu and unknown arguments are errors
 
 
 #include <Concrete04.h>
