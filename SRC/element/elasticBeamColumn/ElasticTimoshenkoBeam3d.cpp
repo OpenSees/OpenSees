@@ -187,6 +187,10 @@ ElasticTimoshenkoBeam3d::ElasticTimoshenkoBeam3d(int tag, int Nd1, int Nd2,
     phiZ(0.0), L(0.0), ul(12), ql(12), ql0(12), kl(12,12), klgeo(12,12),
     Tgl(12,12), Ki(12,12), M(12,12), theLoad(12)
 {
+    if (G*Avy == 0.0 || G*Avz == 0.0)
+      opserr << "WARNING ElasticTimoshenkoBeam3d " << tag
+             << " - G, Avy or Avz is zero, shear deformation is neglected" << endln;
+
     // ensure the connectedExternalNode ID is of correct size & set values
     if (connectedExternalNodes.Size() != 2)  {
         opserr << "ElasticTimoshenkoBeam3d::ElasticTimoshenkoBeam3d() - element: "
@@ -259,6 +263,7 @@ ElasticTimoshenkoBeam3d::ElasticTimoshenkoBeam3d(int tag, int Nd1, int Nd2,
   ok = section.setParameter(argv, argc, param);
   if (ok >= 0)
     G = param.getValue();
+  const bool haveG = ok >= 0 && G != 0.0;
 
   if (G == 0.0) {
     opserr << "ElasticTimoshenkoBeam3d::ElasticTimoshenkoBeam3d - G from section is zero, using G = 1" << endln;
@@ -293,10 +298,20 @@ ElasticTimoshenkoBeam3d::ElasticTimoshenkoBeam3d(int tag, int Nd1, int Nd2,
     }
   }
 
-  if (Avy == 0.0)
-    Avy = A;
-  if (Avz == 0.0)
-    Avz = A;
+  // section without shear stiffness: use its whole area if it has a G,
+  // otherwise neglect shear deformation (Avy, Avz = 0, see setUp)
+  if (Avy == 0.0 || Avz == 0.0) {
+    if (haveG) {
+      if (Avy == 0.0)
+        Avy = A;
+      if (Avz == 0.0)
+        Avz = A;
+    }
+    else
+      opserr << "WARNING ElasticTimoshenkoBeam3d " << tag << " - section " << section.getTag()
+             << " has no shear stiffness, shear deformation is neglected"
+             << " (G = 1, set parameters Avy and Avz to the shear stiffness to include it)" << endln;
+  }
   
   // ensure the connectedExternalNode ID is of correct size & set values
   if (connectedExternalNodes.Size() != 2)  {
@@ -1053,8 +1068,8 @@ void ElasticTimoshenkoBeam3d::setUp()
     Tgl(2,2) = Tgl(5,5) = Tgl(8,8) = Tgl(11,11) = zAxis(2);
     
     // determine ratios of bending to shear stiffness
-    phiY = 12.0*E*Iy/(L*L*G*Avz);
-    phiZ = 12.0*E*Iz/(L*L*G*Avy);
+    phiY = (G*Avz != 0.0) ? 12.0*E*Iy/(L*L*G*Avz) : 0.0;
+    phiZ = (G*Avy != 0.0) ? 12.0*E*Iz/(L*L*G*Avy) : 0.0;
     
     // compute initial stiffness matrix in local system
     kl.Zero();
