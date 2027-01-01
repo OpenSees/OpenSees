@@ -64,11 +64,15 @@
 
 #include "UniaxialMaterial.h"
 
-// LastRule_RS must be greater than or equal to 12. Add branches 4 at a time
-// (e.g. 12, 16, 20, 24, ...); failure to add branches 4 at a time will cause problems.
-// A higher number gives deeper loop-memory tracking at the cost of extra memory:
-// each pair of rules requires 12 additional double variables.
-const int LastRule_RS = 20;  // must be divisible by 4
+// LastRule_RS is the highest branch number. The material remembers LastRule_RS/2 - 2 nested
+// reversals, 28 for LastRule_RS = 60. In deeper sub-loops the two innermost loops are dropped (Rules
+// 11 and 12), and the stress is then wrong until the loops are closed. The former value of 20 (8
+// reversals) was often too small in strain histories with slowly decreasing amplitude.
+// It must be at least 12 and divisible by 4. Each pair of rules requires 12 double variables, which
+// are also sent by sendSelf(), so a change makes saved models unreadable.
+const int LastRule_RS = 60;
+static_assert(LastRule_RS >= 12 && LastRule_RS % 4 == 0,
+              "LastRule_RS must be at least 12 and divisible by 4");
 
 class ReinforcingSteel : public UniaxialMaterial
 {

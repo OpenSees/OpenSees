@@ -44,6 +44,7 @@
 //   - isotropic hardening (-IsoHard): the plateau is shortened only when an envelope is left
 //   - backbone: continuous for any length of the yield plateau, also without a plateau
 //   - Menegotto-Pinto curves: solution that does not depend on the units of stress
+//   - sub-loops: 28 nested reversals are remembered instead of 8
 //   - state: complete in getCopy, revertToLastCommit, revertToStart, sendSelf and recvSelf
 //   - input: optional values have defaults, and invalid values are rejected
 //

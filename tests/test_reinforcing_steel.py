@@ -605,11 +605,33 @@ def test_nonlinear_post_peak_stability_and_energy(opts):
                 assert loop_w >= -1.0e-6
 
 
+@pytest.mark.parametrize("opts", [(), ("-IsoHard", 4.3, 0.05), ("-DMBuck", 10.0, 0.9)])
+@pytest.mark.parametrize("n_peaks", [9, 10, 15, 20, 28, 29])
+def test_nested_loops_close_at_their_reversal_points(n_peaks, opts):
+    """A loop that closes passes through the point where it began, up to 28 nested reversals."""
+    # The first peak is on the envelope, and the second one reaches the other envelope, so n_peaks
+    # peaks give n_peaks - 1 nested reversals.
+    peaks = [(0.03 - 0.0009 * i) * (1 if i % 2 == 0 else -1) for i in range(n_peaks)]
+    # Out again after the last reversal. The targets are the earlier reversals on the other side,
+    # except the first two, which are reversals from the envelope and have another target.
+    closing = list(range(n_peaks - 2, 1, -2))
+    hist, end = [], []
+    cur = 0.0
+    for tgt in peaks + [peaks[i] for i in closing]:
+        hist.extend([cur + (tgt - cur) * k / 40.0 for k in range(1, 41)])
+        end.append(len(hist) - 1)
+        cur = tgt
+    ops.uniaxialMaterial("ReinforcingSteel", 1, *BASE, *opts)
+    stresses, _ = _drive(1, hist)
+    for j, i in enumerate(closing):
+        assert stresses[end[n_peaks + j]] == pytest.approx(stresses[end[i]], abs=2.0e-3)
+
+
 def test_deep_nested_loops_and_fatigue_cd_zero():
-    # 30 nested diminishing reversals (exceeding LastRule_RS = 20) + full unwind
+    # 38 nested diminishing reversals (more than the 28 that are remembered) + full unwind
     targets = [0.03, -0.03]
     lo, hi = -0.028, 0.028
-    for _ in range(15):
+    for _ in range(18):
         targets.extend([hi, lo])
         hi -= 0.0015
         lo += 0.0015
@@ -694,9 +716,9 @@ print("RESULT " + json.dumps(out))
 """
 
 
-def _increments(targets, step=5.0e-4):
+def _increments(targets, step=5.0e-4, start=0.0):
     incs = []
-    cur = 0.0
+    cur = start
     for tgt in targets:
         n = max(1, int(round(abs(tgt - cur) / step)))
         du = (tgt - cur) / n
@@ -705,9 +727,17 @@ def _increments(targets, step=5.0e-4):
     return incs
 
 
-def test_save_restore_continues_the_analysis(tmp_path):
-    before = _increments([0.02, -0.015, 0.01])
-    after = _increments([0.025, -0.025, 0.03, -0.02])
+@pytest.mark.parametrize(
+    "peaks",
+    [
+        [0.02, -0.015, 0.01],
+        # inside 20 nested loops, which are closed after the restart
+        [(0.02 - 0.0009 * i) * (1 if i % 2 == 0 else -1) for i in range(20)],
+    ],
+)
+def test_save_restore_continues_the_analysis(tmp_path, peaks):
+    before = _increments(peaks)
+    after = _increments([0.025, -0.025, 0.03, -0.02], start=peaks[-1])
     db = str(tmp_path / "rs_db")
 
     ops.node(1, 0.0)
