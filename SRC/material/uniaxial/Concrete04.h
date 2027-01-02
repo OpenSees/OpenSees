@@ -39,6 +39,11 @@
 //
 // What: "@(#) Concrete04.h, revA"
 // Revision: 1. Adding in Exponential tension part (05-16-05)
+// Revision: 2. Optional cyclic rules of Martinez-Rueda and Elnashai (12/2026):
+//   '-cyclic MartinezRueda', see Concrete04.cpp for the equations. Without the
+//   option the response is that of the original material.
+//   By Marin Grubišić (University of Osijek, GRIT Engineering, Osijek, Croatia;
+//   marin.grubisic@gfos.hr)
 
 #include <UniaxialMaterial.h>
 
@@ -47,9 +52,18 @@ class Concrete04 : public UniaxialMaterial
  public:
 //  Concrete04 (int tag, double fpc, double eco, double ecu, double Ec0, double fct);
   Concrete04 (int tag, double fpc, double eco, double ecu, double Ec0, double fct, double etu);  
-  Concrete04 (int tag, double fpc, double eco, double ecu, double Ec0, double fct, double etu, double beta);
+  Concrete04 (int tag, double fpc, double eco, double ecu, double Ec0, double fct, double etu, double beta,
+	      int cyclicRule = KarsanJirsa);
   Concrete04 (int tag, double fpc, double eco, double ecu, double Ec0);
   Concrete04 ();
+
+  // Unloading and reloading rules
+  enum {KarsanJirsa = 0, MartinezRueda = 1};
+  // Rule from its name in the input, -1 if unknown
+  static int getCyclicRule(const char *name);
+  // 0 if the parameters are valid for the rule, otherwise prints why not and returns -1
+  static int checkCyclicInput(int cyclicRule, double fpc, double eco, double ecu,
+			      double Ec0, double fct, double etu, double beta);
   ~Concrete04();
 
   const char *getClassType(void) const {return "Concrete04";};
@@ -126,6 +140,38 @@ class Concrete04 : public UniaxialMaterial
   void TensReload(void);
   void TensEnvelope(void);
   void setTenUnload(void);
+
+  /*** Cyclic rules of Martinez-Rueda and Elnashai (1997) ***/
+  // Compressive strains and stresses are POSITIVE in this part.
+  int cyclicRule;
+
+  enum {Envelope = 0, Unloading = 1, Reloading = 2, Returning = 3, Tension = 4, Crushed = 5};
+  struct CyclicState {
+    int branch;     // branch of the current point
+    double eun;     // largest compressive strain so far
+    double epl;     // inelastic strain, for eun
+    double fnew;    // stress of the reloading line at eun
+    double ere;     // strain at which reloading returns to the envelope
+    double e0, f0;  // point at which the current branch started
+    double wmax;    // largest tensile strain so far, measured from epl
+  };
+  CyclicState Ccyc;  // committed
+  CyclicState Tcyc;  // trial
+
+  // Constants of the rules, from the material properties
+  double popR, eps35, epl35, epsFocal, sigFocal;
+
+  void setCyclicConstants(void);
+  static void resetCyclicState(CyclicState &state);
+  double popovics(double e, double scale, double &tangent) const;
+  double focalStrain(double eun) const;
+  double manderPlasticStrain(double eun) const;
+  double plasticStrain(double eun) const;
+  void cyclicTrial(double e);
+  void cyclicEnvelope(double e);
+  void cyclicTension(double e);
+  void cyclicUnload(double e);
+  void cyclicReload(double e);
 };
 
 
