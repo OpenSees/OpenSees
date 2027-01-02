@@ -43,6 +43,7 @@
 #include <FEM_ObjectBroker.h>
 #include <Renderer.h>
 #include <Information.h>
+#include <ElementalLoad.h>
 #include <ElementResponse.h>
 
 #include <NewtonCotesBeamIntegration.h>
@@ -228,7 +229,7 @@ GradientInelasticBeamColumn2d::GradientInelasticBeamColumn2d(int tag, int nodeI,
 	B_q(0), B_Q(0), B_q_H_inv_init(0), K0(0),
 	J(0), J_init(0), J_commit(0),
 	k_init(3), flex_ms_init(0), trial_change(0), max_trial_change(0),
-	initialFlag(0), Q(3), Q_commit(3),
+	initialFlag(0), Q(3), Q_commit(3), s_p(0), s_p_commit(0), p0(3),
 	d_sec(0), d_sec_commit(0), d_tot(0), d_tot_commit(0), d_nl_tot(0), d_nl_tot_commit(0),
 	F_ms(0), F_ms_commit(0),
 	iterNo(0), strIterNo(0), totStrIterNo(0), commitNo(0), iters(3)
@@ -316,6 +317,9 @@ GradientInelasticBeamColumn2d::GradientInelasticBeamColumn2d(int tag, int nodeI,
 	F_ms = new Vector(numSections * secOrder);
 	F_ms_commit = new Vector(numSections * secOrder);
 
+	s_p = new Vector(numSections * secOrder);
+	s_p_commit = new Vector(numSections * secOrder);
+
 	// Get Copy of Coordinate Transformation Method 
 	crdTransf = CT.getCopy2d();
 
@@ -370,7 +374,10 @@ GradientInelasticBeamColumn2d::setSectionPointers(void)
   d_nl_tot_commit = new Vector(numSections * secOrder);
   
   F_ms = new Vector(numSections * secOrder);
-  F_ms_commit = new Vector(numSections * secOrder);  
+  F_ms_commit = new Vector(numSections * secOrder);
+
+  s_p = new Vector(numSections * secOrder);
+  s_p_commit = new Vector(numSections * secOrder);
 }
 
 // Constructor 2 (for parallel processing)
@@ -386,7 +393,7 @@ GradientInelasticBeamColumn2d::GradientInelasticBeamColumn2d()
     B_q(0), B_Q(0), B_q_H_inv_init(0), K0(0),
     J(0), J_init(0), J_commit(0),
     k_init(3), flex_ms_init(0), trial_change(0), max_trial_change(0),
-    initialFlag(0), Q(3), Q_commit(3),
+    initialFlag(0), Q(3), Q_commit(3), s_p(0), s_p_commit(0), p0(3),
     d_sec(0), d_sec_commit(0), d_tot(0), d_tot_commit(0), d_nl_tot(0), d_nl_tot_commit(0),
     F_ms(0), F_ms_commit(0),
     iterNo(0), strIterNo(0), totStrIterNo(0), commitNo(0), iters(3)
@@ -457,6 +464,12 @@ GradientInelasticBeamColumn2d::~GradientInelasticBeamColumn2d()
 
 	if (F_ms_commit != 0)
 		delete F_ms_commit;
+
+	if (s_p != 0)
+		delete s_p;
+
+	if (s_p_commit != 0)
+		delete s_p_commit;
 
 	if (K0 != 0)
 		delete K0;
@@ -679,6 +692,8 @@ GradientInelasticBeamColumn2d::setDomain(Domain *theDomain)
 
 		F_ms->Zero();
 		F_ms_commit->Zero();
+
+		s_p_commit->Zero();
 	}
 	
 	// Compute H_inv and B_q_H_inv
@@ -796,6 +811,123 @@ GradientInelasticBeamColumn2d::getNumDOF(void)
 	return 6;
 }
 
+// Definition of Methods Dealing with Element Loads
+void
+GradientInelasticBeamColumn2d::zeroLoad(void)
+{
+	s_p->Zero();
+	p0.Zero();
+}
+
+int
+GradientInelasticBeamColumn2d::addLoad(ElementalLoad *theLoad, double loadFactor)
+{
+	// Accumulates the section forces, {s_p}, and the end reactions, {p0}, of the
+	// simply supported basic system, so that {F_ms} = [B_Q]{Q} + {s_p}
+	int type;
+	const Vector &data = theLoad->getData(type, loadFactor);
+
+	double wya = 0.0, wyb = 0.0, waa = 0.0, wab = 0.0;	// distributed loads at a and b
+	double Py = 0.0, N = 0.0;							// point loads at a
+	double mz = 0.0;									// uniform moment
+	double a = 0.0, b = L;
+	bool point = false;
+
+	if (type == LOAD_TAG_Beam2dUniformLoad) {
+		// uniform load over the whole element: a = 0, b = L
+		wya = wyb = data(0) * loadFactor;
+		waa = wab = data(1) * loadFactor;
+	}
+	else if (type == LOAD_TAG_Beam2dPartialUniformLoad) {
+		wya = data(0) * loadFactor;
+		wyb = data(1) * loadFactor;
+		waa = data(2) * loadFactor;
+		wab = data(3) * loadFactor;
+		a = data(4) * L;
+		b = data(5) * L;
+	}
+	else if (type == LOAD_TAG_Beam2dPointLoad) {
+		point = true;
+		Py = data(0) * loadFactor;
+		N = data(1) * loadFactor;
+		a = b = data(2) * L;
+	}
+	else if (type == LOAD_TAG_BeamUniformMoment)
+		mz = data(2) * loadFactor;
+	else {
+		opserr << "WARNING! GradientInelasticBeamColumn2d::addLoad() - element: " << this->getTag() << " - load type " << type << " is not supported\n";
+		return -1;
+	}
+
+	if (a < 0.0 || b > L || b < a) {
+		opserr << "WARNING! GradientInelasticBeamColumn2d::addLoad() - element: " << this->getTag() << " - load is outside of the element\n";
+		return -1;
+	}
+
+	// Resultants, their moments about end 1 and the end reactions
+	const double c = b - a;
+	double Fa = N + 0.5 * (waa + wab) * c;
+	double Fy = Py + 0.5 * (wya + wyb) * c;
+	double VyJ = (Py * a + 0.5 * wya * c * (a + b) + 0.5 * (wyb - wya) * c * (a + 2.0 / 3.0 * c)) / L;
+	double VyI = Fy - VyJ;
+
+	p0(0) -= Fa;
+	p0(1) -= VyI;
+	p0(2) -= VyJ;
+	p0(1) += mz;
+	p0(2) -= mz;
+
+	double *secX = new double[numSections];
+	beamIntegr->getSectionLocations(numSections, L, secX);	// relative locations of sections (x/L)
+
+	for (int j = 0; j < numSections; j++) {
+		const ID &code = sections[j]->getType();
+		double x = L * secX[j];
+
+		// Load acting between end 1 and x: resultants (A, Y) and moment about x (MY)
+		double A = 0.0, Y = 0.0, MY = 0.0;
+
+		if (point) {
+			if (x > a) {
+				A = N;
+				Y = Py;
+				MY = Py * (x - a);
+			}
+		}
+		else if (x > a && c > 0.0) {
+			double s = fmin(x, b) - a;			// loaded length
+			double e = x - a - s;				// distance from its end to x
+			double g = 0.5 * s * s / c;			// integral of the linear part
+
+			A = waa * s + (wab - waa) * g;
+			Y = wya * s + (wyb - wya) * g;
+			MY = wya * s * (0.5 * s + e) + (wyb - wya) * g * (s / 3.0 + e);
+		}
+
+		for (int i = 0; i < secOrder; i++) {
+			double &sp = (*s_p)(j * secOrder + i);
+
+			switch (code(i)) {
+			case SECTION_RESPONSE_P:
+				sp += Fa - A;
+				break;
+			case SECTION_RESPONSE_MZ:
+				sp += MY - VyI * x;
+				break;
+			case SECTION_RESPONSE_VY:
+				sp += VyI - Y - mz;		// sign as in [B_Q]
+				break;
+			default:
+				break;
+			}
+		}
+	}
+
+	delete[] secX;
+
+	return 0;
+}
+
 // Definition of Methods Dealing with Element's State
 int
 GradientInelasticBeamColumn2d::commitState(void)
@@ -821,6 +953,7 @@ GradientInelasticBeamColumn2d::commitState(void)
 	*d_nl_tot_commit = *d_nl_tot;
 
 	*F_ms_commit = *F_ms;
+	*s_p_commit = *s_p;
 
 	// Commit Coordinate Transformation Object
 	if ((err = crdTransf->commitState()))
@@ -912,6 +1045,9 @@ GradientInelasticBeamColumn2d::revertToStart(void)
 	// Revert Element State Variables to Start
 	Q.Zero();
 	Q_commit.Zero();
+	s_p->Zero();
+	s_p_commit->Zero();
+	p0.Zero();
 
 	// Zero iteration numbers
 	totStrIterNo = 0;
@@ -1000,8 +1136,14 @@ GradientInelasticBeamColumn2d::update(void)
 	const Vector &q_inc = crdTransf->getBasicIncrDisp();		// increment from last committed step
 	static Vector q(3);											// trial for each iteration (could be smaller than target)
 
-	if (initialFlag != 0 && q_inc.Norm() <= DBL_EPSILON)
+	// Element loads change the section forces even if the nodes do not move
+	const bool loaded = (s_p->Norm() > 0.0 || s_p_commit->Norm() > 0.0);
+
+	if (initialFlag != 0 && !loaded && q_inc.Norm() <= DBL_EPSILON)
 		return 0;
+
+	Vector s_p_inc = (*s_p) - (*s_p_commit);		// increment from last committed step
+	Vector s_p_r(numSections * secOrder);			// trial for each sub-step
 
 	// Declare Previous Step Variables for Subdivision
 	Vector d_tot_prev(numSections * secOrder);
@@ -1045,6 +1187,7 @@ GradientInelasticBeamColumn2d::update(void)
 
 		// Determine Current Trial Basic Displacements
 		q = q_t - (1.0 - r) * q_inc;
+		s_p_r = (*s_p) - (1.0 - r) * s_p_inc;
 
 		// Do Newton-Raphson Iteration to Achieve Compatible Forces
 		for (int l = 0; l < 4; l++) {
@@ -1106,7 +1249,7 @@ GradientInelasticBeamColumn2d::update(void)
 				// Check Convergence
 				bothConverged = false;
 
-				if ((this->qConvergence(iter, q, *d_nl_tot, dq, dq_norm) && this->fConvergence(iter, Q, dF_ms, dF_ms_norm)) || initialFlag == 0) {
+				if ((this->qConvergence(iter, q, *d_nl_tot, dq, dq_norm) && this->fConvergence(iter, Q, s_p_r, dF_ms, dF_ms_norm)) || (initialFlag == 0 && !loaded)) {
 					bothConverged = true;
 
 					iterNo += iter;
@@ -1291,11 +1434,11 @@ GradientInelasticBeamColumn2d::qConvergence(const int &iter, const Vector &qt, c
 }
 
 bool
-GradientInelasticBeamColumn2d::fConvergence(const int &iter, const Vector &Qt, Vector &DF_ms, double &dfNorm)
+GradientInelasticBeamColumn2d::fConvergence(const int &iter, const Vector &Qt, const Vector &Sp, Vector &DF_ms, double &dfNorm)
 {
 	bool F_ms_converged;
 
-	Vector F_ms_trial = (*B_Q) * Q;
+	Vector F_ms_trial = (*B_Q) * Q + Sp;
 	DF_ms = F_ms_trial - (*F_ms);
 
 	dfNorm = this->weightedNorm(*flex_ms_init, DF_ms);
@@ -1397,12 +1540,8 @@ GradientInelasticBeamColumn2d::getMass(void)
 const Vector &
 GradientInelasticBeamColumn2d::getResistingForce(void)
 {
-	double Q0[3];
-	Vector Q0Vec(Q0, 3);
-	Q0Vec.Zero();
-
 	crdTransf->update();
-	return crdTransf->getGlobalResistingForce(Q, Q0Vec);
+	return crdTransf->getGlobalResistingForce(Q, p0);
 }
 
 const Vector &
@@ -1550,11 +1689,11 @@ GradientInelasticBeamColumn2d::getResponse(int responseID, Information &eleInfo)
 	case 2: // Local Forces
 		theVector.Zero();
 
-		theVector(0) = -Q(0);		// N_1
+		theVector(0) = -Q(0) + p0(0);		// N_1
 		theVector(3) = Q(0);		// N_2
 
-		theVector(1) = (Q(1) + Q(2)) / L;		// V_1
-		theVector(4) = -(Q(1) + Q(2)) / L;		// V_2
+		theVector(1) = (Q(1) + Q(2)) / L + p0(1);		// V_1
+		theVector(4) = -(Q(1) + Q(2)) / L + p0(2);		// V_2
 
 		theVector(2) = Q(1);		// M_1
 		theVector(5) = Q(2);		// M_2
@@ -1729,7 +1868,7 @@ GradientInelasticBeamColumn2d::sendSelf(int commitTag, Channel &theChannel)
   */
 
   int totalSectionOrder = numSections*secOrder;
-  Vector elementData(4*totalSectionOrder +
+  Vector elementData(5*totalSectionOrder +
 		     totalSectionOrder*totalSectionOrder +
 		     (3 + totalSectionOrder)*(3 + totalSectionOrder) +
 		     3);
@@ -1754,6 +1893,8 @@ GradientInelasticBeamColumn2d::sendSelf(int commitTag, Channel &theChannel)
   elementData(loc++) = Q_commit(0);
   elementData(loc++) = Q_commit(1);
   elementData(loc++) = Q_commit(2);  
+  for (int i = 0; i < totalSectionOrder; i++)
+    elementData(loc++) = (*s_p_commit)(i);
 
   if (theChannel.sendVector(dbTag, commitTag, elementData) < 0) {
     opserr << "GradientInelasaticBeamColumn2d::sendSelf() - failed to send elementData Vector" << endln;
@@ -1944,7 +2085,7 @@ GradientInelasticBeamColumn2d::recvSelf(int commitTag, Channel &theChannel, FEM_
   this->setSectionPointers();
   
   int totalSectionOrder = numSections*secOrder;
-  Vector elementData(4*totalSectionOrder +
+  Vector elementData(5*totalSectionOrder +
 		     totalSectionOrder*totalSectionOrder +
 		     (3 + totalSectionOrder)*(3 + totalSectionOrder) +
 		     3);
@@ -1974,6 +2115,8 @@ GradientInelasticBeamColumn2d::recvSelf(int commitTag, Channel &theChannel, FEM_
   Q_commit(0) = elementData(loc++);
   Q_commit(1) = elementData(loc++);
   Q_commit(2) = elementData(loc++);
+  for (int i = 0; i < totalSectionOrder; i++)
+    (*s_p_commit)(i) = elementData(loc++);
   
   return 0;
 }
