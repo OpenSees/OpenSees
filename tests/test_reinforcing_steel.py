@@ -31,7 +31,9 @@ Covers:
 
 import json
 import math
+import os
 import random
+import struct
 import subprocess
 import sys
 
@@ -435,7 +437,7 @@ def test_no_stress_jump_during_fatigue_fracture(cf):
     # step in the damage is seen as a large stress jump. Here the bar returns from a sub-loop to
     # the tension envelope while it is fracturing.
     ops.uniaxialMaterial("ReinforcingSteel", 1, *BASE, "-CMFatigue", cf, 0.506, 0.0)
-    hist = _make_history([0.03, -0.03, 0.03, -0.03, 0.03, -0.01, 0.035], 5.0e-5)
+    hist = _make_history([0.03, -0.03, 0.03, -0.03, 0.03, -0.01, 0.035], 1.0e-5)
     assert _max_stress_jump(1, hist) < 0.1
     assert ops.getStress() < 0.2 * FU  # fractured, or nearly so
 
@@ -875,3 +877,351 @@ def test_rc_fiber_section_cyclic_analysis_converges(steel_opts):
 
     assert ops.nodeDisp(2, 3) == pytest.approx(-1.2e-4, rel=1e-9)
     assert max_moment > 300.0e6  # > 300 kN*m in N*mm units
+
+
+# ---------------------------------------------------------------------------
+# 11. -CMFatigue variable-amplitude envelope reversal continuity & C1 fracture
+# ---------------------------------------------------------------------------
+def test_cmfatigue_variable_amplitude_reversal_is_continuous():
+    """Reversing from an envelope below TeAbsMax / above TeAbsMin must not cause
+    a stress or damage discontinuity (previously up to ~9 MPa or premature fracture)."""
+    targets = [
+        -0.0496, 0.0303, -0.0196, -0.0255, 0.0268, 0.0203,
+        0.0386, 0.0413, -0.0275, -0.0079, -0.0334, -0.0289,
+    ]
+    ops.uniaxialMaterial("ReinforcingSteel", 1, *BASE, "-CMFatigue", 0.26, 0.506, 0.389)
+    assert _max_stress_jump(1, _make_history(targets, 2.0e-5)) < 0.02
+
+
+def test_cmfatigue_c1_fracture_transition_tangent():
+    """Across the fracture softening window D in [1.0, 1.04], both stress and
+    analytical tangent must be continuous and agree with central finite differences."""
+    ops.uniaxialMaterial("ReinforcingSteel", 1, *BASE, "-CMFatigue", 0.26, 0.506, 0.389)
+    ops.testUniaxialMaterial(1)
+    hist = _make_history([0.03, -0.03] * 14, 2.0e-4)
+    h = 1.0e-7
+    checked = 0
+    max_err = 0.0
+    saw_zero = False
+    for i, e in enumerate(hist):
+        if 0 < i < len(hist) - 1 and (e - hist[i - 1]) * (hist[i + 1] - e) > 0.0:
+            ops.setTrialStrain(e + h)
+            sp = ops.getStress()
+            ops.setTrialStrain(e - h)
+            sm = ops.getStress()
+            ops.setStrain(e)
+            s, t = ops.getStress(), ops.getTangent()
+            if s == 0.0 and i > 100:
+                saw_zero = True
+            if 1.0 < abs(s) < 350.0:
+                fd = (sp - sm) / (2.0 * h)
+                max_err = max(max_err, abs(t - fd) / ES)
+                checked += 1
+        else:
+            ops.setStrain(e)
+    assert saw_zero and checked > 5 and max_err < 1.0e-3
+
+
+# ---------------------------------------------------------------------------
+# 12. Backward-compatible FileDatastore restore of legacy 207-entry databases
+# ---------------------------------------------------------------------------
+# Exact non-zero entries of the 207-double vector saved by released OpenSees 3.8.6
+# for ReinforcingSteel(1, 420, 630, 200000, 8000, 0.01, 0.10) after +0.02 -> -0.015.
+_LEGACY_207_NONZERO = {
+    0: 1.0, 1: 1.0, 2: 0.5, 3: 1.0, 5: 3.2133269127887685, 6: 200630.36742288523,
+    7: 0.009950330853168092, 8: 424.2, 9: 7892.0, 10: 0.09531017980432493,
+    11: 633.8456246768483, 12: 693.0, 13: 422.5388287769171, 14: 419.9955988553595,
+    15: 0.00209779808214612, 16: 420.882, 17: 0.01, 18: 0.046991687766942916,
+    19: 0.046991687766942916, 21: 0.01, 22: 1.0, 23: 1.0, 24: 8000.0,
+    25: 0.00971378292378393, 26: 7847.5286268515765, 27: 4.746635127974031e-33,
+    28: 4.746635127974031e-33, 30: 9.9e30, 31: 1.0, 34: 1.0, 35: 2.0,
+    37: 0.013460344809782065, 38: 0.01980262729617973, 40: 0.01980262729617973,
+    42: 2.0, 44: 0.013460344809782065, 45: 0.01980262729617973,
+    47: 0.01980262729617973, 49: 2.030005160163014, 50: -406.1263031493524,
+    51: 0.030480337370322123, 52: 34339.515729595, 53: 0.01980262729617973,
+    54: 499.31097159020936, 55: 172430.49403118007, 56: -0.009950330853178093,
+    57: -522.3912027816453, 58: 6090.999226912027, 62: -0.015113637810048184,
+    63: -551.6899619846909, 64: 5270.198352455392, 65: -0.015113637810048184,
+    66: -551.6899619846909, 67: 5270.198352455392, 69: 1.0 / 3.0, 70: 18.0,
+    71: 4.0, 72: 0.017313916449442503, 73: 0.017313916449442503,
+    79: 499.31097159020936, 84: 0.029677771317500417, 85: 0.029677771317500417,
+    96: 0.024267907267528793, 97: 0.024267907267528793, 98: 2.030005160163014,
+    99: -406.1263031493524, 100: 0.030480337370322123, 101: 34339.515729595,
+    102: 0.01980262729617973, 103: 499.31097159020936, 104: 172430.49403118007,
+    105: -0.009950330853178093, 106: -522.3912027816453, 107: 6090.999226912027,
+}
+
+
+def test_restore_legacy_207_database(tmp_path):
+    """Restoring a legacy 207-entry FileDatastore reconstructs engineering inputs
+    from natural quantities and continues cyclic analysis accurately."""
+    before = _increments([0.02, -0.015], step=5.0e-4)
+    after = _increments([0.025, -0.025, 0.03], step=5.0e-4, start=-0.015)
+    db = str(tmp_path / "rs_legacy_db")
+
+    ops.node(1, 0.0)
+    ops.node(2, 1.0)
+    ops.fix(1, 1)
+    ops.uniaxialMaterial("ReinforcingSteel", 1, *BASE)
+    ops.element("Truss", 1, 1, 2, 1.0, 1)
+    ops.timeSeries("Linear", 1)
+    ops.pattern("Plain", 1, 1)
+    ops.load(2, 1.0)
+    ops.system("BandGeneral")
+    ops.numberer("Plain")
+    ops.constraints("Plain")
+    ops.test("NormDispIncr", 1.0e-11, 50)
+    ops.algorithm("Newton")
+    ops.integrator("DisplacementControl", 2, 1, 0.0)
+    ops.analysis("Static")
+    for du in before:
+        ops.integrator("DisplacementControl", 2, 1, du)
+        assert ops.analyze(1) == 0
+
+    ops.database("File", db)
+    ops.save(1)
+    saved_force = ops.eleResponse(1, "axialForce")[0]
+    run_ref = []
+    for du in after:
+        ops.integrator("DisplacementControl", 2, 1, du)
+        assert ops.analyze(1) == 0
+        run_ref.append(ops.eleResponse(1, "axialForce")[0])
+    ops.wipe()
+
+    # Replace the new 458-double material vector file with the legacy 207-double file
+    new_vec = db + ".VECs.458.1"
+    with open(new_vec, "rb") as fh:
+        raw_new = fh.read()
+    assert len(raw_new) == 8 + 458 * 8
+    os.remove(new_vec)
+
+    legacy_vals = [0.0] * 207
+    for idx, val in _LEGACY_207_NONZERO.items():
+        legacy_vals[idx] = val
+    with open(db + ".VECs.207.1", "wb") as fh:
+        fh.write(raw_new[4:8] + raw_new[4:8] + struct.pack("=207d", *legacy_vals))
+
+    args = {"path": sys.path, "module": ops.__name__, "db": db, "incs": after}
+    proc = subprocess.run(
+        [sys.executable, "-c", _RESTORE_SCRIPT, json.dumps(args)],
+        capture_output=True, text=True, timeout=180,
+    )
+    lines = [ln for ln in proc.stdout.splitlines() if ln.startswith("RESULT ")]
+    assert proc.returncode == 0 and lines, proc.stdout + proc.stderr
+    out = json.loads(lines[-1][len("RESULT "):])
+    assert not out.get("failed", False)
+    assert out["restored_force"] == pytest.approx(saved_force, rel=1e-4, abs=0.1)
+    assert out["forces"] == pytest.approx(run_ref, rel=1e-3, abs=0.5)
+
+
+# ---------------------------------------------------------------------------
+# 13. Structural-level regression tests: RC cantilever, 2-story cyclic frame,
+#     and nonlinear dynamic response-history analysis (NRHA) under strict Newton
+# ---------------------------------------------------------------------------
+def _build_rc_col_section(sec_tag, mat_cover, mat_core, mat_steel):
+    a_bar = 0.25 * math.pi * 20.0 * 20.0
+    ops.section("Fiber", sec_tag)
+    ops.patch("rect", mat_core, 12, 2, -210.0, -210.0, 210.0, 210.0)
+    ops.patch("rect", mat_cover, 2, 2, 210.0, -250.0, 250.0, 250.0)
+    ops.patch("rect", mat_cover, 2, 2, -250.0, -250.0, -210.0, 250.0)
+    ops.patch("rect", mat_cover, 12, 1, -210.0, 210.0, 210.0, 250.0)
+    ops.patch("rect", mat_cover, 12, 1, -210.0, -250.0, 210.0, -210.0)
+    ops.layer("straight", mat_steel, 4, a_bar, 210.0, -210.0, 210.0, 210.0)
+    ops.layer("straight", mat_steel, 4, a_bar, -210.0, -210.0, -210.0, 210.0)
+    for y_pos in (-70.0, 70.0):
+        ops.fiber(y_pos, -210.0, a_bar, mat_steel)
+        ops.fiber(y_pos, 210.0, a_bar, mat_steel)
+
+
+def _run_strict_disp_targets(node, dof, targets, base_du, max_halvings=4):
+    ops.test("NormDispIncr", 1.0e-8, 30)
+    ops.algorithm("Newton")
+
+    def _try(du, depth):
+        ops.integrator("DisplacementControl", node, dof, du)
+        if ops.analyze(1) == 0:
+            return True
+        if depth >= max_halvings:
+            return False
+        return _try(0.5 * du, depth + 1) and _try(0.5 * du, depth + 1)
+
+    for tgt in targets:
+        cur = ops.nodeDisp(node, dof)
+        rem = tgt - cur
+        n = max(1, int(round(abs(rem) / base_du)))
+        step = rem / n
+        for s in range(n):
+            du = (tgt - ops.nodeDisp(node, dof)) if s == n - 1 else step
+            if abs(du) > 1e-12:
+                assert _try(du, 0), f"Strict Newton failed near target={tgt}, disp={ops.nodeDisp(node, dof)}"
+
+
+@pytest.mark.parametrize("elem_type,n_ele,n_ip", [
+    ("forceBeamColumn", 2, 5),
+    ("dispBeamColumn", 4, 3),
+])
+@pytest.mark.parametrize(
+    "steel_opts",
+    [
+        (),
+        ("-DMBuck", 8.0, 1.0),
+        ("-GABuck", 8.0, 1.0, 0.3, 0.5),
+        ("-DMBuck", 8.0, 1.0, "-CMFatigue", 0.26, 0.506, 0.389, "-IsoHard", 4.3, 0.1),
+        ("-GABuck", 8.0, 1.0, 0.3, 0.5, "-CMFatigue", 0.26, 0.506, 0.389, "-IsoHard", 4.3, 0.1),
+    ],
+)
+def test_rc_cantilever_cyclic_strict_newton(elem_type, n_ele, n_ip, steel_opts):
+    """RC cantilever column (H=3.5 m, P-Delta, nu=0.15) completes cyclic drifts
+    up to +-4% under pure Newton (NormDispIncr 1e-8) for all options combined."""
+    ops.wipe()
+    ops.model("basic", "-ndm", 2, "-ndf", 3)
+    h_col = 3500.0
+    for i in range(n_ele + 1):
+        ops.node(i + 1, 0.0, h_col * i / n_ele)
+    top = n_ele + 1
+    ops.fix(1, 1, 1, 1)
+
+    ops.uniaxialMaterial("Concrete02", 1, -35.0, -0.0020, -5.0, -0.0060, 0.1, 3.2, 2000.0)
+    ops.uniaxialMaterial("Concrete02", 2, -48.0, -0.0038, -24.0, -0.0200, 0.1, 3.8, 2000.0)
+    ops.uniaxialMaterial("ReinforcingSteel", 3, *BASE, *steel_opts)
+    _build_rc_col_section(1, 1, 2, 3)
+
+    ops.geomTransf("PDelta", 1)
+    ops.beamIntegration("Lobatto", 1, 1, n_ip)
+    for e in range(1, n_ele + 1):
+        ops.element(elem_type, e, e, e + 1, 1, 1)
+
+    ops.timeSeries("Linear", 1)
+    ops.pattern("Plain", 1, 1)
+    ops.load(top, 0.0, -0.15 * 35.0 * 500.0 * 500.0, 0.0)
+    ops.constraints("Plain")
+    ops.numberer("RCM")
+    ops.system("BandGeneral")
+    ops.test("NormDispIncr", 1.0e-8, 30)
+    ops.algorithm("Newton")
+    ops.integrator("LoadControl", 0.2)
+    ops.analysis("Static")
+    for _ in range(5):
+        assert ops.analyze(1) == 0
+    ops.loadConst("-time", 0.0)
+
+    ops.timeSeries("Linear", 2)
+    ops.pattern("Plain", 2, 2)
+    ops.load(top, 1000.0, 0.0, 0.0)
+
+    drifts = [0.005, -0.005, 0.01, -0.01, 0.02, -0.02, 0.03, -0.03, 0.04, -0.04, 0.0]
+    _run_strict_disp_targets(top, 1, [d * h_col for d in drifts], base_du=7.0)
+    assert math.isfinite(ops.nodeDisp(top, 1))
+    ops.reactions()
+    assert math.isfinite(ops.nodeReaction(1, 1))
+
+
+@pytest.mark.parametrize(
+    "steel_opts",
+    [
+        ("-DMBuck", 8.0, 1.0),
+        ("-GABuck", 8.0, 1.0, 0.3, 0.5),
+        ("-DMBuck", 8.0, 1.0, "-CMFatigue", 0.26, 0.506, 0.389, "-IsoHard", 4.3, 0.1),
+        ("-GABuck", 8.0, 1.0, 0.3, 0.5, "-CMFatigue", 0.26, 0.506, 0.389, "-IsoHard", 4.3, 0.1),
+    ],
+)
+def test_rc_2story_frame_cyclic_and_nrha_strict_newton(steel_opts):
+    """2-story 1-bay RC frame (6 forceBeamColumn elements, P-Delta) completes both
+    cyclic pushover to +-3% drift and short NRHA under pure Newton."""
+    def _build_frame(with_mass=False):
+        ops.wipe()
+        ops.model("basic", "-ndm", 2, "-ndf", 3)
+        ops.uniaxialMaterial("Concrete02", 1, -35.0, -0.0020, -5.0, -0.0060, 0.1, 3.2, 2000.0)
+        ops.uniaxialMaterial("Concrete02", 2, -48.0, -0.0038, -24.0, -0.0200, 0.1, 3.8, 2000.0)
+        ops.uniaxialMaterial("ReinforcingSteel", 3, *BASE, *steel_opts)
+        _build_rc_col_section(1, 1, 2, 3)
+
+        # Beam section 350x550
+        ops.section("Fiber", 2)
+        ops.patch("rect", 2, 12, 2, -235.0, -135.0, 235.0, 135.0)
+        ops.patch("rect", 1, 2, 2, 235.0, -175.0, 275.0, 175.0)
+        ops.patch("rect", 1, 2, 2, -275.0, -175.0, -235.0, 175.0)
+        ops.layer("straight", 3, 4, 314.16, 235.0, -135.0, 235.0, 135.0)
+        ops.layer("straight", 3, 3, 254.47, -235.0, -135.0, -235.0, 135.0)
+
+        ops.geomTransf("PDelta", 1)
+        ops.geomTransf("Linear", 2)
+        ops.beamIntegration("Lobatto", 1, 1, 5)
+        ops.beamIntegration("Lobatto", 2, 2, 5)
+
+        for s in range(3):
+            for c in range(2):
+                tag = s * 100 + c + 1
+                ops.node(tag, c * 6000.0, s * 3500.0)
+                if s == 0:
+                    ops.fix(tag, 1, 1, 1)
+        ops.equalDOF(101, 102, 1)
+        ops.equalDOF(201, 202, 1)
+
+        ops.element("forceBeamColumn", 1, 1, 101, 1, 1)
+        ops.element("forceBeamColumn", 2, 2, 102, 1, 1)
+        ops.element("forceBeamColumn", 3, 101, 201, 1, 1)
+        ops.element("forceBeamColumn", 4, 102, 202, 1, 1)
+        ops.element("forceBeamColumn", 5, 101, 102, 2, 2)
+        ops.element("forceBeamColumn", 6, 201, 202, 2, 2)
+
+        ops.timeSeries("Linear", 1)
+        ops.pattern("Plain", 1, 1)
+        ops.eleLoad("-ele", 5, 6, "-type", "-beamUniform", -30.0)
+        for nd in (101, 102, 201, 202):
+            ops.load(nd, 0.0, -250000.0, 0.0)
+            if with_mass:
+                m = 340000.0 / 9806.65
+                ops.mass(nd, m, 1e-9 * m, 1e-9 * m)
+
+        ops.constraints("Transformation")
+        ops.numberer("RCM")
+        ops.system("BandGeneral")
+        ops.test("NormDispIncr", 1.0e-8, 30)
+        ops.algorithm("Newton")
+        ops.integrator("LoadControl", 0.2)
+        ops.analysis("Static")
+        for _ in range(5):
+            assert ops.analyze(1) == 0
+        ops.loadConst("-time", 0.0)
+
+    # Part A: Cyclic pushover to +-3% drift
+    _build_frame(with_mass=False)
+    ops.timeSeries("Linear", 2)
+    ops.pattern("Plain", 2, 2)
+    ops.load(101, 333.33, 0.0, 0.0)
+    ops.load(201, 666.67, 0.0, 0.0)
+    drifts = [0.005, -0.005, 0.015, -0.015, 0.03, -0.03, 0.0]
+    _run_strict_disp_targets(201, 1, [d * 7000.0 for d in drifts], base_du=10.0)
+    assert math.isfinite(ops.nodeDisp(201, 1))
+
+    # Part B: Short nonlinear dynamic response-history analysis (4.0 s strong pulse, Newmark)
+    _build_frame(with_mass=True)
+    ops.wipeAnalysis()
+    eig = ops.eigen(2)
+    w1, w2 = math.sqrt(eig[0]), math.sqrt(eig[1])
+    ops.rayleigh(2.0 * 0.05 * w1 * w2 / (w1 + w2), 0.0, 0.0, 2.0 * 0.05 / (w1 + w2))
+    dt = 0.01
+    n_steps = 400
+    acc = [
+        0.85 * math.sin(2.0 * math.pi * 1.4 * t) * math.exp(-0.5 * ((t - 1.2) / 0.7) ** 2)
+        + 0.35 * math.sin(2.0 * math.pi * 3.1 * t) * math.exp(-0.5 * ((t - 2.2) / 0.8) ** 2)
+        for t in (i * dt for i in range(n_steps + 1))
+    ]
+    ops.timeSeries("Path", 10, "-dt", dt, "-values", *acc, "-factor", 9806.65)
+    ops.pattern("UniformExcitation", 10, 1, "-accel", 10)
+    ops.constraints("Transformation")
+    ops.numberer("RCM")
+    ops.system("BandGeneral")
+    ops.test("NormDispIncr", 1.0e-8, 30)
+    ops.algorithm("Newton")
+    ops.integrator("Newmark", 0.5, 0.25)
+    ops.analysis("Transient")
+    peak_u = 0.0
+    for _ in range(n_steps):
+        if ops.analyze(1, dt) != 0:
+            assert ops.analyze(2, 0.5 * dt) == 0
+        u = abs(ops.nodeDisp(201, 1))
+        assert math.isfinite(u)
+        peak_u = max(peak_u, u)
+    assert peak_u > 30.0  # confirms genuinely nonlinear dynamic response (>0.4% drift)

@@ -39,13 +39,15 @@
 //   - buckling (-GABuck, -DMBuck): no stress jumps on unloading and reversal; beta is used in
 //     -GABuck; -DMBuck follows equations (2) and (3) of Dhakal and Maekawa (2002)
 //   - tangent: derivative of the stress for all options
-//   - fatigue (-CMFatigue): fracture is decided on the trial state and stored on commit; the damage
-//     is continuous when a sub-loop returns to an envelope
+//   - fatigue (-CMFatigue): fracture is decided on the trial state and stored on commit; damage is
+//     continuous on sub-loop return and variable-amplitude envelope reversals (Te_env[2]); fracture
+//     degradation over D in [1.0, 1.04] uses a C^1-smooth cubic Hermite ramp for Newton convergence
 //   - isotropic hardening (-IsoHard): the plateau is shortened only when an envelope is left
 //   - backbone: continuous for any length of the yield plateau, also without a plateau
-//   - Menegotto-Pinto curves: solution that does not depend on the units of stress
+//   - Menegotto-Pinto curves: unit-invariant safeguarded Newton solver with exact linear fallback
 //   - sub-loops: 28 nested reversals are remembered instead of 8
-//   - state: complete in getCopy, revertToLastCommit, revertToStart, sendSelf and recvSelf
+//   - state: complete in getCopy, revertToLastCommit, revertToStart, versioned sendSelf/recvSelf
+//     (with backward-compatible FileDatastore restoration of legacy 207-entry databases)
 //   - input: optional values have defaults, and invalid values are rejected
 //
 // Description: This file contains the class implementation for
@@ -60,13 +62,56 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
+
+#ifdef RS_DIAGNOSTICS
+#include <cstdlib>
+namespace {
+struct SetMPStats {
+    long long calls          = 0;
+    long long newtonSolved   = 0;
+    long long totalIters     = 0;
+    int       maxIters       = 0;
+    long long fbZeroSpan     = 0;  // |Teb - Tea| <= 1e-12 or non-finite TEsec
+    long long fbCollinear    = 0;  // TEsec not strictly between TEb and TEa
+    long long fbExtremeA     = 0;  // a <= 1e-14 or a >= 1 - 1e-14
+    long long fbTinyB        = 0;  // oneMinusAR <= 0 or b <= ZeroTol
+    long long sub1e7Span     = 0;  // 1e-12 < |Teb - Tea| < 1e-7 (previously forced linear)
+    long long rClamped       = 0;  // TR <= Rmin raised to Rmin*1.001 + 0.01
+    double    maxRelResG     = 0.0;
+    double    maxEndStressRe = 0.0;
+    double    maxEndSlopeRe  = 0.0;
+    bool      registered     = false;
+};
+static SetMPStats g_setMPStats;
+static void dumpSetMPStats() {
+    if (g_setMPStats.calls == 0)
+        return;
+    const double meanIter = (g_setMPStats.newtonSolved > 0)
+        ? static_cast<double>(g_setMPStats.totalIters) / g_setMPStats.newtonSolved
+        : 0.0;
+    std::fprintf(stderr,
+        "[RS_DIAGNOSTICS SetMP] calls=%lld solved=%lld mean_iters=%.3f max_iters=%d "
+        "fb_zero_span=%lld fb_collinear=%lld fb_extreme_a=%lld fb_tiny_b=%lld "
+        "sub_1e7_span=%lld r_clamped=%lld max_res_g=%.3e max_end_stress_rel=%.3e max_end_slope_rel=%.3e\n",
+        g_setMPStats.calls, g_setMPStats.newtonSolved, meanIter, g_setMPStats.maxIters,
+        g_setMPStats.fbZeroSpan, g_setMPStats.fbCollinear, g_setMPStats.fbExtremeA,
+        g_setMPStats.fbTinyB, g_setMPStats.sub1e7Span, g_setMPStats.rClamped,
+        g_setMPStats.maxRelResG, g_setMPStats.maxEndStressRe, g_setMPStats.maxEndSlopeRe);
+}
+}  // namespace
+#endif
 
 namespace {
 constexpr double kThreePi = 9.4247779607693797153879301498385;  // 3 * pi
 
-// Number of values sent by sendSelf(): 81 scalars and 12 arrays of reversal memory
-constexpr int kNumSent = 81 + 12 * (LastRule_RS / 2 + 1);
+// Versioned serialization format: 86 scalars (including formatVersion at the end)
+// plus 12 arrays of reversal memory.
+constexpr int kFormatVersion  = 1;
+constexpr int kNumSent        = 86 + 12 * (LastRule_RS / 2 + 1);
+constexpr int kLegacyLastRule = 20;
+constexpr int kLegacySize     = 75 + 12 * (kLegacyLastRule / 2 + 1);  // 207 (OpenSees 2006-2026)
 
 // Helper to optionally read one double argument without consuming a flag token.
 bool tryReadOptionalDouble(double &outVal) {
@@ -417,6 +462,8 @@ ReinforcingSteel::ReinforcingSteel(int tag)
         Cfb[i]        = 0.0;
         CEb[i]        = 0.0;
     }
+    Te_env[0]  = Te_env[1]  = 0.0;
+    Ce_env[0]  = Ce_env[1]  = 0.0;
     Tfa_env[0] = Tfa_env[1] = 0.0;
     Cfa_env[0] = Cfa_env[1] = 0.0;
 }
@@ -496,7 +543,7 @@ ReinforcingSteel::hardeningAt(double factor) const
 
     // Quadratic transition [eshpa, eshpb] from the plateau line to the hardening curve, with
     // continuous stress and tangent
-    if (noPlateau || E_hard0 <= H.Eypp + 1.0e-12) {
+    if (noPlateau || E_hard0 <= H.Eypp + 1.0e-12 * Esp) {
         H.eshpa = H.eshp;
         H.eshpb = H.eshp;
         H.Eshpb = E_hard0;
@@ -523,7 +570,7 @@ ReinforcingSteel::hardeningAt(double factor) const
         }
 
         const double denom = E1 - H.Eypp;
-        if (denom <= 1.0e-12) {
+        if (denom <= 1.0e-12 * Esp) {
             H.eshpa = H.eshp;
             H.eshpb = H.eshp;
             H.Eshpb = E1;
@@ -735,6 +782,8 @@ ReinforcingSteel::commitState(void)
     CHardFact    = THardFact;
     CRevFact     = TRevFact;
     Cre          = Tre;
+    Ce_env[0]    = Te_env[0];
+    Ce_env[1]    = Te_env[1];
     Cfa_env[0]   = Tfa_env[0];
     Cfa_env[1]   = Tfa_env[1];
 
@@ -784,6 +833,8 @@ ReinforcingSteel::revertToLastCommit(void)
         TH        = hardeningAt(THardFact);
     }
     Tre          = Cre;
+    Te_env[0]    = Ce_env[0];
+    Te_env[1]    = Ce_env[1];
     Tfa_env[0]   = Cfa_env[0];
     Tfa_env[1]   = Cfa_env[1];
 
@@ -831,6 +882,8 @@ ReinforcingSteel::revertToStart(void)
         CEb[i]        = 0.0;
     }
 
+    Te_env[0]  = Te_env[1]  = 0.0;
+    Ce_env[0]  = Ce_env[1]  = 0.0;
     Tfa_env[0] = Tfa_env[1] = 0.0;
     Cfa_env[0] = Cfa_env[1] = 0.0;
 
@@ -967,6 +1020,10 @@ ReinforcingSteel::getCopy(void)
         theCopy->CEb[i]        = CEb[i];
     }
 
+    theCopy->Te_env[0]  = Te_env[0];
+    theCopy->Te_env[1]  = Te_env[1];
+    theCopy->Ce_env[0]  = Ce_env[0];
+    theCopy->Ce_env[1]  = Ce_env[1];
     theCopy->Tfa_env[0] = Tfa_env[0];
     theCopy->Tfa_env[1] = Tfa_env[1];
     theCopy->Cfa_env[0] = Cfa_env[0];
@@ -1085,6 +1142,10 @@ ReinforcingSteel::sendSelf(int cTag, Channel &theChannel)
     data(index++) = Tre;
     data(index++) = Cre;
 
+    data(index++) = Te_env[0];
+    data(index++) = Te_env[1];
+    data(index++) = Ce_env[0];
+    data(index++) = Ce_env[1];
     data(index++) = Tfa_env[0];
     data(index++) = Tfa_env[1];
     data(index++) = Cfa_env[0];
@@ -1116,6 +1177,8 @@ ReinforcingSteel::sendSelf(int cTag, Channel &theChannel)
         data(index++) = CEb[i];
     }
 
+    data(index++) = kFormatVersion;
+
     if (index != data.Size()) {
         opserr << "ReinforcingSteel::sendSelf() wrong vector size\n";
         return -1;
@@ -1129,16 +1192,216 @@ ReinforcingSteel::sendSelf(int cTag, Channel &theChannel)
 }
 
 int
+ReinforcingSteel::recvLegacySelf(const Vector &legacy)
+{
+    if (legacy.Size() != kLegacySize)
+        return -1;
+
+    // Exact field layout of OpenSees 2006-2026 ReinforcingSteel::sendSelf() (LastRule_RS = 20,
+    // 72 scalars at indices 0..71, 11*12 = 132 array entries at indices 72..203, 3 unused zeros).
+    int index = 0;
+    const int tagVal = static_cast<int>(legacy(index++));  // [0]
+    reduction        = legacy(index++);                    // [1]
+    fsu_fraction     = legacy(index++);                    // [2]
+    beta             = legacy(index++);                    // [3]
+    const int failed = static_cast<int>(legacy(index++));  // [4] theBarFailed
+    index++;                                               // [5] p (recomputed)
+    Esp              = legacy(index++);                    // [6]
+    index++;                                               // [7] eshp (recomputed)
+    index++;                                               // [8] fshp (recomputed)
+    index++;                                               // [9] Eshp (recomputed)
+    esup             = legacy(index++);                    // [10]
+    index++;                                               // [11] fsup (recomputed)
+    Esup             = legacy(index++);                    // [12]
+    index++;                                               // [13] Eypp (recomputed)
+    index++;                                               // [14] fint (recomputed)
+    eyp              = legacy(index++);                    // [15]
+    fyp              = legacy(index++);                    // [16]
+    esh              = legacy(index++);                    // [17]
+    CeCumPlastic     = legacy(index++);                    // [18]
+    TeCumPlastic     = legacy(index++);                    // [19]
+    a1               = legacy(index++);                    // [20]
+    hardLim          = legacy(index++);                    // [21]
+    THardFact        = legacy(index++);                    // [22]
+    CHardFact        = legacy(index++);                    // [23]
+    Esh              = legacy(index++);                    // [24]
+    index++;                                               // [25] eshpa (recomputed)
+    index++;                                               // [26] Eshpb (recomputed)
+    TFatDamage       = legacy(index++);                    // [27]
+    CFatDamage       = legacy(index++);                    // [28]
+    LDratio          = legacy(index++);                    // [29]
+    Fat1             = legacy(index++);                    // [30]
+    Fat2             = legacy(index++);                    // [31]
+    Deg1             = legacy(index++);                    // [32]
+    BuckleModel      = static_cast<int>(legacy(index++));  // [33]
+    TBranchMem       = static_cast<int>(legacy(index++));  // [34]
+    TBranchNum       = static_cast<int>(legacy(index++));  // [35]
+    Teo_p            = legacy(index++);                    // [36]
+    Teo_n            = legacy(index++);                    // [37]
+    Temax            = legacy(index++);                    // [38]
+    Temin            = legacy(index++);                    // [39]
+    TeAbsMax         = legacy(index++);                    // [40]
+    TeAbsMin         = legacy(index++);                    // [41]
+    CBranchNum       = static_cast<int>(legacy(index++));  // [42]
+    Ceo_p            = legacy(index++);                    // [43]
+    Ceo_n            = legacy(index++);                    // [44]
+    Cemax            = legacy(index++);                    // [45]
+    Cemin            = legacy(index++);                    // [46]
+    CeAbsMax         = legacy(index++);                    // [47]
+    CeAbsMin         = legacy(index++);                    // [48]
+    TR               = legacy(index++);                    // [49]
+    Tfch             = legacy(index++);                    // [50]
+    TQ               = legacy(index++);                    // [51]
+    TEsec            = legacy(index++);                    // [52]
+    Tea              = legacy(index++);                    // [53]
+    Tfa              = legacy(index++);                    // [54]
+    TEa              = legacy(index++);                    // [55]
+    Teb              = legacy(index++);                    // [56]
+    Tfb              = legacy(index++);                    // [57]
+    TEb              = legacy(index++);                    // [58]
+    const double re0 = legacy(index++);                    // [59] re
+    index++;                                               // [60] rE1 (unused)
+    index++;                                               // [61] rE2 (unused)
+    CStrain          = legacy(index++);                    // [62]
+    CStress          = legacy(index++);                    // [63]
+    CTangent         = legacy(index++);                    // [64]
+    TStrain          = legacy(index++);                    // [65]
+    TStress          = legacy(index++);                    // [66]
+    TTangent         = legacy(index++);                    // [67]
+    index++;                                               // [68] BackStress (unused)
+    RC1              = legacy(index++);                    // [69]
+    RC2              = legacy(index++);                    // [70]
+    RC3              = legacy(index++);                    // [71]
+
+    if (!std::isfinite(eyp) || !std::isfinite(fyp) || !std::isfinite(esup) ||
+        !std::isfinite(Esup) || eyp <= 0.0 || fyp <= 0.0 || esup <= 0.0 || Esup <= 0.0) {
+        opserr << "ReinforcingSteel::recvSelf() - invalid natural backbone parameters in legacy database\n";
+        this->setTag(0);
+        return -1;
+    }
+
+    this->setTag(tagVal);
+    ZeroTol    = 1.0E-14;
+    TBarFailed = failed;
+    CBarFailed = failed;
+
+    // Reconstruct engineering parameters unambiguously from natural coordinates:
+    //   eyp = ln(1 + fy/Es), fyp = fy*(1 + fy/Es), esup = ln(1 + esu), Esup = fsu*(1 + esu)
+    const double ey_rec = std::expm1(eyp);
+    fy  = fyp * std::exp(-eyp);
+    Es  = (ey_rec > 0.0) ? (fy / ey_rec) : Esp;
+    esu = std::expm1(esup);
+    fsu = Esup * std::exp(-esup);
+    if (esh < fy / Es)
+        esh = fy / Es;
+    if (hardLim <= 0.0) hardLim = 0.01;
+    if (hardLim > 1.0)  hardLim = 1.0;
+
+    // Original constructor disabled fatigue via Fat1 = 9.9e30, Fat2 = 1.0, Deg1 = 0.0
+    useFatigue  = (std::isfinite(Fat1) && Fat1 > 0.0 && Fat1 < 1.0e20 &&
+                   std::isfinite(Fat2) && Fat2 > 0.0);
+    TDamageRate = 0.0;
+    CDamageRate = 0.0;
+    TRevFact    = CHardFact;
+    CRevFact    = CHardFact;
+    Tre         = re0;
+    Cre         = re0;
+
+    for (int i = 0; i <= LastRule_RS / 2; ++i) {
+        if (i <= kLegacyLastRule / 2) {
+            C_ePlastic[i] = legacy(index++);
+            T_ePlastic[i] = legacy(index++);
+            CR[i]         = legacy(index++);
+            Cfch[i]       = legacy(index++);
+            CQ[i]         = legacy(index++);
+            CEsec[i]      = legacy(index++);
+            Cea[i]        = legacy(index++);
+            Cfa[i]        = legacy(index++);
+            CEa[i]        = legacy(index++);
+            Ceb[i]        = legacy(index++);
+            Cfb[i]        = legacy(index++);
+            CEb[i]        = legacy(index++);
+        } else {
+            C_ePlastic[i] = 0.0;
+            T_ePlastic[i] = 0.0;
+            CR[i]         = 0.0;
+            Cfch[i]       = 0.0;
+            CQ[i]         = 0.0;
+            CEsec[i]      = 0.0;
+            Cea[i]        = 0.0;
+            Cfa[i]        = 0.0;
+            CEa[i]        = 0.0;
+            Ceb[i]        = 0.0;
+            Cfb[i]        = 0.0;
+            CEb[i]        = 0.0;
+        }
+    }
+
+    H0 = hardeningAt(1.0);
+    TH = hardeningAt(THardFact);
+
+    // Reconstruct fields absent from the 207-entry legacy vector from committed envelope extremes
+    Te_env[0]  = Ce_env[0]  = CeAbsMax;
+    Te_env[1]  = Ce_env[1]  = CeAbsMin;
+    Tfa_env[0] = Cfa_env[0] = (CeAbsMax > 0.0) ? Backbone_f(CeAbsMax - Ceo_p, TH) : 0.0;
+    Tfa_env[1] = Cfa_env[1] = (CeAbsMin < 0.0) ? Backbone_f(CeAbsMin - Ceo_n, TH) : 0.0;
+
+    CeCross = 0.0;
+    if (BuckleModel != 0 && CeAbsMax > eyp) {
+        const double fPeak = Backbone_f(CeAbsMax - Ceo_p, H0);
+        CeCross = std::max(0.0, CeAbsMax - fPeak / Esp);
+    }
+    TeCross = CeCross;
+
+    Energy     = 0.0;
+    CEngStrain = std::exp(CStrain) - 1.0;
+    CEngStress = this->getStress();
+
+    static bool warnedLegacy = false;
+    if (!warnedLegacy) {
+        opserr << "ReinforcingSteel::recvSelf() - restored legacy 207-entry database; "
+               << "engineering parameters (fy, fu, Es, esu) reconstructed from natural state, "
+               << "Energy reset to 0 (earlier FileDatastore size-mismatch messages can be ignored)\n";
+        warnedLegacy = true;
+    }
+    if (CBranchNum != 0 && (BuckleModel != 0 || useFatigue)) {
+        static bool warnedHistory = false;
+        if (!warnedHistory) {
+            opserr << "WARNING ReinforcingSteel::recvSelf() - legacy database did not store "
+                   << "buckling zero-stress crossing (TeCross) or envelope reversal origins (Te_env); "
+                   << "approximated from committed envelope extremes for active buckled/fatigued bars\n";
+            warnedHistory = true;
+        }
+    }
+
+    return 0;
+}
+
+int
 ReinforcingSteel::recvSelf(int cTag, Channel &theChannel,
                            FEM_ObjectBroker & /*theBroker*/)
 {
     Vector data(kNumSent);
     int res = theChannel.recvVector(this->getDbTag(), cTag, data);
 
+    if (res < 0 && theChannel.isDatastore() == 1) {
+        Vector legacy(kLegacySize);
+        res = theChannel.recvVector(this->getDbTag(), cTag, legacy);
+        if (res == 0)
+            return this->recvLegacySelf(legacy);
+    }
+
     if (res < 0) {
         opserr << "ReinforcingSteel::recvSelf() - failed to receive data\n";
         this->setTag(0);
         return res;
+    }
+
+    const int ver = static_cast<int>(data(kNumSent - 1));
+    if (ver != kFormatVersion) {
+        opserr << "ReinforcingSteel::recvSelf() - unknown format version: " << ver << "\n";
+        this->setTag(0);
+        return -1;
     }
 
     int index = 0;
@@ -1219,6 +1482,10 @@ ReinforcingSteel::recvSelf(int cTag, Channel &theChannel,
     Tre = data(index++);
     Cre = data(index++);
 
+    Te_env[0]  = data(index++);
+    Te_env[1]  = data(index++);
+    Ce_env[0]  = data(index++);
+    Ce_env[1]  = data(index++);
     Tfa_env[0] = data(index++);
     Tfa_env[1] = data(index++);
     Cfa_env[0] = data(index++);
@@ -1249,6 +1516,8 @@ ReinforcingSteel::recvSelf(int cTag, Channel &theChannel,
         Cfb[i]        = data(index++);
         CEb[i]        = data(index++);
     }
+
+    index++;  // kFormatVersion already validated above
 
     if (index != data.Size()) {
         opserr << "ReinforcingSteel::recvSelf() wrong vector size\n";
@@ -1315,19 +1584,38 @@ ReinforcingSteel::clampMPSlopes(void)
 int
 ReinforcingSteel::SetMP()
 {
+#ifdef RS_DIAGNOSTICS
+    if (!g_setMPStats.registered) {
+        std::atexit(dumpSetMPStats);
+        g_setMPStats.registered = true;
+    }
+    ++g_setMPStats.calls;
+#endif
+
     // Degenerate zero-width span or invalid/collinear slopes -> exact linear segment
-    if (std::fabs(Teb - Tea) <= 1.0E-12 || !std::isfinite(TEsec)) {
+    const double span = std::fabs(Teb - Tea);
+    if (span <= 1.0E-12 || !std::isfinite(TEsec)) {
+#ifdef RS_DIAGNOSTICS
+        ++g_setMPStats.fbZeroSpan;
+#endif
         TEa  = std::isfinite(TEsec) ? TEsec : Esp;
         TQ   = 1.0;
         Tfch = Tfb;
         return 0;
     }
+#ifdef RS_DIAGNOSTICS
+    if (span < 1.0E-7)
+        ++g_setMPStats.sub1e7Span;
+#endif
 
     const double denomA = TEa - TEsec;
     const double numerB = TEsec - TEb;
 
     // If TEsec is not strictly between TEb and TEa (or nearly linear), use exact straight line
     if (denomA <= 1.0e-12 * std::fabs(TEa) || numerB <= 1.0e-12 * std::fabs(TEa)) {
+#ifdef RS_DIAGNOSTICS
+        ++g_setMPStats.fbCollinear;
+#endif
         TEa  = TEsec;
         TQ   = 1.0;
         Tfch = Tfb;
@@ -1338,14 +1626,38 @@ ReinforcingSteel::SetMP()
     // g(a) is strictly increasing on (0, 1) from g(0) = 0 to g(1^-) = R, so a unique root
     // exists whenever R > Rmin > 0. The equation does not depend on the stress units.
     const double Rmin = numerB / denomA;
+    // If Rmin >= 1e6, TEsec is within 1e-6*(TEsec - TEb) of TEa (essentially collinear);
+    // no well-conditioned MP curve with R <= 1e6 exists, so use the exact linear segment.
+    if (!std::isfinite(Rmin) || Rmin >= 1.0e6) {
+#ifdef RS_DIAGNOSTICS
+        ++g_setMPStats.fbCollinear;
+#endif
+        TEa  = TEsec;
+        TQ   = 1.0;
+        Tfch = Tfb;
+        return 0;
+    }
     if (!std::isfinite(TR) || TR > 1.0e6)
         TR = 1.0e6;
-    if (TR <= Rmin)
+    if (TR <= Rmin) {
+#ifdef RS_DIAGNOSTICS
+        ++g_setMPStats.rClamped;
+#endif
         TR = Rmin * 1.001 + 0.01;
+        if (TR > 1.0e6)
+            TR = std::min(1.0e6, Rmin * 1.0001 + 1.0e-3);
+    }
     if (TR < 0.01)
         TR = 0.01;
-    if (!std::isfinite(TR) || TR > 1.0e6)
-        TR = 1.0e6;
+    if (!std::isfinite(TR) || TR <= Rmin) {
+#ifdef RS_DIAGNOSTICS
+        ++g_setMPStats.fbCollinear;
+#endif
+        TEa  = TEsec;
+        TQ   = 1.0;
+        Tfch = Tfb;
+        return 0;
+    }
 
     double aLo = 0.0;
     double aHi = 1.0;
@@ -1354,7 +1666,10 @@ ReinforcingSteel::SetMP()
     if (a >= 1.0 - 1.0e-12) a = 1.0 - 1.0e-12;
 
     const double tol = 1.0e-12 * (1.0 + Rmin);
+    int usedIters = 0;
+    double lastRes = 0.0;
     for (int iter = 0; iter < 60; ++iter) {
+        usedIters = iter + 1;
         const double u = 1.0 - a;
         double g  = 0.0;
         double dg = 0.0;
@@ -1362,23 +1677,28 @@ ReinforcingSteel::SetMP()
         if (u < 1.0e-4) {
             // Stable evaluation near a -> 1 (u -> 0)
             const double logA       = std::log1p(-u);
-            const double oneMinusAR = -std::expm1(TR * logA);
+            const double z          = TR * logA;
+            const double oneMinusAR = -std::expm1(z);
             g = a * oneMinusAR / u;
-            // Analytical Taylor for g'(1-u) when u is tiny to avoid 0/0 cancellation:
-            // g'(1-u) = R*(R+1)/2 - R*(R+1)*(R-1)/3 * u + ...
-            if (u < 1.0e-6) {
-                dg = 0.5 * TR * (TR + 1.0) - (TR * (TR + 1.0) * (TR - 1.0) / 3.0) * u;
+            // Analytical Taylor for g'(1-u) when |z| = R*|ln(1-u)| is small (avoids 0/0 cancellation):
+            // g'(1-u) = R*(R+1)/2 - R*(R+1)*(R-1)/3 * u + R*(R+1)*(R-1)*(R-2)/8 * u^2 + O((R*u)^3)
+            if (std::fabs(z) < 1.0e-4) {
+                const double r0 = TR * (TR + 1.0);
+                dg = 0.5 * r0
+                   - (r0 * (TR - 1.0) / 3.0) * u
+                   + (r0 * (TR - 1.0) * (TR - 2.0) / 8.0) * u * u;
             } else {
-                const double aR = std::exp(TR * logA);
-                dg = (1.0 - (TR + 1.0) * aR + TR * aR * a) / (u * u);
+                const double aR = std::exp(z);
+                dg = (oneMinusAR - TR * aR * u) / (u * u);
             }
         } else {
             const double aR = std::pow(a, TR);
             g  = a * (1.0 - aR) / u;
-            dg = (1.0 - (TR + 1.0) * aR + TR * aR * a) / (u * u);
+            dg = ((1.0 - aR) - TR * aR * u) / (u * u);
         }
 
         const double f = g - Rmin;
+        lastRes = std::fabs(f) / (1.0 + Rmin);
         if (std::fabs(f) <= tol || (aHi - aLo) <= 1.0e-13 * (1.0 + a))
             break;
 
@@ -1398,6 +1718,9 @@ ReinforcingSteel::SetMP()
     }
 
     if (a <= 1.0e-14 || a >= 1.0 - 1.0e-14) {
+#ifdef RS_DIAGNOSTICS
+        ++g_setMPStats.fbExtremeA;
+#endif
         TEa  = TEsec;
         TQ   = 1.0;
         Tfch = Tfb;
@@ -1412,6 +1735,9 @@ ReinforcingSteel::SetMP()
     const double oneMinusAR = (u < 1.0e-3) ? -std::expm1(TR * std::log1p(-u))
                                            : (1.0 - std::pow(a, TR));
     if (oneMinusAR <= 0.0) {
+#ifdef RS_DIAGNOSTICS
+        ++g_setMPStats.fbTinyB;
+#endif
         TEa  = TEsec;
         TQ   = 1.0;
         Tfch = Tfb;
@@ -1420,6 +1746,9 @@ ReinforcingSteel::SetMP()
 
     const double b = std::pow(oneMinusAR, 1.0 / TR) / a;
     if (!std::isfinite(b) || b <= ZeroTol) {
+#ifdef RS_DIAGNOSTICS
+        ++g_setMPStats.fbTinyB;
+#endif
         TEa  = TEsec;
         TQ   = 1.0;
         Tfch = Tfb;
@@ -1428,11 +1757,24 @@ ReinforcingSteel::SetMP()
 
     Tfch = Tfa + (TEa / b) * (Teb - Tea);
 
-    if (std::fabs(Teb - Tea) < 1.0E-7) {
-        TEa  = TEsec;
-        TQ   = 1.0;
-        Tfch = Tfb;
-    }
+#ifdef RS_DIAGNOSTICS
+    ++g_setMPStats.newtonSolved;
+    g_setMPStats.totalIters += usedIters;
+    if (usedIters > g_setMPStats.maxIters)
+        g_setMPStats.maxIters = usedIters;
+    if (lastRes > g_setMPStats.maxRelResG)
+        g_setMPStats.maxRelResG = lastRes;
+    const double fScale = std::max(fyp, std::fabs(Tfb - Tfa));
+    const double endSRe = std::fabs(MP_f(Teb) - Tfb) / (fScale > 0.0 ? fScale : 1.0);
+    const double endERe = std::fabs(MP_E(Teb) - TEb) / (std::fabs(TEa) > 0.0 ? std::fabs(TEa) : 1.0);
+    if (endSRe > g_setMPStats.maxEndStressRe)
+        g_setMPStats.maxEndStressRe = endSRe;
+    if (endERe > g_setMPStats.maxEndSlopeRe)
+        g_setMPStats.maxEndSlopeRe = endERe;
+#else
+    (void)usedIters;
+    (void)lastRes;
+#endif
 
     return 0;
 }
@@ -1444,7 +1786,7 @@ ReinforcingSteel::MP_f(double e) const
     const double de = e - Tea;
     if (std::fabs(de) <= ZeroTol)
         return Tfa;
-    if (TQ == 1.0 || std::fabs(Tfch - Tfa) <= ZeroTol)
+    if (TQ == 1.0 || std::fabs(Tfch - Tfa) <= ZeroTol * fyp)
         return Tfa + TEa * de;
 
     const double x = std::fabs(TEa * de / (Tfch - Tfa));
@@ -1465,7 +1807,7 @@ ReinforcingSteel::MP_E(double e) const
     const double de = e - Tea;
     if (std::fabs(de) <= ZeroTol)
         return TEa;
-    if (TQ == 1.0 || std::fabs(Tfch - Tfa) <= ZeroTol)
+    if (TQ == 1.0 || std::fabs(Tfch - Tfa) <= ZeroTol * fyp)
         return TEa;
 
     const double x = std::fabs(TEa * de / (Tfch - Tfa));
@@ -1853,6 +2195,7 @@ ReinforcingSteel::Rule1(int res)
             Teb = Teo_n + emin;
 
             Tfa        = CStress;
+            Te_env[0]  = CStrain;
             Tfa_env[0] = CStress;
             TEa        = ReturnSlope(Tea - Teo_n - Temin);
 
@@ -1871,7 +2214,7 @@ ReinforcingSteel::Rule1(int res)
             // A chord flatter than the envelope at the target gives no valid curve: move the origin so that
             // the chord has the slope of the envelope
             if (TEsec < TEb) {
-                if (std::fabs(TEb) > ZeroTol) {
+                if (std::fabs(TEb) > ZeroTol * Esp) {
                     Teo_n = (Tfb - Tfa) / TEb + Tea - emin;
                     Teb   = Teo_n + emin;
                     TEsec = (Tfb - Tfa) / (Teb - Tea);
@@ -1894,6 +2237,7 @@ ReinforcingSteel::Rule1(int res)
             if (CStrain > TeAbsMax) TeAbsMax = CStrain;
 
             Tfa        = CStress;
+            Te_env[0]  = CStrain;
             Tfa_env[0] = CStress;
             TEa        = ReturnSlope(Tea - Teo_n - Temin);
 
@@ -1915,7 +2259,7 @@ ReinforcingSteel::Rule1(int res)
             TRevFact = THardFact;
             Tfb = Backbone_f(emin);
             const double E_sh_nat = (TH.Eshp > 0.0) ? TH.Eshp : (Esup + TH.Eshp);
-            if (E_sh_nat > ZeroTol)
+            if (E_sh_nat > ZeroTol * Esp)
                 TEb = 1.0 / (1.0 / Esp + pr * (1.0 / E_sh_nat - 1.0 / Esp));
             else
                 TEb = Backbone_E(emin);
@@ -1939,7 +2283,7 @@ ReinforcingSteel::Rule1(int res)
     } else {
         TStress  = Backbone_f(strain);
         TTangent = Backbone_E(strain);
-        growPlasticStrain(0, getPlasticStrain(TStrain - TeAbsMin, TStress - Tfa_env[1]), 1);
+        growPlasticStrain(0, getPlasticStrain(TStrain - Te_env[1], TStress - Tfa_env[1]), 1);
     }
     return res;
 }
@@ -1972,6 +2316,7 @@ ReinforcingSteel::Rule2(int res)
             Teb = Teo_p + emax;
 
             Tfa        = CStress;
+            Te_env[1]  = CStrain;
             Tfa_env[1] = CStress;
             TEa        = ReturnSlope(Temax + Teo_p - Tea);
 
@@ -1982,7 +2327,7 @@ ReinforcingSteel::Rule2(int res)
             TEsec = (Tfb - Tfa) / (Teb - Tea);
 
             if (TEsec < TEb) {
-                if (std::fabs(TEb) > ZeroTol) {
+                if (std::fabs(TEb) > ZeroTol * Esp) {
                     Teo_p = (Tfb - Tfa) / TEb + Tea - emax;
                     Teb   = Teo_p + emax;
                     TEsec = (Tfb - Tfa) / (Teb - Tea);
@@ -2005,6 +2350,7 @@ ReinforcingSteel::Rule2(int res)
             if (CStrain < TeAbsMin) TeAbsMin = CStrain;
 
             Tfa        = CStress;
+            Te_env[1]  = CStrain;
             Tfa_env[1] = CStress;
             TEa        = ReturnSlope(Temax + Teo_p - Tea);
 
@@ -2019,7 +2365,7 @@ ReinforcingSteel::Rule2(int res)
             TRevFact = THardFact;
             Tfb = Backbone_f(emax);
             const double E_sh_nat = (TH.Eshp > 0.0) ? TH.Eshp : (Esup + TH.Eshp);
-            if (E_sh_nat > ZeroTol)
+            if (E_sh_nat > ZeroTol * Esp)
                 TEb = 1.0 / (1.0 / Esp + pr * (1.0 / E_sh_nat - 1.0 / Esp));
             else
                 TEb = Backbone_E(emax);
@@ -2043,7 +2389,7 @@ ReinforcingSteel::Rule2(int res)
     } else {
         TStress  = Backbone_f(strain);
         TTangent = Backbone_E(strain);
-        growPlasticStrain(1, getPlasticStrain(TeAbsMax - TStrain, Tfa_env[0] - TStress), -1);
+        growPlasticStrain(1, getPlasticStrain(Te_env[0] - TStrain, Tfa_env[0] - TStress), -1);
     }
     return res;
 }
@@ -2089,7 +2435,7 @@ ReinforcingSteel::Rule3(int res)
         } else {
             TStress  = MP_f(TStrain);
             TTangent = MP_E(TStrain);
-            growPlasticStrain(2, getPlasticStrain(TeAbsMax - TStrain, Tfa_env[0] - TStress), -1);
+            growPlasticStrain(2, getPlasticStrain(Te_env[0] - TStrain, Tfa_env[0] - TStress), -1);
         }
     }
     return res;
@@ -2139,7 +2485,7 @@ ReinforcingSteel::Rule4(int res)
         } else {
             TStress  = MP_f(TStrain);
             TTangent = MP_E(TStrain);
-            growPlasticStrain(2, getPlasticStrain(TStrain - TeAbsMin, TStress - Tfa_env[1]), 1);
+            growPlasticStrain(2, getPlasticStrain(TStrain - Te_env[1], TStress - Tfa_env[1]), 1);
         }
     }
     return res;
@@ -2214,7 +2560,7 @@ ReinforcingSteel::Rule5(int res)
             growPlasticStrain(3, getPlasticStrain(TStrain - Tea, TStress - Tfa), 1);
             // Past the strain at which the tension envelope was left, the envelope half cycle
             // continues as well, so that the damage is continuous when Rule 1 is resumed
-            const double ep = getPlasticStrain(TStrain - TeAbsMin, TStress - Tfa_env[1]);
+            const double ep = getPlasticStrain(TStrain - Te_env[1], TStress - Tfa_env[1]);
             if (ep > T_ePlastic[0])
                 growPlasticStrain(0, ep, 1);
         }
@@ -2262,7 +2608,7 @@ ReinforcingSteel::Rule6(int res)
             TTangent = MP_E(TStrain);
             growPlasticStrain(3, getPlasticStrain(Tea - TStrain, Tfa - TStress), -1);
             // The compression envelope half cycle continues as well (see Rule 5)
-            const double ep = getPlasticStrain(TeAbsMax - TStrain, Tfa_env[0] - TStress);
+            const double ep = getPlasticStrain(Te_env[0] - TStrain, Tfa_env[0] - TStress);
             if (ep > T_ePlastic[1])
                 growPlasticStrain(1, ep, -1);
         }
@@ -2621,6 +2967,8 @@ ReinforcingSteel::damageDeriv(double ehalfPlastic) const
 void
 ReinforcingSteel::setPlasticStrain(int branch, double ehalfPlastic)
 {
+    if (ehalfPlastic <= T_ePlastic[branch])
+        return;
     TFatDamage   += damage(ehalfPlastic) - damage(T_ePlastic[branch]);
     TeCumPlastic += ehalfPlastic - T_ePlastic[branch];
     T_ePlastic[branch] = ehalfPlastic;
@@ -2630,13 +2978,16 @@ ReinforcingSteel::setPlasticStrain(int branch, double ehalfPlastic)
 void
 ReinforcingSteel::growPlasticStrain(int branch, double ehalfPlastic, int dir)
 {
+    if (ehalfPlastic <= T_ePlastic[branch])
+        return;
     setPlasticStrain(branch, ehalfPlastic);
     TDamageRate += damageDeriv(ehalfPlastic) * dir * (1.0 - TTangent / Esp);
 }
 
-// Strength factor for fatigue: a linear loss with the damage (Deg1) and, above a damage of 1, a loss
-// of the whole strength within a further damage of 0.04. This short ramp keeps the stress continuous
-// while the bar fractures.
+// Strength factor for fatigue: linear cyclic degradation (Deg1) up to damage = 1, followed by a
+// C1-smooth cubic Hermite transition to zero across damage in [1.0, 1.04]. Identical to
+// (1 - Deg1*D) for D <= 1 and completely fractured at D >= 1.04, with continuous stress and
+// continuous tangent at both D = 1.0 and D = 1.04.
 double
 ReinforcingSteel::scalefactor(void) const
 {
@@ -2646,8 +2997,15 @@ ReinforcingSteel::scalefactor(void) const
         return 1.0;
 
     double sf = 1.0 - Deg1 * TFatDamage;
-    if (TFatDamage > 1.0)
-        sf -= (TFatDamage - 1.0) / 0.04;
+    if (sf <= 0.0)
+        return 0.0;
+
+    if (TFatDamage > 1.0) {
+        const double t = (TFatDamage - 1.0) / 0.04;
+        if (t >= 1.0)
+            return 0.0;
+        sf *= 1.0 - t * t * (3.0 - 2.0 * t);
+    }
 
     return (sf > 0.0) ? sf : 0.0;
 }
@@ -2658,9 +3016,20 @@ ReinforcingSteel::scalefactorDeriv(void) const
 {
     if (TBarFailed || !useFatigue)
         return 0.0;
+
+    const double lin = 1.0 - Deg1 * TFatDamage;
+    if (lin <= 0.0)
+        return 0.0;
+
     double dSfDDamage = -Deg1;
-    if (TFatDamage > 1.0)
-        dSfDDamage -= 1.0 / 0.04;
+    if (TFatDamage > 1.0) {
+        const double t = (TFatDamage - 1.0) / 0.04;
+        if (t >= 1.0)
+            return 0.0;
+        const double h  = 1.0 - t * t * (3.0 - 2.0 * t);
+        const double dh = -6.0 * t * (1.0 - t) / 0.04;
+        dSfDDamage = -Deg1 * h + lin * dh;
+    }
     return dSfDDamage * TDamageRate;
 }
 

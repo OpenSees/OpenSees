@@ -68,8 +68,9 @@
 // reversals, 28 for LastRule_RS = 60. In deeper sub-loops the two innermost loops are dropped (Rules
 // 11 and 12), and the stress is then wrong until the loops are closed. The former value of 20 (8
 // reversals) was often too small in strain histories with slowly decreasing amplitude.
-// It must be at least 12 and divisible by 4. Each pair of rules requires 12 double variables, which
-// are also sent by sendSelf(), so a change makes saved models unreadable.
+// It must be at least 12 and divisible by 4. Each pair of rules requires 12 double variables in
+// sendSelf()/recvSelf(); recvSelf() checks an explicit formatVersion sentinel and supports
+// backward-compatible FileDatastore restoration of legacy 207-entry (LastRule_RS = 20) databases.
 const int LastRule_RS = 60;
 static_assert(LastRule_RS >= 12 && LastRule_RS % 4 == 0,
               "LastRule_RS must be at least 12 and divisible by 4");
@@ -213,7 +214,10 @@ class ReinforcingSteel : public UniaxialMaterial
   double Cfb[LastRule_RS / 2 + 1];
   double CEb[LastRule_RS / 2 + 1];
 
-  // Trial/committed stresses at the last reversals from the tension and compression envelopes
+  // Trial/committed reversal points (strain and stress) from the tension ([0]) and compression
+  // ([1]) envelopes, used to measure envelope/reversal half-cycle plastic strain continuously
+  double Te_env[2];
+  double Ce_env[2];
   double Tfa_env[2];
   double Cfa_env[2];
 
@@ -284,6 +288,9 @@ class ReinforcingSteel : public UniaxialMaterial
   int    Rule10(int res);
   int    Rule11(int res);
   int    Rule12(int res);
+
+  // Format versioning for sendSelf/recvSelf (and legacy 207-entry FileDatastore restore)
+  int recvLegacySelf(const Vector &legacy);
 
   // Fatigue, strength reduction and plateau length
   double damage(double ehalfPlastic) const;
